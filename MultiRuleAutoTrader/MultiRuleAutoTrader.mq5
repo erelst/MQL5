@@ -3087,6 +3087,7 @@ int OnInit()
 //+------------------------------------------------------------------+
 void OnDeinit(const int reason)
 {
+   CaptureFormInputs();
    SaveStateToFile();
    DestroyDashboardUI();
    Print("MultiRuleAutoTrader Deinitialized.");

@@ -1197,8 +1197,8 @@
       const r = rules[idx];
       document.getElementById('inp-sym').value = r.symbol;
       setDir(r.direction);
-      document.getElementById('inp-rr').value = r.rr;
-      document.getElementById('inp-maxord').value = r.maxOrd;
+      if (document.getElementById('inp-rr')) document.getElementById('inp-rr').value = r.rr;
+      if (document.getElementById('inp-maxord')) document.getElementById('inp-maxord').value = r.maxOrd;
       document.getElementById('inp-mult').value = r.mult;
       document.getElementById('inp-multitp').value = r.multiTp;
       document.getElementById('inp-lotval').value = r.lotVal;
@@ -1299,9 +1299,9 @@
     function setDefaultForm() {
       document.getElementById('inp-sym').value = 'EURUSD';
       setDir('BOTH');
-      document.getElementById('inp-rr').value = '2.00';
-      document.getElementById('inp-tf').value = '5';
-      document.getElementById('inp-maxord').value = '1';
+      if (document.getElementById('inp-rr')) document.getElementById('inp-rr').value = '2.00';
+      if (document.getElementById('inp-tf')) document.getElementById('inp-tf').value = '5';
+      if (document.getElementById('inp-maxord')) document.getElementById('inp-maxord').value = '1';
       document.getElementById('inp-mult').value = '1';
       document.getElementById('inp-multitp').value = '1';
       document.getElementById('inp-lotval').value = '0.01';
@@ -1361,9 +1361,10 @@
 
     function submitRule() {
       const sym = document.getElementById('inp-sym').value.trim().toUpperCase() || 'EURUSD';
-      const rr = document.getElementById('inp-rr').value.trim() || '2.00';
-      const tfText = document.getElementById('inp-tf').options[document.getElementById('inp-tf').selectedIndex].text;
-      const maxOrd = document.getElementById('inp-maxord').value.trim() || '1';
+      const rr = document.getElementById('inp-rr')?.value.trim() || rrVal || '2.00';
+      const tfElem = document.getElementById('inp-tf');
+      const tfText = tfElem ? tfElem.options[tfElem.selectedIndex].text : 'M5';
+      const maxOrd = document.getElementById('inp-maxord')?.value.trim() || maxOrdVal || '1';
       const mult = parseInt(document.getElementById('inp-mult').value) || 1;
       const multiTp = parseInt(document.getElementById('inp-multitp').value) || 2;
       const lotVal = document.getElementById('inp-lotval').value.trim() || '0.01';
