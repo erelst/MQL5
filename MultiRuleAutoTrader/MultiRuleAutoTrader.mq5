@@ -2157,30 +2157,40 @@ void UpdatePreviewTerminalBox()
    if(sig_list == "") sig_list = "NONE";
    
    string sl_desc = "";
+   color  sl_clr  = CLR_CYAN_NEON;
    if(prev_sl_mode == SL_MODE_ATR_PCT)
-      sl_desc = StringFormat("SL: %.0f%% ATR", prev_sl_val > 0 ? prev_sl_val : 50.0);
+   {
+      double pct = prev_sl_val > 0 ? prev_sl_val : 50.0;
+      sl_desc = StringFormat("Stop Loss: [ATR%%] Nilai: %.0f%% ATR (Buffer Volatilitas Dinamis)", pct);
+      sl_clr  = CLR_CYAN_NEON;
+   }
    else if(prev_sl_mode == SL_MODE_RANGE)
-      sl_desc = StringFormat("SL: %.1f Pips", prev_sl_val > 0 ? prev_sl_val : 15.0);
+   {
+      double pips = prev_sl_val > 0 ? prev_sl_val : 15.0;
+      sl_desc = StringFormat("Stop Loss: [RANGE] Jarak: %.1f Pips (Smart Pip Engine Universal)", pips);
+      sl_clr  = CLR_GOLD_NEON;
+   }
    else if(prev_sl_mode == SL_MODE_TARGET)
    {
+      sl_clr = CLR_BULL_NEON;
       if(prev_dir == "BUY ONLY")
-         sl_desc = StringFormat("SL Tgt: %s", prev_sl_target_buy != "" ? prev_sl_target_buy : "SafeAuto");
+         sl_desc = StringFormat("Stop Loss: [TARGET] Buy SL: %s (Auto Safe Fallback)", prev_sl_target_buy != "" ? prev_sl_target_buy : "SafeAuto");
       else if(prev_dir == "SELL ONLY")
-         sl_desc = StringFormat("SL Tgt: %s", prev_sl_target_sell != "" ? prev_sl_target_sell : "SafeAuto");
+         sl_desc = StringFormat("Stop Loss: [TARGET] Sell SL: %s (Auto Safe Fallback)", prev_sl_target_sell != "" ? prev_sl_target_sell : "SafeAuto");
       else
-         sl_desc = StringFormat("SL Tgt: B:%s|S:%s", prev_sl_target_buy != "" ? prev_sl_target_buy : "Auto", prev_sl_target_sell != "" ? prev_sl_target_sell : "Auto");
+         sl_desc = StringFormat("Stop Loss: [TARGET] Buy SL: %s | Sell SL: %s (Auto Safe Fallback)", prev_sl_target_buy != "" ? prev_sl_target_buy : "SafeAuto", prev_sl_target_sell != "" ? prev_sl_target_sell : "SafeAuto");
    }
    
    string l1 = StringFormat("Target: %s (%s) | %s | %s", prev_sym, prev_tf, prev_dir, prev_rule_tag);
-   string l2 = StringFormat("Rasio RR: %s | %s | Mode Lot: %s", FormatRR(prev_rr), sl_desc, prev_lot);
-   string l3 = StringFormat("Entry Mult: %dx | Multi TP: %dx | Mode: %s", prev_mult, prev_mtp, prev_sm);
-   string l4 = StringFormat("Sinyal Aktif: %s", sig_list);
+   string l2 = StringFormat("Rasio RR: %s | Mode Lot: %s | Multi TP: %dx", FormatRR(prev_rr), prev_lot, prev_mtp);
+   string l3 = sl_desc;
+   string l4 = StringFormat("Entry: %dx | Mode: %s | Sinyal: %s", prev_mult, prev_sm, sig_list);
    string l5 = "-------------------------------------------------------------";
    
    CreateLabel("SIM_L1", prev_x + 10, line_y,       l1, CLR_TEXT_PURE, 8, true);
-   CreateLabel("SIM_L2", prev_x + 10, line_y + 18,  l2, CLR_CYAN_NEON, 8, false);
-   CreateLabel("SIM_L3", prev_x + 10, line_y + 36,  l3, CLR_GOLD_NEON, 8, true);
-   CreateLabel("SIM_L4", prev_x + 10, line_y + 54,  l4, CLR_CYAN_NEON, 8, true);
+   CreateLabel("SIM_L2", prev_x + 10, line_y + 18,  l2, CLR_TEXT_MED, 8, false);
+   CreateLabel("SIM_L3", prev_x + 10, line_y + 36,  l3, sl_clr, 8, true);
+   CreateLabel("SIM_L4", prev_x + 10, line_y + 54,  l4, CLR_CYAN_NEON, 8, false);
    CreateLabel("SIM_L5", prev_x + 10, line_y + 70,  l5, CLR_BORDER_HARD, 7, false);
    
    if(prev_trail)
@@ -2887,6 +2897,15 @@ void OnChartEvent(const int id,
                   const double &dparam,
                   const string &sparam)
 {
+   if(id == CHARTEVENT_OBJECT_ENDEDIT)
+   {
+      CaptureFormInputs();
+      if(g_editing_rule_idx < 0) g_selected_rule_idx = -1;
+      UpdatePreviewTerminalBox();
+      ChartRedraw();
+      return;
+   }
+   
    if(id == CHARTEVENT_OBJECT_CLICK)
    {
       if(sparam == g_prefix + "BTN_TOGGLE_MASTER")
@@ -2898,6 +2917,7 @@ void OnChartEvent(const int id,
       else if(sparam == g_prefix + "BTN_TOGGLE_SL_MODE")
       {
          CaptureFormInputs();
+         if(g_editing_rule_idx < 0) g_selected_rule_idx = -1;
          if(g_form_sl_mode == SL_MODE_ATR_PCT)
          {
             g_form_sl_mode = SL_MODE_RANGE;

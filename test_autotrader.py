@@ -603,7 +603,13 @@ def check_sl_multi_mode_and_smart_pip_engine():
     assert "FileWriteInteger(handle, 8);" in src
     assert "state_ver >= 8" in src
 
-    # 4. Signal triggers wired with ComputeStopLossPrice
+    # 4. Preview Terminal Box dedicated Stop Loss line & live edit listener
+    assert 'Stop Loss: [ATR%%] Nilai: %.0f%% ATR' in src
+    assert 'Stop Loss: [RANGE] Jarak: %.1f Pips' in src
+    assert 'Stop Loss: [TARGET]' in src
+    assert 'CHARTEVENT_OBJECT_ENDEDIT' in src
+
+    # 5. Signal triggers wired with ComputeStopLossPrice
     assert "ComputeStopLossPrice(sym, sig_tf, POSITION_TYPE_BUY, eng_broken, ask, spread, digits, g_rules[r].sl_mode, g_rules[r].sl_value, g_rules[r].sl_target_buy, g_rules[r].sl_target_sell, r);" in src
     assert "ComputeStopLossPrice(sym, sig_tf, POSITION_TYPE_BUY, hmr_low, ask, spread, digits, g_rules[r].sl_mode, g_rules[r].sl_value, g_rules[r].sl_target_buy, g_rules[r].sl_target_sell, r);" in src
     assert "ComputeStopLossPrice(sym, sig_tf, POSITION_TYPE_SELL, eng_broken, bid, spread, digits, g_rules[r].sl_mode, g_rules[r].sl_value, g_rules[r].sl_target_buy, g_rules[r].sl_target_sell, r);" in src

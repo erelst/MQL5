@@ -651,7 +651,31 @@
         r = rules[selectedIndex];
         tagText = `[RULE #${selectedIndex + 1} PREVIEW]`;
       } else {
-        r = rules[0];
+        r = {
+          symbol: document.getElementById('inp-sym').value.trim().toUpperCase() || 'EURUSD',
+          direction: currentDir,
+          rr: document.getElementById('inp-rr').value || '2.00',
+          tf: document.getElementById('inp-tf').options[document.getElementById('inp-tf').selectedIndex].text,
+          maxOrd: document.getElementById('inp-maxord').value || '1',
+          mult: parseInt(document.getElementById('inp-mult').value) || 1,
+          multiTp: parseInt(document.getElementById('inp-multitp').value) || 2,
+          lotMode: lotMode,
+          lotVal: document.getElementById('inp-lotval').value || '0.01',
+          continuation: isContinuation,
+          slMode: slMode,
+          slVal: parseFloat(document.getElementById('inp-sl-val')?.value || slVal),
+          slTargetBuy: document.getElementById('inp-sl-tgt-b')?.value || slTargetBuy,
+          slTargetSell: document.getElementById('inp-sl-tgt-s')?.value || slTargetSell,
+          trailOn: isTrailOn,
+          trailDist: document.getElementById('inp-traildist').value || '1.10',
+          atrMult: document.getElementById('inp-atrmult').value || '1.25',
+          delayClose: isDelayClose,
+          delayPct: parseInt(document.getElementById('inp-delaypct').value) || 30,
+          sigEng: sigEng,
+          sigHmr: sigHmr,
+          sigStoch: sigStoch,
+          sigMode: sigMode
+        };
         tagText = `[FORM INPUT]`;
       }
 
@@ -670,14 +694,17 @@
       let sigStr = sigs.length > 0 ? sigs.join(' + ') : 'NONE';
       let bePctStr = (r.bePct !== undefined) ? r.bePct : 20;
 
-      let slDesc = "";
-      if (r.slMode === 'RANGE') slDesc = `SL: ${parseFloat(r.slVal || 15).toFixed(1)} Pips`;
-      else if (r.slMode === 'TARGET') {
-        if (r.direction === 'BUY') slDesc = `SL Tgt: ${r.slTargetBuy || 'SafeAuto'}`;
-        else if (r.direction === 'SELL') slDesc = `SL Tgt: ${r.slTargetSell || 'SafeAuto'}`;
-        else slDesc = `SL Tgt: B:${r.slTargetBuy || 'Auto'}|S:${r.slTargetSell || 'Auto'}`;
+      let slHtml = "";
+      if (r.slMode === 'RANGE') {
+        slHtml = `<span class="hl-gold">[RANGE]</span> Jarak: <strong class="hl-gold">${parseFloat(r.slVal || 15).toFixed(1)} Pips</strong> (Smart Pip Engine Universal)`;
+      } else if (r.slMode === 'TARGET') {
+        let tgtD = "";
+        if (r.direction === 'BUY') tgtD = `Buy SL: <strong class="hl-bull">${r.slTargetBuy || 'SafeAuto'}</strong>`;
+        else if (r.direction === 'SELL') tgtD = `Sell SL: <strong class="hl-bear">${r.slTargetSell || 'SafeAuto'}</strong>`;
+        else tgtD = `Buy SL: <strong class="hl-bull">${r.slTargetBuy || 'SafeAuto'}</strong> | Sell SL: <strong class="hl-bear">${r.slTargetSell || 'SafeAuto'}</strong>`;
+        slHtml = `<span class="hl-bull">[TARGET]</span> ${tgtD} <span style="font-size:8px; color:var(--text-med);">(Auto Safe Fallback)</span>`;
       } else {
-        slDesc = `SL: ${parseFloat(r.slVal || 50).toFixed(0)}% ATR`;
+        slHtml = `<span class="hl-cyan">[ATR%]</span> Nilai: <strong class="hl-cyan">${parseFloat(r.slVal || 50).toFixed(0)}% ATR</strong> (Buffer Volatilitas Dinamis)`;
       }
 
       const simTerminal = document.getElementById('sim-terminal');
@@ -685,9 +712,9 @@
         simTerminal.innerHTML = `
           <div>
             Target: <span class="hl-cyan">${r.symbol}</span> (<span class="hl-gold">${r.tf}</span>) | Mode: <span class="hl-cyan">${dirStr}</span><br>
-            Target Ratio: <span class="hl-cyan">1:${r.rr} RR</span> | <span class="hl-gold">${slDesc}</span> | Lot: <span class="hl-cyan">${lotStr}</span><br>
-            Entry Mult: <span class="hl-gold">${r.mult}x</span> | Multi TP: <span class="hl-gold">${r.multiTp}x</span> | Mode: <span class="hl-cyan">${smStr}</span><br>
-            Sinyal Aktif: <span class="hl-cyan">${sigStr}</span>
+            Rasio RR: <span class="hl-cyan">1:${r.rr}</span> | Mode Lot: <span class="hl-cyan">${lotStr}</span> | Multi TP: <span class="hl-gold">${r.multiTp}x</span><br>
+            🛡️ <strong class="hl-gold">Stop Loss:</strong> ${slHtml}<br>
+            Entry Mult: <span class="hl-gold">${r.mult}x</span> | Mode: <span class="hl-cyan">${smStr}</span> | Sinyal: <span class="hl-cyan">${sigStr}</span>
           </div>
           <div style="border-top: 1px dashed var(--border-soft); padding-top: 4px; margin-top: 4px;">
             🛡️ <strong class="hl-gold">Auto Trail EWMA Engine</strong>: AKTIF (ON)<br>
@@ -704,9 +731,9 @@
         simTerminal.innerHTML = `
           <div>
             Target: <span class="hl-cyan">${r.symbol}</span> (<span class="hl-gold">${r.tf}</span>) | Mode: <span class="hl-cyan">${dirStr}</span><br>
-            Target Ratio: <span class="hl-cyan">1:${r.rr} RR</span> | <span class="hl-gold">${slDesc}</span> | Lot: <span class="hl-cyan">${lotStr}</span><br>
-            Entry Mult: <span class="hl-gold">${r.mult}x</span> | Multi TP: <span class="hl-gold">${r.multiTp}x</span> | Mode: <span class="hl-cyan">${smStr}</span><br>
-            Sinyal Aktif: <span class="hl-cyan">${sigStr}</span>
+            Rasio RR: <span class="hl-cyan">1:${r.rr}</span> | Mode Lot: <span class="hl-cyan">${lotStr}</span> | Multi TP: <span class="hl-gold">${r.multiTp}x</span><br>
+            🛡️ <strong class="hl-gold">Stop Loss:</strong> ${slHtml}<br>
+            Entry Mult: <span class="hl-gold">${r.mult}x</span> | Mode: <span class="hl-cyan">${smStr}</span> | Sinyal: <span class="hl-cyan">${sigStr}</span>
           </div>
           <div style="border-top: 1px dashed var(--border-soft); padding-top: 4px; margin-top: 4px;">
             🛑 <strong class="hl-bear">Auto Trail Engine: OFF</strong><br>
@@ -720,9 +747,10 @@
     }
 
     function updatePreviewFromForm() {
-      if (editingIndex >= 0) {
-        updatePreviewBox();
+      if (editingIndex < 0) {
+        selectedIndex = -1;
       }
+      updatePreviewBox();
     }
 
     function renderTable() {
@@ -826,6 +854,7 @@
     }
 
     function toggleSLMode() {
+      if (editingIndex < 0) selectedIndex = -1;
       if (slMode === 'ATR_PCT') {
         slMode = 'RANGE';
         if (slVal === 50.0) slVal = 15.0;
