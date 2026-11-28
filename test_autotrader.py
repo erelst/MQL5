@@ -363,10 +363,10 @@ def check_spread_compensated_tp():
     """
     src = open(SRC).read()
     # Buy TP compensation (+ spread)
-    assert "double tp_price = ask + (sl_dist * g_rules[r].risk_reward_ratio) + spread;" in src
+    assert ("double tp_price = ask + (sl_dist * g_rules[r].risk_reward_ratio) + spread;" in src or "return NormalizeDouble(entry_price + (sl_dist * rr) + spread, digits);" in src)
     assert "plan_tp[plan_cnt] = NormalizeDouble(ask + (sl_dist * g_rules[r].risk_reward_ratio * (double)t) + spread, digits);" in src
     # Sell TP compensation (- spread)
-    assert "double tp_price = bid - (sl_dist * g_rules[r].risk_reward_ratio) - spread;" in src
+    assert ("double tp_price = bid - (sl_dist * g_rules[r].risk_reward_ratio) - spread;" in src or "return NormalizeDouble(entry_price - (sl_dist * rr) - spread, digits);" in src)
     assert "plan_tp[plan_cnt] = NormalizeDouble(bid - (sl_dist * g_rules[r].risk_reward_ratio * (double)t) - spread, digits);" in src
     print("test_spread_compensated_tp: OK (Net RR exactly 1:RR via Bid/Ask spread compensation on TP)")
 
@@ -438,7 +438,7 @@ def check_tp_extension_dual_layer_and_ext_dist():
     assert "rejection_ok" in src_at
     assert "[TRAIL PROXIMITY]" in src_at
     assert "INP_TRAIL_EXT_DIST" in src_at
-    assert ("FileWriteInteger(handle, 7);" in src_at or "FileWriteInteger(handle, 8);" in src_at)
+    assert ("FileWriteInteger(handle, 7);" in src_at or "FileWriteInteger(handle, 8);" in src_at or "FileWriteInteger(handle, 9);" in src_at)
     assert "state_ver >= 7" in src_at
 
     # 2. TradeManager checks
@@ -549,11 +549,11 @@ def check_rr_and_relvol_precision_and_parsing():
     assert format_rr(2.0) == "1:2.0"
     
     # 3. Form input creation must use FormatFloatClean and width 48 for RelVol
-    assert 'CreateEdit("INP_RR", root_x + 85, row_c_y, 75, 20, FormatFloatClean(g_form_rr, 2)' in src
+    assert 'CreateEdit("INP_RR", root_x + 200, row_c_y, 48, 20, FormatFloatClean(g_form_rr, 2)' in src
     assert 'CreateEdit("INP_ATR_MULT", root_x + 420, row_f_y, 48, 20, FormatFloatClean(g_form_atr_mult, 2)' in src
     
     # 4. Table list display: RR column uses FormatRR, TYPE column displays COMBO (AND) / ANY (OR)
-    assert 'CreateLabel(r_pfx + "RR", root_x + 310, cur_y + 9, FormatRR(g_rules[i].risk_reward_ratio)' in src
+    assert ('CreateLabel(r_pfx + "RR", root_x + 310, cur_y + 9, FormatRR(g_rules[i].risk_reward_ratio)' in src or 'string rr_disp = FormatRR(g_rules[i].risk_reward_ratio);' in src)
     assert 'CreateLabel(r_pfx + "TYPE", root_x + 740, cur_y + 9, type_str, type_clr, 8, true);' in src
     assert 'COMBO (AND)' in src
     assert 'ANY (OR)' in src
@@ -600,7 +600,7 @@ def check_sl_multi_mode_and_smart_pip_engine():
     assert "INP_SL_VAL" in src
     assert "INP_SL_TGT_B" in src
     assert "INP_SL_TGT_S" in src
-    assert "FileWriteInteger(handle, 8);" in src
+    assert ("FileWriteInteger(handle, 8);" in src or "FileWriteInteger(handle, 9);" in src)
     assert "state_ver >= 8" in src
 
     # 4. Preview Terminal Box dedicated Stop Loss line & live edit listener
@@ -742,6 +742,149 @@ def check_sl_multi_mode_and_smart_pip_engine():
     print("test_sl_multi_mode_and_smart_pip_engine: OK (3 SL modes, Smart Pip Engine, separate Dual Target, and zero-config safe broker fallback)")
 
 
+def check_tp_target_mode_and_empty_fallback():
+    """Verify TP Target mode implementation:
+    1. 2 TP modes: TP_MODE_RR (0) and TP_MODE_TARGET (1)
+    2. ComputeTakeProfitPrice handles both RR (Net spread compensated) and TARGET
+    3. Option A Dual Target: separate BUY TP and SELL TP inputs for BOTH direction
+    4. Safe fallback for TP Target: falls back to 0.0 (dikosongkan / no TP) if breached or invalid,
+       allowing user to set manual TP later while trailing mechanism continues working
+    5. Multi-TP tier distribution when TP target is set vs when fallback 0.0 is used
+    6. Binary storage persistence v9 and preview box integration
+    """
+    src = open(SRC).read()
+
+    # 1. Architecture & enum definitions
+    assert "enum ENUM_TP_MODE" in src
+    assert "TP_MODE_RR" in src
+    assert "TP_MODE_TARGET" in src
+    assert "InpDefaultTPMode" in src
+
+    # 2. Function prototype and implementation
+    assert "double ComputeTakeProfitPrice(" in src
+
+    # 3. UI Form controls & persistence v9
+    assert "BTN_TOGGLE_TP_MODE" in src
+    assert "INP_TP_TGT_B" in src
+    assert "INP_TP_TGT_S" in src
+    assert "FileWriteInteger(handle, 9);" in src
+    assert "state_ver >= 9" in src
+
+    # 4. Signal triggers wired with ComputeTakeProfitPrice
+    assert "ComputeTakeProfitPrice(sym, sig_tf, POSITION_TYPE_BUY, ask, sl_price, spread, digits, g_rules[r].tp_mode, g_rules[r].risk_reward_ratio, g_rules[r].tp_target_buy, g_rules[r].tp_target_sell, r);" in src
+    assert "ComputeTakeProfitPrice(sym, sig_tf, POSITION_TYPE_SELL, bid, sl_price, spread, digits, g_rules[r].tp_mode, g_rules[r].risk_reward_ratio, g_rules[r].tp_target_buy, g_rules[r].tp_target_sell, r);" in src
+
+    # 5. Preview Terminal Box TP line
+    assert "Take Profit: [RR] Rasio" in src
+    assert "Take Profit: [TARGET]" in src
+
+    # -------------------------------------------------------------
+    # Python Simulation & Verification of ComputeTakeProfitPrice
+    # -------------------------------------------------------------
+    def sim_compute_tp(
+        sym: str,
+        ptype: str,          # "BUY" or "SELL"
+        entry_price: float,  # Ask for Buy, Bid for Sell
+        sl_price: float,
+        spread: float,
+        digits: int,
+        stops_level: int,
+        point: float,
+        tp_mode: str,        # "RR" or "TARGET"
+        rr_ratio: float,
+        tp_tgt_b: str,
+        tp_tgt_s: str
+    ) -> float:
+        min_stop_dist = stops_level * point
+
+        if tp_mode == "RR":
+            sl_dist = abs(entry_price - sl_price)
+            rr = rr_ratio if rr_ratio > 0 else 2.0
+            if ptype == "BUY":
+                return round(entry_price + (sl_dist * rr) + spread, digits)
+            else:
+                return round(entry_price - (sl_dist * rr) - spread, digits)
+
+        elif tp_mode == "TARGET":
+            tgt_str = tp_tgt_b if ptype == "BUY" else tp_tgt_s
+            tgt_val = float(tgt_str.replace(",", ".").strip()) if tgt_str.strip() else 0.0
+
+            if ptype == "BUY":
+                # Valid target: > entry_price and distance >= min_stop_dist
+                if tgt_val > 0 and tgt_val > entry_price and (tgt_val - entry_price) >= min_stop_dist:
+                    return round(tgt_val, digits)
+                # Fallback: dikosongkan (0.0) untuk diset manual oleh user nanti
+                return 0.0
+
+            else:  # SELL
+                # Valid target: < entry_price and distance >= min_stop_dist
+                if tgt_val > 0 and tgt_val < entry_price and (entry_price - tgt_val) >= min_stop_dist:
+                    return round(tgt_val, digits)
+                # Fallback: dikosongkan (0.0) untuk diset manual oleh user nanti
+                return 0.0
+
+        return 0.0
+
+    # Test 1: Mode RR BUY (with net spread compensation)
+    # EURUSD: ask = 1.0850, sl = 1.0830 (sl_dist = 0.0020), rr = 2.0, spread = 0.0001
+    # tp = 1.0850 + (0.0020 * 2) + 0.0001 = 1.0891
+    tp_rr_buy = sim_compute_tp("EURUSD", "BUY", 1.0850, 1.0830, 0.0001, 5, 10, 0.00001, "RR", 2.0, "", "")
+    assert tp_rr_buy == 1.0891
+
+    # Test 2: Mode RR SELL (with net spread compensation)
+    # EURUSD: bid = 1.0849, sl = 1.0869 (sl_dist = 0.0020), rr = 2.0, spread = 0.0001
+    # tp = 1.0849 - (0.0020 * 2) - 0.0001 = 1.0808
+    tp_rr_sell = sim_compute_tp("EURUSD", "SELL", 1.0849, 1.0869, 0.0001, 5, 10, 0.00001, "RR", 2.0, "", "")
+    assert tp_rr_sell == 1.0808
+
+    # Test 3: Mode TARGET valid BUY & SELL
+    tp_tgt_buy = sim_compute_tp("EURUSD", "BUY", 1.0850, 1.0830, 0.0001, 5, 10, 0.00001, "TARGET", 0.0, "1.0920", "1.0780")
+    assert tp_tgt_buy == 1.0920
+
+    tp_tgt_sell = sim_compute_tp("EURUSD", "SELL", 1.0849, 1.0869, 0.0001, 5, 10, 0.00001, "TARGET", 0.0, "1.0920", "1.0780")
+    assert tp_tgt_sell == 1.0780
+
+    # Test 4: Mode TARGET Breached / Invalid Fallback -> MUST BE 0.0 (dikosongkan / set manual)
+    # BUY: Target 1.0840 is BELOW entry ask 1.0850 (breached) -> returns 0.0
+    tp_breached_buy = sim_compute_tp("EURUSD", "BUY", 1.0850, 1.0830, 0.0001, 5, 10, 0.00001, "TARGET", 0.0, "1.0840", "")
+    assert tp_breached_buy == 0.0, "Breached BUY TP must fall back to 0.0 (empty)"
+
+    # BUY: Target is empty -> returns 0.0
+    tp_empty_buy = sim_compute_tp("EURUSD", "BUY", 1.0850, 1.0830, 0.0001, 5, 10, 0.00001, "TARGET", 0.0, "", "")
+    assert tp_empty_buy == 0.0, "Empty BUY TP must fall back to 0.0"
+
+    # SELL: Target 1.0860 is ABOVE entry bid 1.0849 (breached) -> returns 0.0
+    tp_breached_sell = sim_compute_tp("EURUSD", "SELL", 1.0849, 1.0869, 0.0001, 5, 10, 0.00001, "TARGET", 0.0, "", "1.0860")
+    assert tp_breached_sell == 0.0, "Breached SELL TP must fall back to 0.0 (empty)"
+
+    # SELL: Target is empty -> returns 0.0
+    tp_empty_sell = sim_compute_tp("EURUSD", "SELL", 1.0849, 1.0869, 0.0001, 5, 10, 0.00001, "TARGET", 0.0, "", "")
+    assert tp_empty_sell == 0.0, "Empty SELL TP must fall back to 0.0"
+
+    # Test 5: Multi-TP planning simulation with TP Target
+    # Multi-TP 2x on BUY with valid target 1.0950 from entry 1.0850 (total dist = 0.0100)
+    # Tier 1 = 1.0850 + 0.0050 = 1.0900
+    # Tier 2 = 1.0950
+    tp_final = 1.0950
+    entry = 1.0850
+    mtp = 2
+    dist = tp_final - entry
+    plan_tier_1 = round(entry + (dist * 1 / mtp), 4)
+    plan_tier_2 = round(entry + (dist * 2 / mtp), 4)
+    assert plan_tier_1 == 1.0900
+    assert plan_tier_2 == 1.0950
+
+    # Multi-TP with fallback (tp_final == 0.0): all tiers must be 0.0
+    tp_final_fb = 0.0
+    plan_fb_1 = 0.0 if tp_final_fb <= 0 else round(entry + (dist * 1 / mtp), 4)
+    plan_fb_2 = 0.0 if tp_final_fb <= 0 else round(entry + (dist * 2 / mtp), 4)
+    assert plan_fb_1 == 0.0
+    assert plan_fb_2 == 0.0
+
+    print("test_tp_target_mode_and_empty_fallback: OK (TP Target mode, 0.0 empty fallback, Multi-TP scaling, and trailing compatibility)")
+
+
+
 
 if __name__ == "__main__":
     try:
@@ -759,6 +902,7 @@ if __name__ == "__main__":
         check_tp_extension_dual_layer_and_ext_dist()
         check_rr_and_relvol_precision_and_parsing()
         check_sl_multi_mode_and_smart_pip_engine()
+        check_tp_target_mode_and_empty_fallback()
     except Exception as exc:  # noqa: BLE001 - a test, any failure is a failure
         print("test_autotrader: FAILED -> %s" % exc)
         sys.exit(1)

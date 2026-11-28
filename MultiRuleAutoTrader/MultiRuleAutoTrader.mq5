@@ -48,6 +48,12 @@ enum ENUM_SL_MODE
    SL_MODE_TARGET  = 2  // Exact Price Target (Fixed Level)
 };
 
+enum ENUM_TP_MODE
+{
+   TP_MODE_RR     = 0, // Risk:Reward Ratio (Default)
+   TP_MODE_TARGET = 1  // Exact Price Target (Fixed Level / Resistance / Support)
+};
+
 enum ENUM_RULE_SORT_COL
 {
    RULE_SORT_NO,
@@ -92,6 +98,9 @@ struct AutoTraderRule
    double               sl_value;          // SL Value (% for ATR, pips for RANGE)
    string               sl_target_buy;     // Exact SL price target for BUY
    string               sl_target_sell;    // Exact SL price target for SELL
+   ENUM_TP_MODE         tp_mode;           // TP Mode: RR (Default) or TARGET
+   string               tp_target_buy;     // Exact TP price target for BUY
+   string               tp_target_sell;    // Exact TP price target for SELL
    // Signal Selection Flags
    bool                 sig_engulfing;     // Strong Engulfing Reversal
    bool                 sig_hammer_ss;     // Strong Hammer (Buy) / Strong Shooting Star (Sell)
@@ -147,9 +156,10 @@ input bool                 InpDefaultSigHmrSS  = true;           // Default Enab
 input bool                 InpDefaultSigStochHA= true;           // Default Enable Stoch + Heikin Ashi
 input ENUM_SIGNAL_MODE     InpDefaultSigMode   = SIGNAL_MODE_ANY;// Default Signal Mode (ANY/COMBO)
 
-input group "=== STOP LOSS SETTINGS ==="
+input group "=== STOP LOSS & TAKE PROFIT SETTINGS ==="
 input ENUM_SL_MODE         InpDefaultSLMode    = SL_MODE_ATR_PCT; // Default Stop Loss Mode
 input double               InpDefaultSLVal     = 50.0;            // Default SL Value (50% ATR or 15 Pips)
+input ENUM_TP_MODE         InpDefaultTPMode    = TP_MODE_RR;      // Default Take Profit Mode
 
 input group "=== AUTO TRAIL SL & TP (EWMA TR ENGINE) ==="
 input bool                 InpEnableTrail      = true;           // Default Enable Trail SL & TP
@@ -224,6 +234,9 @@ ENUM_SL_MODE         g_form_sl_mode     = SL_MODE_ATR_PCT;
 double               g_form_sl_val      = 50.0;
 string               g_form_sl_target_buy = "";
 string               g_form_sl_target_sell= "";
+ENUM_TP_MODE         g_form_tp_mode       = TP_MODE_RR;
+string               g_form_tp_target_buy = "";
+string               g_form_tp_target_sell= "";
 bool                 g_form_trail_on    = true;
 double               g_form_trail_dist  = 1.10; // Max Proximity in EWMA TR units
 double               g_form_atr_mult    = 1.25; // RelVol Threshold
@@ -275,6 +288,7 @@ string FormatFloatClean(double val, int max_dec = 2);
 string FormatRR(double rr);
 double GetSmartPipSize(const string sym);
 double ComputeStopLossPrice(const string sym, const ENUM_TIMEFRAMES tf, const ENUM_POSITION_TYPE ptype, const double anchor_price, const double entry_price, const double spread, const int digits, const ENUM_SL_MODE sl_mode, const double sl_val, const string sl_tgt_b, const string sl_tgt_s, const int rule_idx);
+double ComputeTakeProfitPrice(const string sym, const ENUM_TIMEFRAMES tf, const ENUM_POSITION_TYPE ptype, const double entry_price, const double sl_price, const double spread, const int digits, const ENUM_TP_MODE tp_mode, const double rr_ratio, const string tp_tgt_b, const string tp_tgt_s, const int rule_idx = -1);
 double GetTrueRange(const string sym, const ENUM_TIMEFRAMES tf, int shift = 0);
 double GetEWMA_TR(const string sym, const ENUM_TIMEFRAMES tf, int barsToUse = 30, double lambda = 0.90);
 bool CheckAndExtendTP(ulong ticket, double relVolThreshold, double maxDistATR, double extendFactor, double maxExtendATR, double lambda);
@@ -454,6 +468,70 @@ double ComputeStopLossPrice(const string sym, const ENUM_TIMEFRAMES tf, const EN
    double def_atr = CalculateATR50(sym, AtrBaseTF(tf), InpATRPeriod);
    return (ptype == POSITION_TYPE_BUY) ? NormalizeDouble(anchor_price - def_atr, digits)
                                        : NormalizeDouble(anchor_price + def_atr + spread, digits);
+}
+
+//+------------------------------------------------------------------+
+//| COMPUTE TAKE PROFIT PRICE ACROSS 2 TP MODES                      |
+//| RR (Net Spread Compensated) vs TARGET (Exact Price / 0 Fallback) |
+//+------------------------------------------------------------------+
+double ComputeTakeProfitPrice(const string sym, const ENUM_TIMEFRAMES tf, const ENUM_POSITION_TYPE ptype,
+                             const double entry_price, const double sl_price, const double spread,
+                             const int digits, const ENUM_TP_MODE tp_mode, const double rr_ratio,
+                             const string tp_tgt_b, const string tp_tgt_s, const int rule_idx)
+{
+   double pt = SymbolInfoDouble(sym, SYMBOL_POINT);
+   if(pt <= 0) pt = 0.00001;
+   
+   // 1. TP MODE: RR (Net Spread Compensated)
+   if(tp_mode == TP_MODE_RR)
+   {
+      double sl_dist = MathAbs(entry_price - sl_price);
+      double rr = (rr_ratio > 0) ? rr_ratio : 2.0;
+      if(ptype == POSITION_TYPE_BUY)
+      {
+         return NormalizeDouble(entry_price + (sl_dist * rr) + spread, digits);
+      }
+      else
+      {
+         return NormalizeDouble(entry_price - (sl_dist * rr) - spread, digits);
+      }
+   }
+   
+   // 2. TP MODE: TARGET (Exact Price Target with Safe Fallback to 0.0 / No TP)
+   if(tp_mode == TP_MODE_TARGET)
+   {
+      long stops_level = SymbolInfoInteger(sym, SYMBOL_TRADE_STOPS_LEVEL);
+      double min_stop_dist = stops_level * pt;
+      
+      if(ptype == POSITION_TYPE_BUY)
+      {
+         double tgt_price = ParseDoubleClean(tp_tgt_b);
+         // Valid target: diisi > 0 dan posisinya berada di atas harga entri (Ask) minimal jarak stops_level
+         if(tgt_price > 0 && tgt_price > entry_price && (tgt_price - entry_price) >= min_stop_dist)
+         {
+            return NormalizeDouble(tgt_price, digits);
+         }
+         // Fallback sesuai preferensi pengguna: TP dikosongkan (0.0) agar bisa diset manual nanti
+         PrintFormat("[TP TARGET FALLBACK] %s BUY Rule #%d: Entry=%.5f telah melewati TP Target (%.5f) atau target kosong/invalid. TP dikosongkan (0.0) untuk diset manual.",
+                     sym, rule_idx + 1, entry_price, tgt_price);
+         return 0.0;
+      }
+      else // SELL
+      {
+         double tgt_price = ParseDoubleClean(tp_tgt_s);
+         // Valid target: diisi > 0 dan posisinya berada di bawah harga entri (Bid) minimal jarak stops_level
+         if(tgt_price > 0 && tgt_price < entry_price && (entry_price - tgt_price) >= min_stop_dist)
+         {
+            return NormalizeDouble(tgt_price, digits);
+         }
+         // Fallback sesuai preferensi pengguna: TP dikosongkan (0.0) agar bisa diset manual nanti
+         PrintFormat("[TP TARGET FALLBACK] %s SELL Rule #%d: Entry=%.5f telah melewati TP Target (%.5f) atau target kosong/invalid. TP dikosongkan (0.0) untuk diset manual.",
+                     sym, rule_idx + 1, entry_price, tgt_price);
+         return 0.0;
+      }
+   }
+   
+   return 0.0;
 }
 
 //+------------------------------------------------------------------+
@@ -1831,35 +1909,131 @@ void CreateDashboardUI()
       CreateButton("BTN_TOGGLE_SIG_MODE", root_x + 365, row_b_y, 155, 20, sm_str, sm_bg, sm_cl, sm_cl);
    }
    
-   // Row C: Risk Reward & Timeframe (y = upper_y + 72)
+   // Row C: Take Profit Mode & Ratio / Target & Timeframe (y = upper_y + 72)
    int row_c_y = upper_y + 72;
-   CreateLabel("LBL_RR", root_x + 22, row_c_y + 3, "RR RATIO:", CLR_TEXT_PURE, 8, true);
-   CreateEdit("INP_RR", root_x + 85, row_c_y, 75, 20, FormatFloatClean(g_form_rr, 2), CLR_CANVAS_BG, CLR_CYAN_NEON);
+   CreateLabel("LBL_TP_MODE", root_x + 22, row_c_y + 3, "TP MODE:", CLR_TEXT_PURE, 8, true);
+   string tp_btn_lbl = (g_form_tp_mode == TP_MODE_TARGET) ? "TP: TARGET" : "TP: RR";
+   color  tp_btn_clr = (g_form_tp_mode == TP_MODE_TARGET) ? CLR_BULL_NEON : CLR_CYAN_NEON;
+   CreateButton("BTN_TOGGLE_TP_MODE", root_x + 85, row_c_y, 85, 20, tp_btn_lbl, CLR_CANVAS_BG, tp_btn_clr, CLR_BORDER_HARD);
    
-   CreateLabel("LBL_TF", root_x + 175, row_c_y + 3, "TIMEFRAME (MIN):", CLR_TEXT_PURE, 8, true);
-   int tf_min = 5;
-   if(g_form_tf == PERIOD_M1) tf_min = 1;
-   else if(g_form_tf == PERIOD_M5) tf_min = 5;
-   else if(g_form_tf == PERIOD_M15) tf_min = 15;
-   else if(g_form_tf == PERIOD_M30) tf_min = 30;
-   else if(g_form_tf == PERIOD_H1) tf_min = 60;
-   else if(g_form_tf == PERIOD_H4) tf_min = 240;
-   else if(g_form_tf == PERIOD_D1) tf_min = 1440;
-   CreateEdit("INP_TF", root_x + 295, row_c_y, 40, 20, IntegerToString(tf_min), CLR_CANVAS_BG, CLR_CYAN_NEON);
-   
-   if(g_form_tf == PERIOD_M5)
+   if(g_form_tp_mode == TP_MODE_RR)
    {
-      string m1_lbl = g_form_m1_fallback ? "M1: ON" : "M1: OFF";
-      color m1_bg   = g_form_m1_fallback ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG;
-      color m1_clr  = g_form_m1_fallback ? CLR_BULL_NEON : CLR_TEXT_MED;
-      CreateButton("BTN_TOGGLE_M1", root_x + 340, row_c_y, 55, 20, m1_lbl, m1_bg, m1_clr, m1_clr);
+      CreateLabel("LBL_RR", root_x + 175, row_c_y + 3, "RR:", CLR_TEXT_PURE, 8, true);
+      CreateEdit("INP_RR", root_x + 200, row_c_y, 48, 20, FormatFloatClean(g_form_rr, 2), CLR_CANVAS_BG, CLR_CYAN_NEON);
+      
+      CreateLabel("LBL_TF", root_x + 252, row_c_y + 3, "TF:", CLR_TEXT_PURE, 8, true);
+      int tf_min = 5;
+      if(g_form_tf == PERIOD_M1) tf_min = 1;
+      else if(g_form_tf == PERIOD_M5) tf_min = 5;
+      else if(g_form_tf == PERIOD_M15) tf_min = 15;
+      else if(g_form_tf == PERIOD_M30) tf_min = 30;
+      else if(g_form_tf == PERIOD_H1) tf_min = 60;
+      else if(g_form_tf == PERIOD_H4) tf_min = 240;
+      else if(g_form_tf == PERIOD_D1) tf_min = 1440;
+      CreateEdit("INP_TF", root_x + 275, row_c_y, 30, 20, IntegerToString(tf_min), CLR_CANVAS_BG, CLR_CYAN_NEON);
+      
+      if(g_form_tf == PERIOD_M5)
+      {
+         string m1_lbl = g_form_m1_fallback ? "M1: ON" : "M1: OFF";
+         color m1_bg   = g_form_m1_fallback ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG;
+         color m1_clr  = g_form_m1_fallback ? CLR_BULL_NEON : CLR_TEXT_MED;
+         CreateButton("BTN_TOGGLE_M1", root_x + 310, row_c_y, 45, 20, m1_lbl, m1_bg, m1_clr, m1_clr);
+      }
+      
+      CreateLabel("LBL_MAX_ORD", root_x + 360, row_c_y + 3, "MAX:", CLR_TEXT_PURE, 8, true);
+      string max_ord_str = (g_form_max_orders <= 0) ? "UNL" : IntegerToString(g_form_max_orders);
+      CreateEdit("INP_MAX_ORD", root_x + 395, row_c_y, 35, 20, max_ord_str, CLR_CANVAS_BG, CLR_GOLD_NEON);
+      string max_btn_lbl = (g_form_max_orders <= 0) ? "UNL" : IntegerToString(g_form_max_orders) + "x";
+      CreateButton("BTN_TOGGLE_MAX_ORD", root_x + 435, row_c_y, 30, 20, max_btn_lbl, CLR_PANEL_BG, CLR_CYAN_NEON, CLR_BORDER_HARD);
    }
-   
-   CreateLabel("LBL_MAX_ORD", root_x + 400, row_c_y + 3, "MAX ORD:", CLR_TEXT_PURE, 8, true);
-   string max_ord_str = (g_form_max_orders <= 0) ? "UNL" : IntegerToString(g_form_max_orders);
-   CreateEdit("INP_MAX_ORD", root_x + 458, row_c_y, 35, 20, max_ord_str, CLR_CANVAS_BG, CLR_GOLD_NEON);
-   string max_btn_lbl = (g_form_max_orders <= 0) ? "UNL" : IntegerToString(g_form_max_orders) + "x";
-   CreateButton("BTN_TOGGLE_MAX_ORD", root_x + 495, row_c_y, 30, 20, max_btn_lbl, CLR_PANEL_BG, CLR_CYAN_NEON, CLR_BORDER_HARD);
+   else // TP_MODE_TARGET
+   {
+      if(g_form_direction == TRADE_DIR_BOTH)
+      {
+         CreateLabel("LBL_TP_TGT_B", root_x + 175, row_c_y + 3, "B TP:", CLR_BULL_NEON, 7, true);
+         CreateEdit("INP_TP_TGT_B", root_x + 205, row_c_y, 60, 20, g_form_tp_target_buy, CLR_CANVAS_BG, CLR_TEXT_PURE);
+         
+         CreateLabel("LBL_TP_TGT_S", root_x + 270, row_c_y + 3, "S TP:", CLR_BEAR_NEON, 7, true);
+         CreateEdit("INP_TP_TGT_S", root_x + 300, row_c_y, 60, 20, g_form_tp_target_sell, CLR_CANVAS_BG, CLR_TEXT_PURE);
+         
+         CreateLabel("LBL_TF", root_x + 365, row_c_y + 3, "TF:", CLR_TEXT_PURE, 8, true);
+         int tf_min = 5;
+         if(g_form_tf == PERIOD_M1) tf_min = 1;
+         else if(g_form_tf == PERIOD_M5) tf_min = 5;
+         else if(g_form_tf == PERIOD_M15) tf_min = 15;
+         else if(g_form_tf == PERIOD_M30) tf_min = 30;
+         else if(g_form_tf == PERIOD_H1) tf_min = 60;
+         else if(g_form_tf == PERIOD_H4) tf_min = 240;
+         else if(g_form_tf == PERIOD_D1) tf_min = 1440;
+         CreateEdit("INP_TF", root_x + 388, row_c_y, 25, 20, IntegerToString(tf_min), CLR_CANVAS_BG, CLR_CYAN_NEON);
+         
+         CreateLabel("LBL_MAX_ORD", root_x + 418, row_c_y + 3, "MAX:", CLR_TEXT_PURE, 8, true);
+         string max_ord_str = (g_form_max_orders <= 0) ? "UNL" : IntegerToString(g_form_max_orders);
+         CreateEdit("INP_MAX_ORD", root_x + 448, row_c_y, 30, 20, max_ord_str, CLR_CANVAS_BG, CLR_GOLD_NEON);
+         string max_btn_lbl = (g_form_max_orders <= 0) ? "UNL" : IntegerToString(g_form_max_orders) + "x";
+         CreateButton("BTN_TOGGLE_MAX_ORD", root_x + 482, row_c_y, 28, 20, max_btn_lbl, CLR_PANEL_BG, CLR_CYAN_NEON, CLR_BORDER_HARD);
+      }
+      else if(g_form_direction == TRADE_DIR_BUY)
+      {
+         CreateLabel("LBL_TP_TGT_B", root_x + 175, row_c_y + 3, "BUY TP:", CLR_BULL_NEON, 7, true);
+         CreateEdit("INP_TP_TGT_B", root_x + 230, row_c_y, 85, 20, g_form_tp_target_buy, CLR_CANVAS_BG, CLR_TEXT_PURE);
+         
+         CreateLabel("LBL_TF", root_x + 320, row_c_y + 3, "TF:", CLR_TEXT_PURE, 8, true);
+         int tf_min = 5;
+         if(g_form_tf == PERIOD_M1) tf_min = 1;
+         else if(g_form_tf == PERIOD_M5) tf_min = 5;
+         else if(g_form_tf == PERIOD_M15) tf_min = 15;
+         else if(g_form_tf == PERIOD_M30) tf_min = 30;
+         else if(g_form_tf == PERIOD_H1) tf_min = 60;
+         else if(g_form_tf == PERIOD_H4) tf_min = 240;
+         else if(g_form_tf == PERIOD_D1) tf_min = 1440;
+         CreateEdit("INP_TF", root_x + 342, row_c_y, 30, 20, IntegerToString(tf_min), CLR_CANVAS_BG, CLR_CYAN_NEON);
+         
+         if(g_form_tf == PERIOD_M5)
+         {
+            string m1_lbl = g_form_m1_fallback ? "M1: ON" : "M1: OFF";
+            color m1_bg   = g_form_m1_fallback ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG;
+            color m1_clr  = g_form_m1_fallback ? CLR_BULL_NEON : CLR_TEXT_MED;
+            CreateButton("BTN_TOGGLE_M1", root_x + 375, row_c_y, 45, 20, m1_lbl, m1_bg, m1_clr, m1_clr);
+         }
+         
+         CreateLabel("LBL_MAX_ORD", root_x + 425, row_c_y + 3, "MAX:", CLR_TEXT_PURE, 8, true);
+         string max_ord_str = (g_form_max_orders <= 0) ? "UNL" : IntegerToString(g_form_max_orders);
+         CreateEdit("INP_MAX_ORD", root_x + 455, row_c_y, 30, 20, max_ord_str, CLR_CANVAS_BG, CLR_GOLD_NEON);
+         string max_btn_lbl = (g_form_max_orders <= 0) ? "UNL" : IntegerToString(g_form_max_orders) + "x";
+         CreateButton("BTN_TOGGLE_MAX_ORD", root_x + 490, row_c_y, 28, 20, max_btn_lbl, CLR_PANEL_BG, CLR_CYAN_NEON, CLR_BORDER_HARD);
+      }
+      else // TRADE_DIR_SELL
+      {
+         CreateLabel("LBL_TP_TGT_S", root_x + 175, row_c_y + 3, "SELL TP:", CLR_BEAR_NEON, 7, true);
+         CreateEdit("INP_TP_TGT_S", root_x + 230, row_c_y, 85, 20, g_form_tp_target_sell, CLR_CANVAS_BG, CLR_TEXT_PURE);
+         
+         CreateLabel("LBL_TF", root_x + 320, row_c_y + 3, "TF:", CLR_TEXT_PURE, 8, true);
+         int tf_min = 5;
+         if(g_form_tf == PERIOD_M1) tf_min = 1;
+         else if(g_form_tf == PERIOD_M5) tf_min = 5;
+         else if(g_form_tf == PERIOD_M15) tf_min = 15;
+         else if(g_form_tf == PERIOD_M30) tf_min = 30;
+         else if(g_form_tf == PERIOD_H1) tf_min = 60;
+         else if(g_form_tf == PERIOD_H4) tf_min = 240;
+         else if(g_form_tf == PERIOD_D1) tf_min = 1440;
+         CreateEdit("INP_TF", root_x + 342, row_c_y, 30, 20, IntegerToString(tf_min), CLR_CANVAS_BG, CLR_CYAN_NEON);
+         
+         if(g_form_tf == PERIOD_M5)
+         {
+            string m1_lbl = g_form_m1_fallback ? "M1: ON" : "M1: OFF";
+            color m1_bg   = g_form_m1_fallback ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG;
+            color m1_clr  = g_form_m1_fallback ? CLR_BULL_NEON : CLR_TEXT_MED;
+            CreateButton("BTN_TOGGLE_M1", root_x + 375, row_c_y, 45, 20, m1_lbl, m1_bg, m1_clr, m1_clr);
+         }
+         
+         CreateLabel("LBL_MAX_ORD", root_x + 425, row_c_y + 3, "MAX:", CLR_TEXT_PURE, 8, true);
+         string max_ord_str = (g_form_max_orders <= 0) ? "UNL" : IntegerToString(g_form_max_orders);
+         CreateEdit("INP_MAX_ORD", root_x + 455, row_c_y, 30, 20, max_ord_str, CLR_CANVAS_BG, CLR_GOLD_NEON);
+         string max_btn_lbl = (g_form_max_orders <= 0) ? "UNL" : IntegerToString(g_form_max_orders) + "x";
+         CreateButton("BTN_TOGGLE_MAX_ORD", root_x + 490, row_c_y, 28, 20, max_btn_lbl, CLR_PANEL_BG, CLR_CYAN_NEON, CLR_BORDER_HARD);
+      }
+   }
    
    // Row D: Stop Loss Mode & Value / Target (y = upper_y + 96)
    int row_d_y = upper_y + 96;
@@ -2108,6 +2282,9 @@ void UpdatePreviewTerminalBox()
    double       prev_sl_val         = g_form_sl_val;
    string       prev_sl_target_buy  = g_form_sl_target_buy;
    string       prev_sl_target_sell = g_form_sl_target_sell;
+   ENUM_TP_MODE prev_tp_mode        = g_form_tp_mode;
+   string       prev_tp_target_buy  = g_form_tp_target_buy;
+   string       prev_tp_target_sell = g_form_tp_target_sell;
    string prev_rule_tag = (g_editing_rule_idx >= 0) ? StringFormat("[RULE #%d EDIT]", g_editing_rule_idx + 1) : "[FORM INPUT]";
    
    int total_rules = ArraySize(g_rules);
@@ -2118,6 +2295,9 @@ void UpdatePreviewTerminalBox()
       prev_sl_val         = g_rules[idx].sl_value;
       prev_sl_target_buy  = g_rules[idx].sl_target_buy;
       prev_sl_target_sell = g_rules[idx].sl_target_sell;
+      prev_tp_mode        = g_rules[idx].tp_mode;
+      prev_tp_target_buy  = g_rules[idx].tp_target_buy;
+      prev_tp_target_sell = g_rules[idx].tp_target_sell;
       prev_sym   = g_rules[idx].symbol;
       prev_tf    = StringSubstr(EnumToString(g_rules[idx].timeframe), 7);
       if(g_rules[idx].timeframe == PERIOD_M5)
@@ -2181,17 +2361,37 @@ void UpdatePreviewTerminalBox()
          sl_desc = StringFormat("Stop Loss: [TARGET] Buy SL: %s | Sell SL: %s (Auto Safe Fallback)", prev_sl_target_buy != "" ? prev_sl_target_buy : "SafeAuto", prev_sl_target_sell != "" ? prev_sl_target_sell : "SafeAuto");
    }
    
+   string tp_desc = "";
+   color  tp_clr  = CLR_CYAN_NEON;
+   if(prev_tp_mode == TP_MODE_RR)
+   {
+      tp_desc = StringFormat("Take Profit: [RR] Rasio %s (Net Spread Compensated)", FormatRR(prev_rr));
+      tp_clr  = CLR_CYAN_NEON;
+   }
+   else if(prev_tp_mode == TP_MODE_TARGET)
+   {
+      tp_clr = CLR_BULL_NEON;
+      if(prev_dir == "BUY ONLY")
+         tp_desc = StringFormat("Take Profit: [TARGET] Buy TP: %s%s", prev_tp_target_buy != "" ? prev_tp_target_buy : "Tanpa TP", prev_tp_target_buy == "" ? " (Set Manual)" : "");
+      else if(prev_dir == "SELL ONLY")
+         tp_desc = StringFormat("Take Profit: [TARGET] Sell TP: %s%s", prev_tp_target_sell != "" ? prev_tp_target_sell : "Tanpa TP", prev_tp_target_sell == "" ? " (Set Manual)" : "");
+      else
+         tp_desc = StringFormat("Take Profit: [TARGET] Buy TP: %s | Sell TP: %s", prev_tp_target_buy != "" ? prev_tp_target_buy : "Manual", prev_tp_target_sell != "" ? prev_tp_target_sell : "Manual");
+   }
+
    string l1 = StringFormat("Target: %s (%s) | %s | %s", prev_sym, prev_tf, prev_dir, prev_rule_tag);
-   string l2 = StringFormat("Rasio RR: %s | Mode Lot: %s | Multi TP: %dx", FormatRR(prev_rr), prev_lot, prev_mtp);
+   string l2 = tp_desc;
    string l3 = sl_desc;
-   string l4 = StringFormat("Entry: %dx | Mode: %s | Sinyal: %s", prev_mult, prev_sm, sig_list);
-   string l5 = "-------------------------------------------------------------";
+   string l4 = StringFormat("Mode Lot: %s | Multi TP: %dx | Entry: %dx | Mode: %s", prev_lot, prev_mtp, prev_mult, prev_sm);
+   string l5 = StringFormat("Sinyal Aktif: %s", sig_list);
+   string l6_sep = "-------------------------------------------------------------";
    
    CreateLabel("SIM_L1", prev_x + 10, line_y,       l1, CLR_TEXT_PURE, 8, true);
-   CreateLabel("SIM_L2", prev_x + 10, line_y + 18,  l2, CLR_TEXT_MED, 8, false);
+   CreateLabel("SIM_L2", prev_x + 10, line_y + 18,  l2, tp_clr, 8, true);
    CreateLabel("SIM_L3", prev_x + 10, line_y + 36,  l3, sl_clr, 8, true);
-   CreateLabel("SIM_L4", prev_x + 10, line_y + 54,  l4, CLR_CYAN_NEON, 8, false);
-   CreateLabel("SIM_L5", prev_x + 10, line_y + 70,  l5, CLR_BORDER_HARD, 7, false);
+   CreateLabel("SIM_L4", prev_x + 10, line_y + 54,  l4, CLR_GOLD_NEON, 8, false);
+   CreateLabel("SIM_L5", prev_x + 10, line_y + 70,  l5, CLR_CYAN_NEON, 8, false);
+   CreateLabel("SIM_L6SEP", prev_x + 10, line_y + 84, l6_sep, CLR_BORDER_HARD, 7, false);
    
    if(prev_trail)
    {
@@ -2280,7 +2480,14 @@ void UpdateDashboardUI()
                        DoubleToString(g_rules[i].lot_value, 1) + (AccountInfoString(ACCOUNT_CURRENCY) != "" ? AccountInfoString(ACCOUNT_CURRENCY) : "M"));
       CreateLabel(r_pfx + "LOT", root_x + 232, cur_y + 9, lot_str, CLR_TEXT_PURE, 8, false);
       
-      CreateLabel(r_pfx + "RR", root_x + 310, cur_y + 9, FormatRR(g_rules[i].risk_reward_ratio), CLR_CYAN_NEON, 8, true);
+      string rr_disp = FormatRR(g_rules[i].risk_reward_ratio);
+      color  rr_clr  = CLR_CYAN_NEON;
+      if(g_rules[i].tp_mode == TP_MODE_TARGET)
+      {
+         rr_disp = "TARGET";
+         rr_clr  = CLR_BULL_NEON;
+      }
+      CreateLabel(r_pfx + "RR", root_x + 310, cur_y + 9, rr_disp, rr_clr, 8, true);
       
       string str_tf = StringSubstr(EnumToString(g_rules[i].timeframe), 7);
       if(g_rules[i].timeframe == PERIOD_M5)
@@ -2304,6 +2511,8 @@ void UpdateDashboardUI()
       if(g_rules[i].sl_mode == SL_MODE_RANGE) f_str = StringFormat("SL:%.0fp ", g_rules[i].sl_value);
       else if(g_rules[i].sl_mode == SL_MODE_TARGET) f_str = "SL:Tgt ";
       else if(g_rules[i].sl_value != 50.0 && g_rules[i].sl_value > 0) f_str = StringFormat("SL:%.0f%% ", g_rules[i].sl_value);
+      
+      if(g_rules[i].tp_mode == TP_MODE_TARGET) f_str += "TP:Tgt ";
       
       if(g_rules[i].direction == TRADE_DIR_BUY)
       {
@@ -2360,7 +2569,7 @@ void SaveStateToFile()
    if(handle != INVALID_HANDLE)
    {
       FileWriteInteger(handle, g_master_power_enabled ? 1 : 0);
-      FileWriteInteger(handle, 8); // v8 = v7 plus sl_mode, sl_value, sl_target_buy, sl_target_sell
+      FileWriteInteger(handle, 9); // v9 = v8 plus tp_mode, tp_target_buy, tp_target_sell
       
       int total_rules = ArraySize(g_rules);
       FileWriteInteger(handle, total_rules);
@@ -2419,6 +2628,15 @@ void SaveStateToFile()
          int sts_len = StringLen(g_rules[i].sl_target_sell);
          FileWriteInteger(handle, sts_len);
          if(sts_len > 0) FileWriteString(handle, g_rules[i].sl_target_sell, sts_len);
+
+         // V9 additions per rule
+         FileWriteInteger(handle, (int)g_rules[i].tp_mode);
+         int tpb_len = StringLen(g_rules[i].tp_target_buy);
+         FileWriteInteger(handle, tpb_len);
+         if(tpb_len > 0) FileWriteString(handle, g_rules[i].tp_target_buy, tpb_len);
+         int tps_len = StringLen(g_rules[i].tp_target_sell);
+         FileWriteInteger(handle, tps_len);
+         if(tps_len > 0) FileWriteString(handle, g_rules[i].tp_target_sell, tps_len);
       }
 
       // 3. Persistent Add/Edit form state (so re-attach keeps last typed values)
@@ -2475,6 +2693,15 @@ void SaveStateToFile()
       FileWriteInteger(handle, f_sts_len);
       if(f_sts_len > 0) FileWriteString(handle, g_form_sl_target_sell, f_sts_len);
 
+      // V9 additions for form state
+      FileWriteInteger(handle, (int)g_form_tp_mode);
+      int f_tpb_len = StringLen(g_form_tp_target_buy);
+      FileWriteInteger(handle, f_tpb_len);
+      if(f_tpb_len > 0) FileWriteString(handle, g_form_tp_target_buy, f_tpb_len);
+      int f_tps_len = StringLen(g_form_tp_target_sell);
+      FileWriteInteger(handle, f_tps_len);
+      if(f_tps_len > 0) FileWriteString(handle, g_form_tp_target_sell, f_tps_len);
+
       FileClose(handle);
    }
 }
@@ -2515,6 +2742,9 @@ void LoadStateFromFile()
       g_rules[0].sl_value          = InpDefaultSLVal;
       g_rules[0].sl_target_buy     = "";
       g_rules[0].sl_target_sell    = "";
+      g_rules[0].tp_mode           = InpDefaultTPMode;
+      g_rules[0].tp_target_buy     = "";
+      g_rules[0].tp_target_sell    = "";
       g_rules[0].bull_bound_entered_time = 0;
       g_rules[0].bear_bound_entered_time = 0;
       g_rules[0].bull_bound_exit_time    = 0;
@@ -2575,7 +2805,7 @@ void LoadStateFromFile()
          g_rules[i].orders_opened_count = FileReadInteger(handle);
          g_rules[i].active            = (FileReadInteger(handle) == 1);
          
-         if(state_ver >= 8)
+         if(state_ver >= 9)
          {
             g_rules[i].sig_engulfing = (FileReadInteger(handle) == 1);
             g_rules[i].sig_hammer_ss = (FileReadInteger(handle) == 1);
@@ -2593,6 +2823,35 @@ void LoadStateFromFile()
             int sts_len = FileReadInteger(handle);
             if(sts_len > 0) g_rules[i].sl_target_sell = FileReadString(handle, sts_len);
             else g_rules[i].sl_target_sell = "";
+            g_rules[i].tp_mode       = (ENUM_TP_MODE)FileReadInteger(handle);
+            int tpb_len = FileReadInteger(handle);
+            if(tpb_len > 0) g_rules[i].tp_target_buy = FileReadString(handle, tpb_len);
+            else g_rules[i].tp_target_buy = "";
+            int tps_len = FileReadInteger(handle);
+            if(tps_len > 0) g_rules[i].tp_target_sell = FileReadString(handle, tps_len);
+            else g_rules[i].tp_target_sell = "";
+         }
+         else if(state_ver >= 8)
+         {
+            g_rules[i].sig_engulfing = (FileReadInteger(handle) == 1);
+            g_rules[i].sig_hammer_ss = (FileReadInteger(handle) == 1);
+            g_rules[i].sig_stoch_ha  = (FileReadInteger(handle) == 1);
+            g_rules[i].signal_mode   = (ENUM_SIGNAL_MODE)FileReadInteger(handle);
+            g_rules[i].trail_be_rem_dist_pct = FileReadDouble(handle);
+            g_rules[i].allow_m1_fallback = (FileReadInteger(handle) == 1);
+            g_rules[i].continuation_mode = (FileReadInteger(handle) == 1);
+            g_rules[i].trail_ext_rem_dist_pct = FileReadDouble(handle);
+            g_rules[i].sl_mode       = (ENUM_SL_MODE)FileReadInteger(handle);
+            g_rules[i].sl_value      = FileReadDouble(handle);
+            int stb_len = FileReadInteger(handle);
+            if(stb_len > 0) g_rules[i].sl_target_buy = FileReadString(handle, stb_len);
+            else g_rules[i].sl_target_buy = "";
+            int sts_len = FileReadInteger(handle);
+            if(sts_len > 0) g_rules[i].sl_target_sell = FileReadString(handle, sts_len);
+            else g_rules[i].sl_target_sell = "";
+            g_rules[i].tp_mode       = InpDefaultTPMode;
+            g_rules[i].tp_target_buy = "";
+            g_rules[i].tp_target_sell= "";
          }
          else if(state_ver >= 7)
          {
@@ -2702,7 +2961,40 @@ void LoadStateFromFile()
          g_form_trail_dist  = FileReadDouble(handle);
          g_form_atr_mult    = FileReadDouble(handle);
          
-         if(state_ver >= 8 && FileIsEnding(handle) == false)
+         if(state_ver >= 9 && FileIsEnding(handle) == false)
+         {
+            g_form_sig_eng   = (FileReadInteger(handle) == 1);
+            g_form_sig_hmr   = (FileReadInteger(handle) == 1);
+            g_form_sig_stoch = (FileReadInteger(handle) == 1);
+            g_form_sig_mode  = (ENUM_SIGNAL_MODE)FileReadInteger(handle);
+            g_form_be_dist_pct = FileReadDouble(handle);
+            g_form_m1_fallback = (FileReadInteger(handle) == 1);
+            g_form_continuation= (FileReadInteger(handle) == 1);
+            g_form_ext_dist_pct= FileReadDouble(handle);
+            if(FileIsEnding(handle) == false)
+            {
+               g_form_sl_mode = (ENUM_SL_MODE)FileReadInteger(handle);
+               g_form_sl_val  = FileReadDouble(handle);
+               int f_stb_len  = FileReadInteger(handle);
+               if(f_stb_len > 0) g_form_sl_target_buy = FileReadString(handle, f_stb_len);
+               else g_form_sl_target_buy = "";
+               int f_sts_len  = FileReadInteger(handle);
+               if(f_sts_len > 0) g_form_sl_target_sell = FileReadString(handle, f_sts_len);
+               else g_form_sl_target_sell = "";
+               
+               if(FileIsEnding(handle) == false)
+               {
+                  g_form_tp_mode = (ENUM_TP_MODE)FileReadInteger(handle);
+                  int f_tpb_len  = FileReadInteger(handle);
+                  if(f_tpb_len > 0) g_form_tp_target_buy = FileReadString(handle, f_tpb_len);
+                  else g_form_tp_target_buy = "";
+                  int f_tps_len  = FileReadInteger(handle);
+                  if(f_tps_len > 0) g_form_tp_target_sell = FileReadString(handle, f_tps_len);
+                  else g_form_tp_target_sell = "";
+               }
+            }
+         }
+         else if(state_ver >= 8 && FileIsEnding(handle) == false)
          {
             g_form_sig_eng   = (FileReadInteger(handle) == 1);
             g_form_sig_hmr   = (FileReadInteger(handle) == 1);
@@ -2853,6 +3145,14 @@ void CaptureFormInputs()
    {
       g_form_sl_target_sell = ObjectGetString(0, g_prefix + "INP_SL_TGT_S", OBJPROP_TEXT);
    }
+   if(ObjectFind(0, g_prefix + "INP_TP_TGT_B") >= 0)
+   {
+      g_form_tp_target_buy = ObjectGetString(0, g_prefix + "INP_TP_TGT_B", OBJPROP_TEXT);
+   }
+   if(ObjectFind(0, g_prefix + "INP_TP_TGT_S") >= 0)
+   {
+      g_form_tp_target_sell = ObjectGetString(0, g_prefix + "INP_TP_TGT_S", OBJPROP_TEXT);
+   }
    
    string mord_str = ObjectGetString(0, g_prefix + "INP_MAX_ORD", OBJPROP_TEXT);
    if(mord_str != "")
@@ -2911,6 +3211,17 @@ void OnChartEvent(const int id,
       if(sparam == g_prefix + "BTN_TOGGLE_MASTER")
       {
          g_master_power_enabled = !g_master_power_enabled;
+         CreateDashboardUI();
+         return;
+      }
+      else if(sparam == g_prefix + "BTN_TOGGLE_TP_MODE")
+      {
+         CaptureFormInputs();
+         if(g_editing_rule_idx < 0) g_selected_rule_idx = -1;
+         if(g_form_tp_mode == TP_MODE_RR)
+            g_form_tp_mode = TP_MODE_TARGET;
+         else
+            g_form_tp_mode = TP_MODE_RR;
          CreateDashboardUI();
          return;
       }
@@ -3081,6 +3392,9 @@ void OnChartEvent(const int id,
          g_form_sl_val     = InpDefaultSLVal;
          g_form_sl_target_buy = "";
          g_form_sl_target_sell= "";
+         g_form_tp_mode    = InpDefaultTPMode;
+         g_form_tp_target_buy = "";
+         g_form_tp_target_sell= "";
          g_editing_rule_idx = -1;
          CreateDashboardUI();
          return;
@@ -3189,6 +3503,14 @@ void OnChartEvent(const int id,
          string sl_tgt_s_val = "";
          if(ObjectFind(0, g_prefix + "INP_SL_TGT_S") >= 0)
             sl_tgt_s_val = ObjectGetString(0, g_prefix + "INP_SL_TGT_S", OBJPROP_TEXT);
+            
+         string tp_tgt_b_val = "";
+         if(ObjectFind(0, g_prefix + "INP_TP_TGT_B") >= 0)
+            tp_tgt_b_val = ObjectGetString(0, g_prefix + "INP_TP_TGT_B", OBJPROP_TEXT);
+            
+         string tp_tgt_s_val = "";
+         if(ObjectFind(0, g_prefix + "INP_TP_TGT_S") >= 0)
+            tp_tgt_s_val = ObjectGetString(0, g_prefix + "INP_TP_TGT_S", OBJPROP_TEXT);
          
          int max_ord_val = (int)StringToInteger(ObjectGetString(0, g_prefix + "INP_MAX_ORD", OBJPROP_TEXT));
          
@@ -3260,6 +3582,8 @@ void OnChartEvent(const int id,
          g_form_sl_val    = sl_val_input;
          g_form_sl_target_buy = sl_tgt_b_val;
          g_form_sl_target_sell= sl_tgt_s_val;
+         g_form_tp_target_buy = tp_tgt_b_val;
+         g_form_tp_target_sell= tp_tgt_s_val;
          
          int target_idx = g_editing_rule_idx;
          if(target_idx < 0)
@@ -3290,6 +3614,9 @@ void OnChartEvent(const int id,
          g_rules[target_idx].sl_value            = sl_val_input;
          g_rules[target_idx].sl_target_buy       = sl_tgt_b_val;
          g_rules[target_idx].sl_target_sell      = sl_tgt_s_val;
+         g_rules[target_idx].tp_mode             = g_form_tp_mode;
+         g_rules[target_idx].tp_target_buy       = tp_tgt_b_val;
+         g_rules[target_idx].tp_target_sell      = tp_tgt_s_val;
          g_rules[target_idx].max_orders          = max_ord_val;
          g_rules[target_idx].entry_multiplier    = mult_val;
          g_rules[target_idx].multi_tp          = multi_tp_val;
@@ -3369,6 +3696,9 @@ void OnChartEvent(const int id,
             g_form_sl_val       = g_rules[i].sl_value;
             g_form_sl_target_buy= g_rules[i].sl_target_buy;
             g_form_sl_target_sell= g_rules[i].sl_target_sell;
+            g_form_tp_mode      = g_rules[i].tp_mode;
+            g_form_tp_target_buy= g_rules[i].tp_target_buy;
+            g_form_tp_target_sell= g_rules[i].tp_target_sell;
             CreateDashboardUI();
             return;
          }
@@ -3694,11 +4024,8 @@ void OnTick()
             double sl_dist  = ask - sl_price;
             if(sl_dist <= 0) continue;
             
-            // Net RR Spread Compensation:
-            // Buy entry is at Ask, but closes at Bid. The gross TP target is (ask + sl_dist * RR),
-            // but upon closing, profit is (Bid - Ask) = (target - spread) - Ask = sl_dist * RR - spread.
-            // By adding +spread to the TP price, closing at Bid yields exactly sl_dist * RR net profit.
-            double tp_price = ask + (sl_dist * g_rules[r].risk_reward_ratio) + spread;
+            // Net RR Spread Compensation / TP Target Calculation:
+            double tp_price = ComputeTakeProfitPrice(sym, sig_tf, POSITION_TYPE_BUY, ask, sl_price, spread, digits, g_rules[r].tp_mode, g_rules[r].risk_reward_ratio, g_rules[r].tp_target_buy, g_rules[r].tp_target_sell, r);
             sl_price = NormalizeDouble(sl_price, digits);
             tp_price = NormalizeDouble(tp_price, digits);
             double lots = CalculateLotSize(sym, g_rules[r].lot_mode, g_rules[r].lot_value, ask, sl_price);
@@ -3722,7 +4049,19 @@ void OnTick()
                {
                   int cnt = base_n + ((t <= rem_n) ? 1 : 0);
                   if(cnt <= 0) continue;
-                  plan_tp[plan_cnt] = NormalizeDouble(ask + (sl_dist * g_rules[r].risk_reward_ratio * (double)t) + spread, digits);
+                  if(g_rules[r].tp_mode == TP_MODE_TARGET)
+                  {
+                     if(tp_price <= 0) plan_tp[plan_cnt] = 0.0;
+                     else
+                     {
+                        double tp_dist = tp_price - ask;
+                        plan_tp[plan_cnt] = (t == mtp) ? tp_price : NormalizeDouble(ask + (tp_dist * (double)t / (double)mtp), digits);
+                     }
+                  }
+                  else
+                  {
+                     plan_tp[plan_cnt] = NormalizeDouble(ask + (sl_dist * g_rules[r].risk_reward_ratio * (double)t) + spread, digits);
+                  }
                   plan_lot[plan_cnt] = lots;
                   plan_ent[plan_cnt] = cnt;
                   plan_cnt++;
@@ -3734,7 +4073,19 @@ void OnTick()
                double per = NormalizeLotSize(sym, pool / (double)mtp);
                for(int t = 1; t <= mtp; t++)
                {
-                  plan_tp[plan_cnt] = NormalizeDouble(ask + (sl_dist * g_rules[r].risk_reward_ratio * (double)t) + spread, digits);
+                  if(g_rules[r].tp_mode == TP_MODE_TARGET)
+                  {
+                     if(tp_price <= 0) plan_tp[plan_cnt] = 0.0;
+                     else
+                     {
+                        double tp_dist = tp_price - ask;
+                        plan_tp[plan_cnt] = (t == mtp) ? tp_price : NormalizeDouble(ask + (tp_dist * (double)t / (double)mtp), digits);
+                     }
+                  }
+                  else
+                  {
+                     plan_tp[plan_cnt] = NormalizeDouble(ask + (sl_dist * g_rules[r].risk_reward_ratio * (double)t) + spread, digits);
+                  }
                   plan_lot[plan_cnt] = per;
                   plan_ent[plan_cnt] = 1;
                   plan_cnt++;
@@ -3946,11 +4297,8 @@ void OnTick()
             double sl_dist  = sl_price - bid;
             if(sl_dist <= 0) continue;
             
-            // Net RR Spread Compensation:
-            // Sell entry is at Bid, but closes at Ask. The gross TP target is (bid - sl_dist * RR),
-            // but upon closing, profit is (Bid - Ask) = Bid - (target + spread) = sl_dist * RR - spread.
-            // By subtracting -spread from the TP price, closing at Ask yields exactly sl_dist * RR net profit.
-            double tp_price = bid - (sl_dist * g_rules[r].risk_reward_ratio) - spread;
+            // Net RR Spread Compensation / TP Target Calculation:
+            double tp_price = ComputeTakeProfitPrice(sym, sig_tf, POSITION_TYPE_SELL, bid, sl_price, spread, digits, g_rules[r].tp_mode, g_rules[r].risk_reward_ratio, g_rules[r].tp_target_buy, g_rules[r].tp_target_sell, r);
             sl_price = NormalizeDouble(sl_price, digits);
             tp_price = NormalizeDouble(tp_price, digits);
             double lots = CalculateLotSize(sym, g_rules[r].lot_mode, g_rules[r].lot_value, bid, sl_price);
@@ -3974,7 +4322,19 @@ void OnTick()
                {
                   int cnt = base_n + ((t <= rem_n) ? 1 : 0);
                   if(cnt <= 0) continue;
-                  plan_tp[plan_cnt] = NormalizeDouble(bid - (sl_dist * g_rules[r].risk_reward_ratio * (double)t) - spread, digits);
+                  if(g_rules[r].tp_mode == TP_MODE_TARGET)
+                  {
+                     if(tp_price <= 0) plan_tp[plan_cnt] = 0.0;
+                     else
+                     {
+                        double tp_dist = bid - tp_price;
+                        plan_tp[plan_cnt] = (t == mtp) ? tp_price : NormalizeDouble(bid - (tp_dist * (double)t / (double)mtp), digits);
+                     }
+                  }
+                  else
+                  {
+                     plan_tp[plan_cnt] = NormalizeDouble(bid - (sl_dist * g_rules[r].risk_reward_ratio * (double)t) - spread, digits);
+                  }
                   plan_lot[plan_cnt] = lots;
                   plan_ent[plan_cnt] = cnt;
                   plan_cnt++;
@@ -3986,7 +4346,19 @@ void OnTick()
                double per = NormalizeLotSize(sym, pool / (double)mtp);
                for(int t = 1; t <= mtp; t++)
                {
-                  plan_tp[plan_cnt] = NormalizeDouble(bid - (sl_dist * g_rules[r].risk_reward_ratio * (double)t) - spread, digits);
+                  if(g_rules[r].tp_mode == TP_MODE_TARGET)
+                  {
+                     if(tp_price <= 0) plan_tp[plan_cnt] = 0.0;
+                     else
+                     {
+                        double tp_dist = bid - tp_price;
+                        plan_tp[plan_cnt] = (t == mtp) ? tp_price : NormalizeDouble(bid - (tp_dist * (double)t / (double)mtp), digits);
+                     }
+                  }
+                  else
+                  {
+                     plan_tp[plan_cnt] = NormalizeDouble(bid - (sl_dist * g_rules[r].risk_reward_ratio * (double)t) - spread, digits);
+                  }
                   plan_lot[plan_cnt] = per;
                   plan_ent[plan_cnt] = 1;
                   plan_cnt++;

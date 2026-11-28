@@ -615,6 +615,63 @@ Fungsi inti `ComputeStopLossPrice()` menangani perhitungan harga Stop Loss presi
 ### F. Unit Testing
 * Seluruh 14 fungsi uji pada `test_autotrader.py` berhasil diverifikasi dan lulus 100%, mencakup detektor candlestick, filter waktu, penanganan spread kompensasi, dual-layer trailing TP, presisi 2 desimal RR/RelVol, serta perhitungan matematis Smart Pip Engine & ketiga mode Stop Loss.
 
+---
+
+## 12. Arsitektur Dual-Mode Take Profit: TP RR & TP Target (Versi 9)
+
+### A. Latar Belakang & Konsep Dasar
+Take Profit kini distandarkan ke dalam **2 Mode Mandiri**:
+1. **`TP_MODE_RR` (Default):** Berbasis rasio Risk:Reward dinamis dengan kompensasi spread bersih (*Net Spread Compensated*) sehingga profit tunai yang diraup tepat sesuai target 1:RR.
+2. **`TP_MODE_TARGET`:** Berbasis level harga target statis (area resistance untuk Buy, support untuk Sell).
+
+---
+
+### B. Mekanisme Safe Fallback Khusus TP Target (Fallback ke 0.0 / Tanpa TP)
+Berbeda dengan SL yang harus selalu memiliki batas aman broker untuk mencegah kerugian tak terbatas, pada TP Target:
+* **Jika harga pasar saat eksekusi sinyal telah menembus target, target kosong, atau jaraknya kurang dari batas minimal broker (`StopsLevel`):**
+  * Take Profit otomatis **dikosongkan (TP = 0.0)**.
+  * Order tetap dieksekusi dengan Stop Loss terproteksi penuh.
+  * Trader dapat menetapkan target TP secara manual di chart di kemudian waktu.
+* **Kompatibilitas Trailing Penuh:**
+  * Mesin pelacak trailing (`ProcessAutoTrailSLTP` dan `AdoptOpenEAPositions`) memantau order realtime.
+  * Begitu trader mengisi TP secara manual di MT5 (`PositionGetDouble(POSITION_TP) > 0`), sistem secara otomatis menghitung `initial_tp_dist = |cur_tp - open_p|`.
+  * Seluruh mekanisme Trailing (Kunci BE $\le 20\%$ sisa target dan TP Extension) langsung aktif dan berjalan normal tanpa memerlukan restart EA.
+
+---
+
+### C. Multi-TP Scaling pada TP Target
+* **Ketika TP Target Valid (> 0):** Level target yang diinput menjadi target akhir (100%). Pada `MULTI TP > 1`, tingkatan TP dipecah secara proporsional ($t / \text{mtp}$):
+  $$\text{Tier } t = \text{Entry} + (\text{TP}_{\text{target}} - \text{Entry}) \times \frac{t}{\text{mtp}}$$
+  Tingkatan terakhir ($t = \text{mtp}$) persis di level target yang ditentukan.
+* **Ketika TP Target Fallback (0.0):** Seluruh order pada tingkatan Multi-TP dibuka tanpa TP (0.0) untuk diset manual.
+
+---
+
+### D. Tata Letak Form UI (Row C) & Jendela Box Preview
+1. **Form Dashboard MQL5 (Row C):**
+   * Tombol Toggle Mode: **`[ TP: RR ]`** (Cyan) $\leftrightarrow$ **`[ TP: TARGET ]`** (Green).
+   * Input Adaptif:
+     * Mode `RR`: Menampilkan kotak `INP_RR` (default `2.00`), `TF`, dan `MAX ORD`.
+     * Mode `TARGET` (Arah `BOTH`): Menampilkan dua input **`B TP:`** dan **`S TP:`**, `TF`, dan `MAX ORD`.
+     * Mode `TARGET` (Arah tunggal `BUY` / `SELL`): Menampilkan input **`BUY TP:`** / **`SELL TP:`**, `TF`, dan `MAX ORD`.
+2. **Jendela Box Preview (Simetris & Transparan):**
+   * **Baris 2 (Take Profit):**
+     * Mode RR: `Take Profit: [RR] Rasio 1:2.00 (Net Spread Compensated)` (Cyan Neon).
+     * Mode TARGET: `Take Profit: [TARGET] Buy TP: 1.09500 | Sell TP: 1.07500` atau `Tanpa TP (Set Manual)` (Green Neon).
+   * **Baris 3 (Stop Loss):**
+     * Menampilkan tipe `[ATR%]`, `[RANGE]`, atau `[TARGET]` beserta nilai atau level harga aktif.
+3. **Tabel Rules Bawah:**
+   * Kolom `RR` menampilkan `TARGET` berwarna hijau saat mode TP Target aktif.
+   * Kolom `PRICE BOUNDS` mencantumkan tag `TP:Tgt`.
+
+---
+
+### E. Format Serialisasi Biner (State Version 9) & Unit Testing
+* Format file penyimpanan biner (`.bin`) dinaikkan menjadi **versi 9**:
+  * Menyimpan `tp_mode`, `tp_target_buy`, dan `tp_target_sell` per rule dan form state.
+  * Menjaga kompatibilitas mundur (*backward compatibility*) membaca format v8, v7, v6, v5, dan v4 lama.
+* Seluruh 15 fungsi uji pada `test_autotrader.py` berhasil diverifikasi dan lulus 100%.
+
 
 
 

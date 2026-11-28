@@ -389,21 +389,13 @@
             <button class="btn-toggle active-both" id="btn-sig-mode" onclick="toggleSigMode()" style="width: 140px;">MODE: ANY (OR)</button>
           </div>
 
-          <!-- Row C: RR, Timeframe & Max Order -->
-          <div class="form-row">
-            <span class="form-label">RR RATIO:</span>
-            <input type="text" id="inp-rr" value="2.00" style="width: 70px;" oninput="updatePreviewFromForm()">
-            <span class="form-label" style="width:90px; text-align:right;">TIMEFRAME:</span>
-            <select id="inp-tf" style="width: 70px;" onchange="updatePreviewFromForm()">
-              <option value="1">M1</option>
-              <option value="5" selected>M5</option>
-              <option value="15">M15</option>
-              <option value="30">M30</option>
-              <option value="60">H1</option>
-              <option value="240">H4</option>
-            </select>
-            <span class="form-label" style="width:85px; text-align:right;">MAX ORDER:</span>
-            <input type="text" id="inp-maxord" value="1" style="width: 45px;" oninput="updatePreviewFromForm()">
+          <!-- Row C: Take Profit Mode, Ratio / Target, Timeframe & Max Order -->
+          <div class="form-row" id="row-tp">
+            <span class="form-label">TP MODE:</span>
+            <button class="btn-toggle active-both" id="btn-tpmode" onclick="toggleTPMode()" style="width: 85px; flex-shrink:0;">TP: RR</button>
+            <div id="tp-adaptive-container" style="display:flex; align-items:center; gap:6px; flex-grow:1;">
+              <!-- Rendered adaptively by updateTPFormInputs() -->
+            </div>
           </div>
 
           <!-- Row D: Stop Loss Mode & Adaptive Inputs -->
@@ -526,6 +518,12 @@
     let slVal = 50.0;
     let slTargetBuy = '';
     let slTargetSell = '';
+    let tpMode = 'RR'; // 'RR' or 'TARGET'
+    let tpTargetBuy = '';
+    let tpTargetSell = '';
+    let rrVal = '2.00';
+    let maxOrdVal = '1';
+    let tfVal = '5';
     let selectedIndex = 0;
     let editingIndex = -1;
 
@@ -545,6 +543,9 @@
         slVal: 50.0,
         slTargetBuy: '',
         slTargetSell: '',
+        tpMode: 'RR',
+        tpTargetBuy: '',
+        tpTargetSell: '',
         trailOn: true,
         trailPct: '5.0',
         atrMult: '1.25',
@@ -573,6 +574,9 @@
         slVal: 15.0,
         slTargetBuy: '',
         slTargetSell: '',
+        tpMode: 'RR',
+        tpTargetBuy: '',
+        tpTargetSell: '',
         trailOn: true,
         trailPct: '5.0',
         atrMult: '1.25',
@@ -601,6 +605,9 @@
         slVal: 0.0,
         slTargetBuy: '',
         slTargetSell: '2715.00',
+        tpMode: 'TARGET',
+        tpTargetBuy: '',
+        tpTargetSell: '2650.00',
         trailOn: false,
         trailPct: '5.0',
         atrMult: '1.25',
@@ -636,6 +643,9 @@
           slVal: parseFloat(document.getElementById('inp-sl-val')?.value || slVal),
           slTargetBuy: document.getElementById('inp-sl-tgt-b')?.value || slTargetBuy,
           slTargetSell: document.getElementById('inp-sl-tgt-s')?.value || slTargetSell,
+          tpMode: tpMode,
+          tpTargetBuy: document.getElementById('inp-tp-tgt-b')?.value || tpTargetBuy,
+          tpTargetSell: document.getElementById('inp-tp-tgt-s')?.value || tpTargetSell,
           trailOn: isTrailOn,
           trailDist: document.getElementById('inp-traildist').value || '1.10',
           atrMult: document.getElementById('inp-atrmult').value || '1.25',
@@ -666,6 +676,9 @@
           slVal: parseFloat(document.getElementById('inp-sl-val')?.value || slVal),
           slTargetBuy: document.getElementById('inp-sl-tgt-b')?.value || slTargetBuy,
           slTargetSell: document.getElementById('inp-sl-tgt-s')?.value || slTargetSell,
+          tpMode: tpMode,
+          tpTargetBuy: document.getElementById('inp-tp-tgt-b')?.value || tpTargetBuy,
+          tpTargetSell: document.getElementById('inp-tp-tgt-s')?.value || tpTargetSell,
           trailOn: isTrailOn,
           trailDist: document.getElementById('inp-traildist').value || '1.10',
           atrMult: document.getElementById('inp-atrmult').value || '1.25',
@@ -694,6 +707,17 @@
       let sigStr = sigs.length > 0 ? sigs.join(' + ') : 'NONE';
       let bePctStr = (r.bePct !== undefined) ? r.bePct : 20;
 
+      let tpHtml = "";
+      if (r.tpMode === 'TARGET') {
+        let tgtD = "";
+        if (r.direction === 'BUY') tgtD = `Buy TP: <strong class="hl-bull">${r.tpTargetBuy || 'Tanpa TP'}</strong>${!r.tpTargetBuy ? ' <span style="font-size:8px; color:var(--text-med);">(Set Manual)</span>' : ''}`;
+        else if (r.direction === 'SELL') tgtD = `Sell TP: <strong class="hl-bear">${r.tpTargetSell || 'Tanpa TP'}</strong>${!r.tpTargetSell ? ' <span style="font-size:8px; color:var(--text-med);">(Set Manual)</span>' : ''}`;
+        else tgtD = `Buy TP: <strong class="hl-bull">${r.tpTargetBuy || 'Manual'}</strong> | Sell TP: <strong class="hl-bear">${r.tpTargetSell || 'Manual'}</strong>`;
+        tpHtml = `<span class="hl-bull">[TARGET]</span> ${tgtD}`;
+      } else {
+        tpHtml = `<span class="hl-cyan">[RR]</span> Rasio <strong class="hl-cyan">1:${r.rr}</strong> (Net Spread Compensated)`;
+      }
+
       let slHtml = "";
       if (r.slMode === 'RANGE') {
         slHtml = `<span class="hl-gold">[RANGE]</span> Jarak: <strong class="hl-gold">${parseFloat(r.slVal || 15).toFixed(1)} Pips</strong> (Smart Pip Engine Universal)`;
@@ -712,9 +736,10 @@
         simTerminal.innerHTML = `
           <div>
             Target: <span class="hl-cyan">${r.symbol}</span> (<span class="hl-gold">${r.tf}</span>) | Mode: <span class="hl-cyan">${dirStr}</span><br>
-            Rasio RR: <span class="hl-cyan">1:${r.rr}</span> | Mode Lot: <span class="hl-cyan">${lotStr}</span> | Multi TP: <span class="hl-gold">${r.multiTp}x</span><br>
+            🎯 <strong class="hl-cyan">Take Profit:</strong> ${tpHtml}<br>
             🛡️ <strong class="hl-gold">Stop Loss:</strong> ${slHtml}<br>
-            Entry Mult: <span class="hl-gold">${r.mult}x</span> | Mode: <span class="hl-cyan">${smStr}</span> | Sinyal: <span class="hl-cyan">${sigStr}</span>
+            Mode Lot: <span class="hl-cyan">${lotStr}</span> | Multi TP: <span class="hl-gold">${r.multiTp}x</span> | Entry: <span class="hl-gold">${r.mult}x</span> | Mode: <span class="hl-cyan">${smStr}</span><br>
+            Sinyal Aktif: <span class="hl-cyan">${sigStr}</span>
           </div>
           <div style="border-top: 1px dashed var(--border-soft); padding-top: 4px; margin-top: 4px;">
             🛡️ <strong class="hl-gold">Auto Trail EWMA Engine</strong>: AKTIF (ON)<br>
@@ -731,9 +756,10 @@
         simTerminal.innerHTML = `
           <div>
             Target: <span class="hl-cyan">${r.symbol}</span> (<span class="hl-gold">${r.tf}</span>) | Mode: <span class="hl-cyan">${dirStr}</span><br>
-            Rasio RR: <span class="hl-cyan">1:${r.rr}</span> | Mode Lot: <span class="hl-cyan">${lotStr}</span> | Multi TP: <span class="hl-gold">${r.multiTp}x</span><br>
+            🎯 <strong class="hl-cyan">Take Profit:</strong> ${tpHtml}<br>
             🛡️ <strong class="hl-gold">Stop Loss:</strong> ${slHtml}<br>
-            Entry Mult: <span class="hl-gold">${r.mult}x</span> | Mode: <span class="hl-cyan">${smStr}</span> | Sinyal: <span class="hl-cyan">${sigStr}</span>
+            Mode Lot: <span class="hl-cyan">${lotStr}</span> | Multi TP: <span class="hl-gold">${r.multiTp}x</span> | Entry: <span class="hl-gold">${r.mult}x</span> | Mode: <span class="hl-cyan">${smStr}</span><br>
+            Sinyal Aktif: <span class="hl-cyan">${sigStr}</span>
           </div>
           <div style="border-top: 1px dashed var(--border-soft); padding-top: 4px; margin-top: 4px;">
             🛑 <strong class="hl-bear">Auto Trail Engine: OFF</strong><br>
@@ -783,7 +809,9 @@
         if (r.slMode === 'RANGE') slPrefix = `SL:${parseFloat(r.slVal || 15).toFixed(0)}p `;
         else if (r.slMode === 'TARGET') slPrefix = `SL:Tgt `;
         else if (parseFloat(r.slVal) !== 50.0 && r.slVal) slPrefix = `SL:${parseFloat(r.slVal).toFixed(0)}% `;
-        let boundsTxt = `${slPrefix}B:${r.bMax} | S:${r.sMin}`;
+        let rrDisp = r.tpMode === 'TARGET' ? `<span style="color:var(--bull-bright); font-weight:800;">TARGET</span>` : `<span style="color:var(--cyan-bright);">1:${r.rr}</span>`;
+        let tpPrefix = r.tpMode === 'TARGET' ? 'TP:Tgt ' : '';
+        let boundsTxt = `${slPrefix}${tpPrefix}B:${r.bMax} | S:${r.sMin}`;
         let typeBadge = r.sigMode === 'COMBO' ? `<span style="color:var(--gold-bright); font-weight:800;">COMBO (AND)</span>` : `<span style="color:var(--cyan-bright); font-weight:800;">ANY (OR)</span>`;
         let delayTxt = r.delayClose ? 'TF Close' : `${r.delayPct}%`;
         let statusBadge = r.active ? 
@@ -797,7 +825,7 @@
           <td style="color:var(--text-pure); font-weight:800;">${r.symbol}</td>
           <td>${dirBadge}</td>
           <td>${lotTxt}</td>
-          <td style="color:var(--cyan-bright);">1:${r.rr}</td>
+          <td>${rrDisp}</td>
           <td style="color:var(--gold-bright); font-weight:800;">[${r.tf}]</td>
           <td>${r.maxOrd}</td>
           <td style="color:var(--gold-bright);">${r.mult}x</td>
@@ -849,8 +877,107 @@
       else if (dir === 'SELL') btnHmr.innerText = '[x] SHOOTING';
       else btnHmr.innerText = '[x] HMR/SS';
       
+      updateTPFormInputs();
       updateSLFormInputs();
       updatePreviewFromForm();
+    }
+
+    function toggleTPMode() {
+      if (editingIndex < 0) selectedIndex = -1;
+      tpMode = (tpMode === 'RR') ? 'TARGET' : 'RR';
+      refreshTPModeButton();
+      updateTPFormInputs();
+      updatePreviewFromForm();
+    }
+
+    function refreshTPModeButton() {
+      const btn = document.getElementById('btn-tpmode');
+      if (!btn) return;
+      if (tpMode === 'TARGET') {
+        btn.innerText = 'TP: TARGET';
+        btn.className = 'btn-toggle active-buy';
+      } else {
+        btn.innerText = 'TP: RR';
+        btn.className = 'btn-toggle active-both';
+      }
+    }
+
+    function updateTPFormInputs() {
+      const container = document.getElementById('tp-adaptive-container');
+      if (!container) return;
+      const curRR = document.getElementById('inp-rr')?.value || rrVal || '2.00';
+      const curTF = document.getElementById('inp-tf')?.value || tfVal || '5';
+      const curMaxOrd = document.getElementById('inp-maxord')?.value || maxOrdVal || '1';
+
+      if (tpMode === 'RR') {
+        container.innerHTML = `
+          <span class="form-label" style="width:25px; text-align:right;">RR:</span>
+          <input type="text" id="inp-rr" value="${curRR}" style="width: 48px;" oninput="updatePreviewFromForm()">
+          <span class="form-label" style="width:25px; text-align:right;">TF:</span>
+          <select id="inp-tf" style="width: 55px;" onchange="updatePreviewFromForm()">
+            <option value="1" ${curTF === '1' ? 'selected' : ''}>M1</option>
+            <option value="5" ${curTF === '5' ? 'selected' : ''}>M5</option>
+            <option value="15" ${curTF === '15' ? 'selected' : ''}>M15</option>
+            <option value="30" ${curTF === '30' ? 'selected' : ''}>M30</option>
+            <option value="60" ${curTF === '60' ? 'selected' : ''}>H1</option>
+            <option value="240" ${curTF === '240' ? 'selected' : ''}>H4</option>
+          </select>
+          <span class="form-label" style="width:35px; text-align:right;">MAX:</span>
+          <input type="text" id="inp-maxord" value="${curMaxOrd}" style="width: 35px;" oninput="updatePreviewFromForm()">
+        `;
+      } else {
+        if (currentDir === 'BOTH') {
+          container.innerHTML = `
+            <span class="form-label" style="color:var(--bull-bright); width:35px; text-align:right;">B TP:</span>
+            <input type="text" id="inp-tp-tgt-b" value="${tpTargetBuy}" placeholder="Harga TP" style="width: 65px;" oninput="updatePreviewFromForm()">
+            <span class="form-label" style="color:var(--bear-bright); width:35px; text-align:right;">S TP:</span>
+            <input type="text" id="inp-tp-tgt-s" value="${tpTargetSell}" placeholder="Harga TP" style="width: 65px;" oninput="updatePreviewFromForm()">
+            <span class="form-label" style="width:25px; text-align:right;">TF:</span>
+            <select id="inp-tf" style="width: 55px;" onchange="updatePreviewFromForm()">
+              <option value="1" ${curTF === '1' ? 'selected' : ''}>M1</option>
+              <option value="5" ${curTF === '5' ? 'selected' : ''}>M5</option>
+              <option value="15" ${curTF === '15' ? 'selected' : ''}>M15</option>
+              <option value="30" ${curTF === '30' ? 'selected' : ''}>M30</option>
+              <option value="60" ${curTF === '60' ? 'selected' : ''}>H1</option>
+              <option value="240" ${curTF === '240' ? 'selected' : ''}>H4</option>
+            </select>
+            <span class="form-label" style="width:35px; text-align:right;">MAX:</span>
+            <input type="text" id="inp-maxord" value="${curMaxOrd}" style="width: 35px;" oninput="updatePreviewFromForm()">
+          `;
+        } else if (currentDir === 'BUY') {
+          container.innerHTML = `
+            <span class="form-label" style="color:var(--bull-bright); width:55px; text-align:right;">BUY TP:</span>
+            <input type="text" id="inp-tp-tgt-b" value="${tpTargetBuy}" placeholder="Harga TP" style="width: 80px;" oninput="updatePreviewFromForm()">
+            <span class="form-label" style="width:25px; text-align:right;">TF:</span>
+            <select id="inp-tf" style="width: 55px;" onchange="updatePreviewFromForm()">
+              <option value="1" ${curTF === '1' ? 'selected' : ''}>M1</option>
+              <option value="5" ${curTF === '5' ? 'selected' : ''}>M5</option>
+              <option value="15" ${curTF === '15' ? 'selected' : ''}>M15</option>
+              <option value="30" ${curTF === '30' ? 'selected' : ''}>M30</option>
+              <option value="60" ${curTF === '60' ? 'selected' : ''}>H1</option>
+              <option value="240" ${curTF === '240' ? 'selected' : ''}>H4</option>
+            </select>
+            <span class="form-label" style="width:35px; text-align:right;">MAX:</span>
+            <input type="text" id="inp-maxord" value="${curMaxOrd}" style="width: 35px;" oninput="updatePreviewFromForm()">
+          `;
+        } else {
+          container.innerHTML = `
+            <span class="form-label" style="color:var(--bear-bright); width:55px; text-align:right;">SELL TP:</span>
+            <input type="text" id="inp-tp-tgt-s" value="${tpTargetSell}" placeholder="Harga TP" style="width: 80px;" oninput="updatePreviewFromForm()">
+            <span class="form-label" style="width:25px; text-align:right;">TF:</span>
+            <select id="inp-tf" style="width: 55px;" onchange="updatePreviewFromForm()">
+              <option value="1" ${curTF === '1' ? 'selected' : ''}>M1</option>
+              <option value="5" ${curTF === '5' ? 'selected' : ''}>M5</option>
+              <option value="15" ${curTF === '15' ? 'selected' : ''}>M15</option>
+              <option value="30" ${curTF === '30' ? 'selected' : ''}>M30</option>
+              <option value="60" ${curTF === '60' ? 'selected' : ''}>H1</option>
+              <option value="240" ${curTF === '240' ? 'selected' : ''}>H4</option>
+            </select>
+            <span class="form-label" style="width:35px; text-align:right;">MAX:</span>
+            <input type="text" id="inp-maxord" value="${curMaxOrd}" style="width: 35px;" oninput="updatePreviewFromForm()">
+          `;
+        }
+      }
     }
 
     function toggleSLMode() {
@@ -1136,6 +1263,15 @@
       refreshSLModeButton();
       updateSLFormInputs();
 
+      tpMode = r.tpMode || 'RR';
+      tpTargetBuy = r.tpTargetBuy || '';
+      tpTargetSell = r.tpTargetSell || '';
+      rrVal = r.rr || '2.00';
+      maxOrdVal = r.maxOrd || '1';
+      tfVal = r.tf === 'M1' ? '1' : (r.tf === 'M15' ? '15' : (r.tf === 'M30' ? '30' : (r.tf === 'H1' ? '60' : (r.tf === 'H4' ? '240' : '5'))));
+      refreshTPModeButton();
+      updateTPFormInputs();
+
       document.getElementById('form-heading').innerText = `EDIT RULE #${idx + 1}`;
       document.getElementById('form-heading').style.color = 'var(--gold-bright)';
       
@@ -1211,6 +1347,15 @@
       refreshSLModeButton();
       updateSLFormInputs();
 
+      tpMode = 'RR';
+      tpTargetBuy = '';
+      tpTargetSell = '';
+      rrVal = '2.00';
+      maxOrdVal = '1';
+      tfVal = '5';
+      refreshTPModeButton();
+      updateTPFormInputs();
+
       cancelEdit();
     }
 
@@ -1230,6 +1375,8 @@
       const slValInput = document.getElementById('inp-sl-val') ? parseFloat(document.getElementById('inp-sl-val').value) : slVal;
       const slTgtBInput = document.getElementById('inp-sl-tgt-b') ? document.getElementById('inp-sl-tgt-b').value.trim() : slTargetBuy;
       const slTgtSInput = document.getElementById('inp-sl-tgt-s') ? document.getElementById('inp-sl-tgt-s').value.trim() : slTargetSell;
+      const tpTgtBInput = document.getElementById('inp-tp-tgt-b') ? document.getElementById('inp-tp-tgt-b').value.trim() : tpTargetBuy;
+      const tpTgtSInput = document.getElementById('inp-tp-tgt-s') ? document.getElementById('inp-tp-tgt-s').value.trim() : tpTargetSell;
 
       const ruleData = {
         symbol: sym,
@@ -1246,6 +1393,9 @@
         slVal: isNaN(slValInput) ? (slMode === 'RANGE' ? 15.0 : 50.0) : slValInput,
         slTargetBuy: slTgtBInput,
         slTargetSell: slTgtSInput,
+        tpMode: tpMode,
+        tpTargetBuy: tpTgtBInput,
+        tpTargetSell: tpTgtSInput,
         trailOn: isTrailOn,
         trailDist: trailDist,
         atrMult: atrMult,
@@ -1289,6 +1439,8 @@
 
     // Init
     refreshSigButtons();
+    refreshTPModeButton();
+    updateTPFormInputs();
     refreshSLModeButton();
     updateSLFormInputs();
     renderTable();
