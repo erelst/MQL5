@@ -538,6 +538,83 @@ Trader memiliki visibilitas total dan dapat melihat angka pasti tanpa meraba-rab
    - Menambahkan fungsi uji `check_tp_extension_dual_layer_and_ext_dist()` di `test_autotrader.py`.
    - Memvalidasi seluruh deklarasi variabel, parsing UI, serialisasi storage, dan simulasi matematis proteksi scalping vs swing (12/12 test lolos 100%).
 
+---
+
+## 11. Arsitektur Multi-Mode Stop Loss & Smart Pip Engine (Versi 8)
+
+### A. Latar Belakang & Motivasi
+Sebelumnya, Stop Loss pada sinyal pembalikan arah selalu menggunakan penyangga tetap 50% ATR lilin sinyal. Untuk memenuhi kebutuhan strategi yang lebih luas tanpa mengorbankan kesederhanaan operasional, arsitektur diperluas ke dalam **3 Mode Stop Loss Mandiri**:
+1. **ATR% (`SL_MODE_ATR_PCT`)**: Penyangga persentase ATR dinamis (default: 50%).
+2. **RANGE (`SL_MODE_RANGE`)**: Penyangga jarak tetap dalam satuan pips universal.
+3. **TARGET (`SL_MODE_TARGET`)**: Penentuan level harga Stop Loss statis/absolut (Support/Resistance).
+
+---
+
+### B. Smart Pip Engine (`GetSmartPipSize`)
+Untuk mode `RANGE`, trader memasukkan angka dalam satuan pips yang ramah manusia (misal: `15.0`). Di latar belakang, fungsi `GetSmartPipSize()` menerjemahkan satuan pips ke ukuran poin riil broker secara otomatis untuk berbagai kelas instrumen:
+* **Forex 5-Digit & 3-Digit (EURUSD, USDJPY, dll.):** $1\text{ pip} = 10 \times \text{Point}$ (contoh: 0.00010 atau 0.010).
+* **Forex 4-Digit & 2-Digit:** $1\text{ pip} = 1 \times \text{Point}$.
+* **Gold / Logam Mulia (XAUUSD):** $1\text{ pip} = \$0.10$ standar (10 poin pada kuotasi 2-digit).
+* **Crypto (BTCUSD, ETHUSD):** Minimum $1.0\text{ point}$.
+* **Indeks Ekuitas (US30, NAS100, SPX500, GER40):** Minimum $1.0\text{ point}$.
+
+---
+
+### C. Logika Eksekusi & Zero-Config Broker-Safe Fallback (`ComputeStopLossPrice`)
+
+Fungsi inti `ComputeStopLossPrice()` menangani perhitungan harga Stop Loss presisi untuk sinyal BUY dan SELL:
+
+#### 1. Mode `SL_MODE_ATR_PCT`
+* **BUY:** $\text{SL} = \text{Anchor Price} - \text{ATR} \times \left(\frac{\text{SL\%}}{100}\right)$
+* **SELL:** $\text{SL} = \text{Anchor Price} + \text{ATR} \times \left(\frac{\text{SL\%}}{100}\right) + \text{Spread}$
+
+#### 2. Mode `SL_MODE_RANGE`
+* Jarak harga dihitung: $\text{dist} = \max(\text{Pips} \times \text{PipSize}, \text{MinSafeDist})$.
+* **BUY:** $\text{SL} = \text{Ask} - \text{dist}$
+* **SELL:** $\text{SL} = \text{Bid} + \text{dist} + \text{Spread}$
+
+#### 3. Mode `SL_MODE_TARGET` (Dual Target & Automatic Safe Fallback)
+* **Opsi A (Dual Target):** Ketika arah trading rule adalah `BOTH`, form UI menyediakan dua input terpisah: `BUY SL` dan `SELL SL`. Sinyal Buy membaca target Buy SL, dan sinyal Sell membaca target Sell SL.
+* **Zero-Bloat Safe Broker Fallback:** Tidak memerlukan input fallback manual tambahan dari pengguna (*YAGNI principle*). Jika saat sinyal dieksekusi harga pasar sudah menembus target (misal: harga Buy SL $\ge \text{Ask}$, atau Sell SL $\le \text{Bid}$):
+  $$\text{MinDist} = (\text{StopsLevel} + 1) \times \text{Point} + \text{Spread}$$
+  * Untuk BUY: $\text{SL} = \text{Ask} - \text{MinDist}$
+  * Untuk SELL: $\text{SL} = \text{Bid} + \text{MinDist}$
+  Posisi tetap dapat dibuka secara sah tanpa ditolak oleh server broker (*invalid stops*), dan modal trader tetap terlindungi.
+
+---
+
+### D. Tata Letak Form UI, Tabel Rules, dan Preview Box
+
+1. **Form Dashboard MQL5 (Row D):**
+   * Tombol Toggle Mode: `[ SL: ATR% ]` (Cyan), `[ SL: RANGE ]` (Gold), `[ SL: TARGET ]` (Green).
+   * Bidang Input Adaptif:
+     * Mode `ATR%`: Input `% ATR` (default `50.0%`).
+     * Mode `RANGE`: Input `PIPS` (default `15.0 pips`).
+     * Mode `TARGET` (Direction `BOTH`): Dua input `BUY SL` & `SELL SL`.
+     * Mode `TARGET` (Direction tunggal `BUY` / `SELL`): Satu input target harga yang relevan.
+2. **Preview Terminal Box:**
+   * Baris 2 menampilkan ringkasan mode Stop Loss aktif:
+     `Rasio RR: 1:2.00 | SL: 50% ATR | Mode Lot: FIXED (0.01)`
+     `Rasio RR: 1:2.00 | SL: 15.0 Pips | Mode Lot: FIXED (0.01)`
+     `Rasio RR: 1:2.00 | SL Tgt: B:1.0820|S:1.0880 | Mode Lot: FIXED (0.01)`
+3. **Tabel Rules List Bawah:**
+   * Kolom `PRICE BOUNDS` diberi prefix indikator SL jika non-default (contoh: `SL:15p B:ALL | S:ALL`, `SL:Tgt B:ALL | S:ALL`).
+4. **HTML Preview Simulator (`MultiRuleAutoTrader_preview.html`):**
+   * Disinkronkan 1:1 dengan interaktivitas JavaScript penuh, tombol toggle mode, input adaptif, dan simulasi preview deck.
+
+---
+
+### E. Format Serialisasi Biner (State Version 8)
+* Versi state file penyimpanan biner (`.bin`) dinaikkan menjadi **versi 8**:
+  * Menyimpan `sl_mode` (int), `sl_value` (double), `sl_target_buy` (string), dan `sl_target_sell` (string) untuk setiap rule.
+  * Menyimpan status form add/edit untuk `sl_mode`, `sl_value`, `sl_target_buy`, dan `sl_target_sell`.
+  * Menjaga kompatibilitas mundur penuh (*backward compatibility*) dengan file versi v7, v6, v5, dan v4 lama.
+
+---
+
+### F. Unit Testing
+* Seluruh 14 fungsi uji pada `test_autotrader.py` berhasil diverifikasi dan lulus 100%, mencakup detektor candlestick, filter waktu, penanganan spread kompensasi, dual-layer trailing TP, presisi 2 desimal RR/RelVol, serta perhitungan matematis Smart Pip Engine & ketiga mode Stop Loss.
+
 
 
 

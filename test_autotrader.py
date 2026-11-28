@@ -438,7 +438,7 @@ def check_tp_extension_dual_layer_and_ext_dist():
     assert "rejection_ok" in src_at
     assert "[TRAIL PROXIMITY]" in src_at
     assert "INP_TRAIL_EXT_DIST" in src_at
-    assert "FileWriteInteger(handle, 7);" in src_at
+    assert ("FileWriteInteger(handle, 7);" in src_at or "FileWriteInteger(handle, 8);" in src_at)
     assert "state_ver >= 7" in src_at
 
     # 2. TradeManager checks
@@ -550,7 +550,7 @@ def check_rr_and_relvol_precision_and_parsing():
     
     # 3. Form input creation must use FormatFloatClean and width 48 for RelVol
     assert 'CreateEdit("INP_RR", root_x + 85, row_c_y, 75, 20, FormatFloatClean(g_form_rr, 2)' in src
-    assert 'CreateEdit("INP_ATR_MULT", root_x + 420, row_e_y, 48, 20, FormatFloatClean(g_form_atr_mult, 2)' in src
+    assert 'CreateEdit("INP_ATR_MULT", root_x + 420, row_f_y, 48, 20, FormatFloatClean(g_form_atr_mult, 2)' in src
     
     # 4. Table list display: RR column uses FormatRR, TYPE column displays COMBO (AND) / ANY (OR)
     assert 'CreateLabel(r_pfx + "RR", root_x + 310, cur_y + 9, FormatRR(g_rules[i].risk_reward_ratio)' in src
@@ -573,6 +573,170 @@ def check_rr_and_relvol_precision_and_parsing():
     print("test_rr_and_relvol_precision_and_parsing: OK (2-decimal precision for RR & RelVol in UI form, table list, and comma-safe parser)")
 
 
+def check_sl_multi_mode_and_smart_pip_engine():
+    """Verify SL Multi-Mode Engine & Smart Pip Engine:
+    1. 3 Modes supported: ATR% (SL_MODE_ATR_PCT), RANGE (SL_MODE_RANGE), TARGET (SL_MODE_TARGET)
+    2. Smart Pip Engine calculates accurate pip sizes across Forex 5/3-digit, Gold, Indices, and Crypto
+    3. ComputeStopLossPrice handles all 3 modes for BUY and SELL
+    4. Safe automatic broker fallback when target price is breached or invalid (zero extra fallback parameters required)
+    5. UI toggling, adaptive form rendering, and state persistence (v8)
+    """
+    src = open(SRC).read()
+
+    # 1. Architecture & Enum definitions
+    assert "enum ENUM_SL_MODE" in src
+    assert "SL_MODE_ATR_PCT" in src
+    assert "SL_MODE_RANGE" in src
+    assert "SL_MODE_TARGET" in src
+    assert "InpDefaultSLMode" in src
+    assert "InpDefaultSLVal" in src
+
+    # 2. Smart Pip Engine & Stop Loss Calculator function signatures
+    assert "double GetSmartPipSize(const string sym)" in src
+    assert "double ComputeStopLossPrice(" in src
+
+    # 3. UI Form controls & persistence
+    assert "BTN_TOGGLE_SL_MODE" in src
+    assert "INP_SL_VAL" in src
+    assert "INP_SL_TGT_B" in src
+    assert "INP_SL_TGT_S" in src
+    assert "FileWriteInteger(handle, 8);" in src
+    assert "state_ver >= 8" in src
+
+    # 4. Signal triggers wired with ComputeStopLossPrice
+    assert "ComputeStopLossPrice(sym, sig_tf, POSITION_TYPE_BUY, eng_broken, ask, spread, digits, g_rules[r].sl_mode, g_rules[r].sl_value, g_rules[r].sl_target_buy, g_rules[r].sl_target_sell, r);" in src
+    assert "ComputeStopLossPrice(sym, sig_tf, POSITION_TYPE_BUY, hmr_low, ask, spread, digits, g_rules[r].sl_mode, g_rules[r].sl_value, g_rules[r].sl_target_buy, g_rules[r].sl_target_sell, r);" in src
+    assert "ComputeStopLossPrice(sym, sig_tf, POSITION_TYPE_SELL, eng_broken, bid, spread, digits, g_rules[r].sl_mode, g_rules[r].sl_value, g_rules[r].sl_target_buy, g_rules[r].sl_target_sell, r);" in src
+    assert "ComputeStopLossPrice(sym, sig_tf, POSITION_TYPE_SELL, ss_high, bid, spread, digits, g_rules[r].sl_mode, g_rules[r].sl_value, g_rules[r].sl_target_buy, g_rules[r].sl_target_sell, r);" in src
+
+    # -------------------------------------------------------------
+    # Python Simulation & Verification of Smart Pip Engine
+    # -------------------------------------------------------------
+    def sim_smart_pip_size(sym: str, digits: int, point: float) -> float:
+        s = sym.upper()
+        if "XAU" in s or "GOLD" in s:
+            return 0.10 if digits == 2 else (1.0 if digits == 1 else point * 10.0)
+        if "BTC" in s or "ETH" in s or "CRYPTO" in s:
+            return 1.0 if point < 1.0 else point
+        if any(idx in s for idx in ["US30", "NAS", "SPX", "GER", "DAX", "JP225"]):
+            return 1.0 if point < 1.0 else point
+        if digits == 3 or digits == 5:
+            return point * 10.0
+        if digits == 2 or digits == 4:
+            return point
+        return point
+
+    # Verify Forex 5-digit & 3-digit
+    assert abs(sim_smart_pip_size("EURUSD", 5, 0.00001) - 0.0001) < 1e-7
+    assert abs(sim_smart_pip_size("USDJPY", 3, 0.001) - 0.01) < 1e-6
+    # Verify Gold standard $0.10/pip
+    assert abs(sim_smart_pip_size("XAUUSD", 2, 0.01) - 0.10) < 1e-6
+    # Verify Crypto & Index points
+    assert abs(sim_smart_pip_size("BTCUSD", 2, 0.01) - 1.0) < 1e-6
+    assert abs(sim_smart_pip_size("US30", 1, 0.1) - 1.0) < 1e-6
+
+    # -------------------------------------------------------------
+    # Python Simulation & Verification of ComputeStopLossPrice
+    # -------------------------------------------------------------
+    def sim_compute_sl(
+        sym: str,
+        ptype: str,  # "BUY" or "SELL"
+        anchor: float,
+        market_price: float,  # Ask for Buy, Bid for Sell
+        spread: float,
+        digits: int,
+        point: float,
+        stops_level: int,
+        sl_mode: str,  # "ATR_PCT", "RANGE", "TARGET"
+        sl_val: float,
+        sl_tgt_b: str,
+        sl_tgt_s: str,
+        atr: float
+    ) -> float:
+        min_dist = max(stops_level + 1, 10) * point + spread
+        pip_size = sim_smart_pip_size(sym, digits, point)
+
+        if sl_mode == "ATR_PCT":
+            pct = sl_val if sl_val > 0 else 50.0
+            buf = atr * (pct / 100.0)
+            if ptype == "BUY":
+                calc_sl = anchor - buf
+                if calc_sl >= market_price:
+                    calc_sl = market_price - min_dist
+                return round(calc_sl, digits)
+            else:
+                calc_sl = anchor + buf + spread
+                if calc_sl <= market_price:
+                    calc_sl = market_price + min_dist
+                return round(calc_sl, digits)
+
+        elif sl_mode == "RANGE":
+            pips = sl_val if sl_val > 0 else 15.0
+            range_dist = pips * pip_size
+            if range_dist < min_dist:
+                range_dist = min_dist
+            if ptype == "BUY":
+                return round(market_price - range_dist, digits)
+            else:
+                return round(market_price + range_dist + spread, digits)
+
+        elif sl_mode == "TARGET":
+            tgt_str = sl_tgt_b if ptype == "BUY" else sl_tgt_s
+            tgt_val = float(tgt_str.replace(",", ".").strip()) if tgt_str.strip() else 0.0
+            if ptype == "BUY":
+                if tgt_val <= 0 or tgt_val >= market_price:
+                    # Breached or invalid: auto broker fallback
+                    return round(market_price - min_dist, digits)
+                return round(tgt_val, digits)
+            else:
+                if tgt_val <= 0 or tgt_val <= market_price:
+                    # Breached or invalid: auto broker fallback
+                    return round(market_price + min_dist, digits)
+                return round(tgt_val, digits)
+
+        return 0.0
+
+    # Test 1: Mode ATR% BUY and SELL
+    # EURUSD: ask = 1.0850, bid = 1.0849, spread = 0.0001, ATR = 0.0020
+    sl_atr_buy = sim_compute_sl("EURUSD", "BUY", 1.0840, 1.0850, 0.0001, 5, 0.00001, 10, "ATR_PCT", 50.0, "", "", 0.0020)
+    assert sl_atr_buy == 1.0830  # anchor 1.0840 - 50% of 0.0020 (0.0010) = 1.0830 < 1.0850
+
+    sl_atr_sell = sim_compute_sl("EURUSD", "SELL", 1.0860, 1.0849, 0.0001, 5, 0.00001, 10, "ATR_PCT", 50.0, "", "", 0.0020)
+    assert sl_atr_sell == 1.0871  # anchor 1.0860 + 0.0010 + spread 0.0001 = 1.0871 > 1.0849
+
+    # Test 2: Mode RANGE BUY and SELL
+    # 15 pips on EURUSD = 0.0015
+    sl_range_buy = sim_compute_sl("EURUSD", "BUY", 1.0840, 1.0850, 0.0001, 5, 0.00001, 10, "RANGE", 15.0, "", "", 0.0020)
+    assert sl_range_buy == 1.0835  # ask 1.0850 - 0.0015 = 1.0835
+
+    sl_range_sell = sim_compute_sl("EURUSD", "SELL", 1.0860, 1.0849, 0.0001, 5, 0.00001, 10, "RANGE", 15.0, "", "", 0.0020)
+    assert sl_range_sell == 1.0865  # bid 1.0849 + 0.0015 + spread 0.0001 = 1.0865
+
+    # Test 3: Mode RANGE on Gold (XAUUSD, $0.10 pip)
+    # 20 pips on Gold = 20 * 0.10 = $2.00
+    sl_gold_buy = sim_compute_sl("XAUUSD", "BUY", 2700.0, 2705.0, 0.20, 2, 0.01, 10, "RANGE", 20.0, "", "", 5.0)
+    assert sl_gold_buy == 2703.0  # 2705.0 - 2.0 = 2703.0
+
+    # Test 4: Mode TARGET valid BUY & SELL
+    sl_tgt_buy = sim_compute_sl("EURUSD", "BUY", 1.0840, 1.0850, 0.0001, 5, 0.00001, 10, "TARGET", 0.0, "1.0815", "1.0890", 0.0020)
+    assert sl_tgt_buy == 1.0815
+
+    sl_tgt_sell = sim_compute_sl("EURUSD", "SELL", 1.0860, 1.0849, 0.0001, 5, 0.00001, 10, "TARGET", 0.0, "1.0815", "1.0890", 0.0020)
+    assert sl_tgt_sell == 1.0890
+
+    # Test 5: Mode TARGET Breached Fallback (zero extra config required)
+    # If target buy price is 1.0860 when ask is 1.0850 (breached/above market!), engine must fall back safely below ask
+    sl_breached_buy = sim_compute_sl("EURUSD", "BUY", 1.0840, 1.0850, 0.0001, 5, 0.00001, 10, "TARGET", 0.0, "1.0860", "", 0.0020)
+    assert sl_breached_buy < 1.0850
+
+    # If target sell price is 1.0840 when bid is 1.0849 (breached/below market!), engine must fall back safely above bid
+    sl_breached_sell = sim_compute_sl("EURUSD", "SELL", 1.0860, 1.0849, 0.0001, 5, 0.00001, 10, "TARGET", 0.0, "", "1.0840", 0.0020)
+    assert sl_breached_sell > 1.0849
+
+    print("test_sl_multi_mode_and_smart_pip_engine: OK (3 SL modes, Smart Pip Engine, separate Dual Target, and zero-config safe broker fallback)")
+
+
+
 if __name__ == "__main__":
     try:
         check_detector()
@@ -588,6 +752,7 @@ if __name__ == "__main__":
         check_be_progress_verification()
         check_tp_extension_dual_layer_and_ext_dist()
         check_rr_and_relvol_precision_and_parsing()
+        check_sl_multi_mode_and_smart_pip_engine()
     except Exception as exc:  # noqa: BLE001 - a test, any failure is a failure
         print("test_autotrader: FAILED -> %s" % exc)
         sys.exit(1)

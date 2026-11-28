@@ -406,7 +406,16 @@
             <input type="text" id="inp-maxord" value="1" style="width: 45px;" oninput="updatePreviewFromForm()">
           </div>
 
-          <!-- Row D: Lot Mode, Entry Multiplier, Multi TP & Continuation -->
+          <!-- Row D: Stop Loss Mode & Adaptive Inputs -->
+          <div class="form-row" id="row-sl">
+            <span class="form-label">SL MODE:</span>
+            <button class="btn-toggle active-both" id="btn-slmode" onclick="toggleSLMode()" style="width: 95px; flex-shrink:0;">SL: ATR%</button>
+            <div id="sl-adaptive-container" style="display:flex; align-items:center; gap:6px; flex-grow:1;">
+              <!-- Rendered adaptively by updateSLFormInputs() -->
+            </div>
+          </div>
+
+          <!-- Row E: Lot Mode, Entry Multiplier, Multi TP & Continuation -->
           <div class="form-row">
             <span class="form-label">LOT MODE:</span>
             <button class="btn-toggle active-both" id="btn-lotmode" onclick="toggleLotMode()" style="width: 75px; flex-shrink:0;">FIXED LOT</button>
@@ -513,6 +522,10 @@
     let sigHmr = true;
     let sigStoch = true;
     let sigMode = 'ANY'; // 'ANY' or 'COMBO'
+    let slMode = 'ATR_PCT'; // 'ATR_PCT', 'RANGE', 'TARGET'
+    let slVal = 50.0;
+    let slTargetBuy = '';
+    let slTargetSell = '';
     let selectedIndex = 0;
     let editingIndex = -1;
 
@@ -528,6 +541,10 @@
         lotMode: 'FIXED',
         lotVal: '0.01',
         continuation: false,
+        slMode: 'ATR_PCT',
+        slVal: 50.0,
+        slTargetBuy: '',
+        slTargetSell: '',
         trailOn: true,
         trailPct: '5.0',
         atrMult: '1.25',
@@ -552,6 +569,10 @@
         lotMode: 'RISK',
         lotVal: '1.0',
         continuation: true,
+        slMode: 'RANGE',
+        slVal: 15.0,
+        slTargetBuy: '',
+        slTargetSell: '',
         trailOn: true,
         trailPct: '5.0',
         atrMult: '1.25',
@@ -576,6 +597,10 @@
         lotMode: 'FIXED',
         lotVal: '0.02',
         continuation: false,
+        slMode: 'TARGET',
+        slVal: 0.0,
+        slTargetBuy: '',
+        slTargetSell: '2715.00',
         trailOn: false,
         trailPct: '5.0',
         atrMult: '1.25',
@@ -607,6 +632,10 @@
           lotMode: lotMode,
           lotVal: document.getElementById('inp-lotval').value || '0.01',
           continuation: isContinuation,
+          slMode: slMode,
+          slVal: parseFloat(document.getElementById('inp-sl-val')?.value || slVal),
+          slTargetBuy: document.getElementById('inp-sl-tgt-b')?.value || slTargetBuy,
+          slTargetSell: document.getElementById('inp-sl-tgt-s')?.value || slTargetSell,
           trailOn: isTrailOn,
           trailDist: document.getElementById('inp-traildist').value || '1.10',
           atrMult: document.getElementById('inp-atrmult').value || '1.25',
@@ -641,12 +670,22 @@
       let sigStr = sigs.length > 0 ? sigs.join(' + ') : 'NONE';
       let bePctStr = (r.bePct !== undefined) ? r.bePct : 20;
 
+      let slDesc = "";
+      if (r.slMode === 'RANGE') slDesc = `SL: ${parseFloat(r.slVal || 15).toFixed(1)} Pips`;
+      else if (r.slMode === 'TARGET') {
+        if (r.direction === 'BUY') slDesc = `SL Tgt: ${r.slTargetBuy || 'SafeAuto'}`;
+        else if (r.direction === 'SELL') slDesc = `SL Tgt: ${r.slTargetSell || 'SafeAuto'}`;
+        else slDesc = `SL Tgt: B:${r.slTargetBuy || 'Auto'}|S:${r.slTargetSell || 'Auto'}`;
+      } else {
+        slDesc = `SL: ${parseFloat(r.slVal || 50).toFixed(0)}% ATR`;
+      }
+
       const simTerminal = document.getElementById('sim-terminal');
       if (r.trailOn) {
         simTerminal.innerHTML = `
           <div>
             Target: <span class="hl-cyan">${r.symbol}</span> (<span class="hl-gold">${r.tf}</span>) | Mode: <span class="hl-cyan">${dirStr}</span><br>
-            Target Ratio: <span class="hl-cyan">1:${r.rr} RR</span> | Lot: <span class="hl-cyan">${lotStr}</span><br>
+            Target Ratio: <span class="hl-cyan">1:${r.rr} RR</span> | <span class="hl-gold">${slDesc}</span> | Lot: <span class="hl-cyan">${lotStr}</span><br>
             Entry Mult: <span class="hl-gold">${r.mult}x</span> | Multi TP: <span class="hl-gold">${r.multiTp}x</span> | Mode: <span class="hl-cyan">${smStr}</span><br>
             Sinyal Aktif: <span class="hl-cyan">${sigStr}</span>
           </div>
@@ -665,7 +704,7 @@
         simTerminal.innerHTML = `
           <div>
             Target: <span class="hl-cyan">${r.symbol}</span> (<span class="hl-gold">${r.tf}</span>) | Mode: <span class="hl-cyan">${dirStr}</span><br>
-            Target Ratio: <span class="hl-cyan">1:${r.rr} RR</span> | Lot: <span class="hl-cyan">${lotStr}</span><br>
+            Target Ratio: <span class="hl-cyan">1:${r.rr} RR</span> | <span class="hl-gold">${slDesc}</span> | Lot: <span class="hl-cyan">${lotStr}</span><br>
             Entry Mult: <span class="hl-gold">${r.mult}x</span> | Multi TP: <span class="hl-gold">${r.multiTp}x</span> | Mode: <span class="hl-cyan">${smStr}</span><br>
             Sinyal Aktif: <span class="hl-cyan">${sigStr}</span>
           </div>
@@ -712,7 +751,11 @@
 
         let lotTxt = r.lotMode === 'FIXED' ? `${r.lotVal}L` : (r.lotMode === 'RISK' ? `${r.lotVal}%R` : `${r.lotVal}$`);
         let contBadge = r.continuation ? `<span style="color:var(--gold-bright); font-size:9px;">[CONT]</span>` : `<span style="color:var(--text-med); font-size:9px;">[SEQ]</span>`;
-        let boundsTxt = `B:${r.bMax} | S:${r.sMin}`;
+        let slPrefix = "";
+        if (r.slMode === 'RANGE') slPrefix = `SL:${parseFloat(r.slVal || 15).toFixed(0)}p `;
+        else if (r.slMode === 'TARGET') slPrefix = `SL:Tgt `;
+        else if (parseFloat(r.slVal) !== 50.0 && r.slVal) slPrefix = `SL:${parseFloat(r.slVal).toFixed(0)}% `;
+        let boundsTxt = `${slPrefix}B:${r.bMax} | S:${r.sMin}`;
         let typeBadge = r.sigMode === 'COMBO' ? `<span style="color:var(--gold-bright); font-weight:800;">COMBO (AND)</span>` : `<span style="color:var(--cyan-bright); font-weight:800;">ANY (OR)</span>`;
         let delayTxt = r.delayClose ? 'TF Close' : `${r.delayPct}%`;
         let statusBadge = r.active ? 
@@ -778,7 +821,78 @@
       else if (dir === 'SELL') btnHmr.innerText = '[x] SHOOTING';
       else btnHmr.innerText = '[x] HMR/SS';
       
+      updateSLFormInputs();
       updatePreviewFromForm();
+    }
+
+    function toggleSLMode() {
+      if (slMode === 'ATR_PCT') {
+        slMode = 'RANGE';
+        if (slVal === 50.0) slVal = 15.0;
+      } else if (slMode === 'RANGE') {
+        slMode = 'TARGET';
+      } else {
+        slMode = 'ATR_PCT';
+        if (slVal === 15.0) slVal = 50.0;
+      }
+      refreshSLModeButton();
+      updateSLFormInputs();
+      updatePreviewFromForm();
+    }
+
+    function refreshSLModeButton() {
+      const btn = document.getElementById('btn-slmode');
+      if (!btn) return;
+      if (slMode === 'RANGE') {
+        btn.innerText = 'SL: RANGE';
+        btn.className = 'btn-toggle active-gold';
+      } else if (slMode === 'TARGET') {
+        btn.innerText = 'SL: TARGET';
+        btn.className = 'btn-toggle active-buy';
+      } else {
+        btn.innerText = 'SL: ATR%';
+        btn.className = 'btn-toggle active-both';
+      }
+    }
+
+    function updateSLFormInputs() {
+      const container = document.getElementById('sl-adaptive-container');
+      if (!container) return;
+      if (slMode === 'ATR_PCT') {
+        container.innerHTML = `
+          <span class="form-label" style="width:45px; text-align:right;">% ATR:</span>
+          <input type="text" id="inp-sl-val" value="${slVal || 50}" style="width: 45px;" oninput="updatePreviewFromForm()">
+          <span style="font-size: 8px; color: var(--text-med); margin-left: 4px;">% penyangga ATR lilin (def: 50%)</span>
+        `;
+      } else if (slMode === 'RANGE') {
+        container.innerHTML = `
+          <span class="form-label" style="width:45px; text-align:right;">PIPS:</span>
+          <input type="text" id="inp-sl-val" value="${slVal === 50 ? 15.0 : (slVal || 15.0)}" style="width: 45px;" oninput="updatePreviewFromForm()">
+          <span style="font-size: 8px; color: var(--text-med); margin-left: 4px;">Jarak pips universal (Smart Pip Engine)</span>
+        `;
+      } else if (slMode === 'TARGET') {
+        if (currentDir === 'BOTH') {
+          container.innerHTML = `
+            <span class="form-label" style="color:var(--bull-bright); width:55px; text-align:right;">BUY SL:</span>
+            <input type="text" id="inp-sl-tgt-b" value="${slTargetBuy}" placeholder="Harga SL" style="width: 75px;" oninput="updatePreviewFromForm()">
+            <span class="form-label" style="color:var(--bear-bright); width:55px; text-align:right;">SELL SL:</span>
+            <input type="text" id="inp-sl-tgt-s" value="${slTargetSell}" placeholder="Harga SL" style="width: 75px;" oninput="updatePreviewFromForm()">
+            <span style="font-size: 7px; color: var(--text-med); margin-left: 2px;">*auto fallback</span>
+          `;
+        } else if (currentDir === 'BUY') {
+          container.innerHTML = `
+            <span class="form-label" style="color:var(--bull-bright); width:110px; text-align:right;">BUY SL TARGET:</span>
+            <input type="text" id="inp-sl-tgt-b" value="${slTargetBuy}" placeholder="Harga SL" style="width: 100px;" oninput="updatePreviewFromForm()">
+            <span style="font-size: 8px; color: var(--text-med); margin-left: 4px;">*fallback safe SL jika terlewati</span>
+          `;
+        } else {
+          container.innerHTML = `
+            <span class="form-label" style="color:var(--bear-bright); width:110px; text-align:right;">SELL SL TARGET:</span>
+            <input type="text" id="inp-sl-tgt-s" value="${slTargetSell}" placeholder="Harga SL" style="width: 100px;" oninput="updatePreviewFromForm()">
+            <span style="font-size: 8px; color: var(--text-med); margin-left: 4px;">*fallback safe SL jika terlewati</span>
+          `;
+        }
+      }
     }
 
     function toggleSig(which) {
@@ -986,6 +1100,13 @@
       btnTrail.innerText = isTrailOn ? 'ON' : 'OFF';
       btnTrail.className = isTrailOn ? 'btn-toggle active-both' : 'btn-toggle';
 
+      slMode = r.slMode || 'ATR_PCT';
+      slVal = r.slVal !== undefined ? r.slVal : 50.0;
+      slTargetBuy = r.slTargetBuy || '';
+      slTargetSell = r.slTargetSell || '';
+      refreshSLModeButton();
+      updateSLFormInputs();
+
       document.getElementById('form-heading').innerText = `EDIT RULE #${idx + 1}`;
       document.getElementById('form-heading').style.color = 'var(--gold-bright)';
       
@@ -1054,6 +1175,13 @@
       btnTrail.innerText = 'ON';
       btnTrail.className = 'btn-toggle active-both';
 
+      slMode = 'ATR_PCT';
+      slVal = 50.0;
+      slTargetBuy = '';
+      slTargetSell = '';
+      refreshSLModeButton();
+      updateSLFormInputs();
+
       cancelEdit();
     }
 
@@ -1070,6 +1198,9 @@
       const delayPct = parseInt(document.getElementById('inp-delaypct').value) || 30;
       const bMax = document.getElementById('inp-bmax').value.trim() || 'ALL';
       const sMin = document.getElementById('inp-smin').value.trim() || 'ALL';
+      const slValInput = document.getElementById('inp-sl-val') ? parseFloat(document.getElementById('inp-sl-val').value) : slVal;
+      const slTgtBInput = document.getElementById('inp-sl-tgt-b') ? document.getElementById('inp-sl-tgt-b').value.trim() : slTargetBuy;
+      const slTgtSInput = document.getElementById('inp-sl-tgt-s') ? document.getElementById('inp-sl-tgt-s').value.trim() : slTargetSell;
 
       const ruleData = {
         symbol: sym,
@@ -1082,6 +1213,10 @@
         lotMode: lotMode,
         lotVal: lotVal,
         continuation: isContinuation,
+        slMode: slMode,
+        slVal: isNaN(slValInput) ? (slMode === 'RANGE' ? 15.0 : 50.0) : slValInput,
+        slTargetBuy: slTgtBInput,
+        slTargetSell: slTgtSInput,
         trailOn: isTrailOn,
         trailDist: trailDist,
         atrMult: atrMult,
@@ -1125,6 +1260,8 @@
 
     // Init
     refreshSigButtons();
+    refreshSLModeButton();
+    updateSLFormInputs();
     renderTable();
   </script>
 </body>

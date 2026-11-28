@@ -41,6 +41,13 @@ enum ENUM_TRAIL_BE_MODE
    TRAIL_BE_PROFIT     // Opsi 2: Berbasis Profit Berjalan (>= 1.5x EWMA TR dari Open)
 };
 
+enum ENUM_SL_MODE
+{
+   SL_MODE_ATR_PCT = 0, // ATR Percentage (default 50% ATR)
+   SL_MODE_RANGE   = 1, // Range in Pips (Smart Pip Engine)
+   SL_MODE_TARGET  = 2  // Exact Price Target (Fixed Level)
+};
+
 enum ENUM_RULE_SORT_COL
 {
    RULE_SORT_NO,
@@ -81,6 +88,10 @@ struct AutoTraderRule
    bool                 continuation_mode; // true = allow multiple entries in same direction, false = sequential (default false)
    int                  orders_opened_count; // Tracks total opened orders for this rule lifecycle
    bool                 active;
+   ENUM_SL_MODE         sl_mode;           // SL Mode: ATR%, RANGE, TARGET
+   double               sl_value;          // SL Value (% for ATR, pips for RANGE)
+   string               sl_target_buy;     // Exact SL price target for BUY
+   string               sl_target_sell;    // Exact SL price target for SELL
    // Signal Selection Flags
    bool                 sig_engulfing;     // Strong Engulfing Reversal
    bool                 sig_hammer_ss;     // Strong Hammer (Buy) / Strong Shooting Star (Sell)
@@ -135,6 +146,10 @@ input bool                 InpDefaultSigEng    = true;           // Default Enab
 input bool                 InpDefaultSigHmrSS  = true;           // Default Enable Hammer/Shooting Star
 input bool                 InpDefaultSigStochHA= true;           // Default Enable Stoch + Heikin Ashi
 input ENUM_SIGNAL_MODE     InpDefaultSigMode   = SIGNAL_MODE_ANY;// Default Signal Mode (ANY/COMBO)
+
+input group "=== STOP LOSS SETTINGS ==="
+input ENUM_SL_MODE         InpDefaultSLMode    = SL_MODE_ATR_PCT; // Default Stop Loss Mode
+input double               InpDefaultSLVal     = 50.0;            // Default SL Value (50% ATR or 15 Pips)
 
 input group "=== AUTO TRAIL SL & TP (EWMA TR ENGINE) ==="
 input bool                 InpEnableTrail      = true;           // Default Enable Trail SL & TP
@@ -205,6 +220,10 @@ double               g_form_rr          = 2.00;
 ENUM_TIMEFRAMES      g_form_tf          = PERIOD_M5;
 ENUM_LOT_MODE        g_form_lot_mode    = LOT_RISK_PCT;
 double               g_form_lot_val     = 1.0;
+ENUM_SL_MODE         g_form_sl_mode     = SL_MODE_ATR_PCT;
+double               g_form_sl_val      = 50.0;
+string               g_form_sl_target_buy = "";
+string               g_form_sl_target_sell= "";
 bool                 g_form_trail_on    = true;
 double               g_form_trail_dist  = 1.10; // Max Proximity in EWMA TR units
 double               g_form_atr_mult    = 1.25; // RelVol Threshold
@@ -254,6 +273,8 @@ bool EvaluatePriceFilter(double price, string filter_str);
 double ParseDoubleClean(string text);
 string FormatFloatClean(double val, int max_dec = 2);
 string FormatRR(double rr);
+double GetSmartPipSize(const string sym);
+double ComputeStopLossPrice(const string sym, const ENUM_TIMEFRAMES tf, const ENUM_POSITION_TYPE ptype, const double anchor_price, const double entry_price, const double spread, const int digits, const ENUM_SL_MODE sl_mode, const double sl_val, const string sl_tgt_b, const string sl_tgt_s, const int rule_idx);
 double GetTrueRange(const string sym, const ENUM_TIMEFRAMES tf, int shift = 0);
 double GetEWMA_TR(const string sym, const ENUM_TIMEFRAMES tf, int barsToUse = 30, double lambda = 0.90);
 bool CheckAndExtendTP(ulong ticket, double relVolThreshold, double maxDistATR, double extendFactor, double maxExtendATR, double lambda);
@@ -290,6 +311,149 @@ string FormatRR(double rr)
    if(MathAbs(rounded2 - rounded1) > 0.001)
       return StringFormat("1:%.2f", rr);
    return StringFormat("1:%.1f", rr);
+}
+
+//+------------------------------------------------------------------+
+//| UNIVERSAL SMART PIP ENGINE                                       |
+//| Mengenali ukuran 1 pip pada Forex, Gold, Indeks, Crypto, dll.    |
+//+------------------------------------------------------------------+
+double GetSmartPipSize(const string sym)
+{
+   int digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
+   double pt = SymbolInfoDouble(sym, SYMBOL_POINT);
+   if(pt <= 0) pt = 0.00001;
+   
+   string s_upper = sym;
+   StringToUpper(s_upper);
+   
+   // 1. Gold & Precious Metals (XAU, GOLD, XAG)
+   // Standar pasar emas dunia: 1 pip = $0.10 (10 cents)
+   if(StringFind(s_upper, "XAU") >= 0 || StringFind(s_upper, "GOLD") >= 0)
+   {
+      return 0.10;
+   }
+   if(StringFind(s_upper, "XAG") >= 0 || StringFind(s_upper, "SILVER") >= 0)
+   {
+      return 0.01;
+   }
+   
+   // 2. Indices & Commodities (US30, NAS100, SPX, GER40, DAX, OIL, dll.)
+   // 1 pip = 1.0 index point
+   if(StringFind(s_upper, "US30") >= 0 || StringFind(s_upper, "NAS") >= 0 || 
+      StringFind(s_upper, "SPX") >= 0  || StringFind(s_upper, "GER") >= 0 || 
+      StringFind(s_upper, "DAX") >= 0  || StringFind(s_upper, "DOW") >= 0 ||
+      StringFind(s_upper, "OIL") >= 0  || StringFind(s_upper, "WTI") >= 0 ||
+      StringFind(s_upper, "BRENT") >= 0)
+   {
+      if(digits <= 2) return 1.0;
+      return (digits == 0) ? 1.0 : (pt * 100.0);
+   }
+   
+   // 3. Crypto (BTC, ETH, dll.)
+   if(StringFind(s_upper, "BTC") >= 0 || StringFind(s_upper, "ETH") >= 0)
+   {
+      if(digits <= 2) return 1.0;
+      return pt * 100.0;
+   }
+   
+   // 4. Standard Forex Currency Pairs
+   // 5 digit (cth: EURUSD 1.08520) atau 3 digit JPY (cth: USDJPY 152.345): 1 Pip = 10 * Point
+   if(digits == 3 || digits == 5)
+   {
+      return pt * 10.0;
+   }
+   // 4 digit atau 2 digit broker lama: 1 Pip = 1 * Point
+   if(digits == 4 || digits == 2)
+   {
+      return pt * 1.0;
+   }
+   
+   if(digits >= 4) return pt * 10.0;
+   return pt;
+}
+
+//+------------------------------------------------------------------+
+//| COMPUTE STOP LOSS PRICE ACROSS 3 SL MODES                        |
+//| ATR% (Dinamis), RANGE (Smart Pip), TARGET (Exact + Safe Fallback)|
+//+------------------------------------------------------------------+
+double ComputeStopLossPrice(const string sym, const ENUM_TIMEFRAMES tf, const ENUM_POSITION_TYPE ptype,
+                            const double anchor_price, const double entry_price, const double spread,
+                            const int digits, const ENUM_SL_MODE sl_mode, const double sl_val,
+                            const string sl_tgt_b, const string sl_tgt_s, const int rule_idx)
+{
+   double pt = SymbolInfoDouble(sym, SYMBOL_POINT);
+   if(pt <= 0) pt = 0.00001;
+   
+   // 1. SL MODE: ATR%
+   if(sl_mode == SL_MODE_ATR_PCT)
+   {
+      double pct = (sl_val > 0) ? (sl_val / 100.0) : 0.50;
+      double full_atr = CalculateATR100(sym, AtrBaseTF(tf), InpATRPeriod);
+      double buffer = full_atr * pct;
+      if(ptype == POSITION_TYPE_BUY)
+         return NormalizeDouble(anchor_price - buffer, digits);
+      else
+         return NormalizeDouble(anchor_price + buffer + spread, digits);
+   }
+   
+   // 2. SL MODE: RANGE (Smart Pip Engine)
+   if(sl_mode == SL_MODE_RANGE)
+   {
+      double pips = (sl_val > 0) ? sl_val : 15.0;
+      double pip_size = GetSmartPipSize(sym);
+      double buffer = pips * pip_size;
+      if(ptype == POSITION_TYPE_BUY)
+         return NormalizeDouble(anchor_price - buffer, digits);
+      else
+         return NormalizeDouble(anchor_price + buffer + spread, digits);
+   }
+   
+   // 3. SL MODE: TARGET (Exact Price Target dengan Automatic Lowest Safe Broker Fallback)
+   if(sl_mode == SL_MODE_TARGET)
+   {
+      long stops_level = SymbolInfoInteger(sym, SYMBOL_TRADE_STOPS_LEVEL);
+      double min_stop_dist = stops_level * pt + spread + (2.0 * pt);
+      
+      if(ptype == POSITION_TYPE_BUY)
+      {
+         double tgt_price = ParseDoubleClean(sl_tgt_b);
+         // Target sah jika diisi > 0 dan posisinya berada di bawah harga entri (Ask)
+         if(tgt_price > 0 && entry_price > tgt_price)
+         {
+            return NormalizeDouble(tgt_price, digits);
+         }
+         // Fallback otomatis jika terlewati / invalid: ambil batas SL aman terendah
+         double safe_sl = (entry_price - spread) - min_stop_dist; // bid - min_stop_dist
+         if(anchor_price > 0 && (anchor_price - (2.0 * pt)) < safe_sl)
+            safe_sl = anchor_price - (2.0 * pt);
+         double final_sl = NormalizeDouble(safe_sl, digits);
+         PrintFormat("[SL TARGET FALLBACK] %s BUY Rule #%d: Entry=%.5f telah melewati SL Target (%.5f). Fallback ke SL aman terendah: %.5f",
+                     sym, rule_idx + 1, entry_price, tgt_price, final_sl);
+         return final_sl;
+      }
+      else // SELL
+      {
+         double tgt_price = ParseDoubleClean(sl_tgt_s);
+         // Target sah jika diisi > 0 dan posisinya berada di atas harga entri (Bid)
+         if(tgt_price > 0 && entry_price < tgt_price)
+         {
+            return NormalizeDouble(tgt_price, digits);
+         }
+         // Fallback otomatis jika terlewati / invalid: ambil batas SL aman terendah
+         double safe_sl = (entry_price + spread) + min_stop_dist; // ask + min_stop_dist
+         if(anchor_price > 0 && (anchor_price + spread + (2.0 * pt)) > safe_sl)
+            safe_sl = anchor_price + spread + (2.0 * pt);
+         double final_sl = NormalizeDouble(safe_sl, digits);
+         PrintFormat("[SL TARGET FALLBACK] %s SELL Rule #%d: Entry=%.5f telah melewati SL Target (%.5f). Fallback ke SL aman terendah: %.5f",
+                     sym, rule_idx + 1, entry_price, tgt_price, final_sl);
+         return final_sl;
+      }
+   }
+   
+   // Default general fallback
+   double def_atr = CalculateATR50(sym, AtrBaseTF(tf), InpATRPeriod);
+   return (ptype == POSITION_TYPE_BUY) ? NormalizeDouble(anchor_price - def_atr, digits)
+                                       : NormalizeDouble(anchor_price + def_atr + spread, digits);
 }
 
 //+------------------------------------------------------------------+
@@ -1586,7 +1750,7 @@ void CreateDashboardUI()
    int prev_x  = root_x + form_w + 22;
    
    // 1A. Form Deck (Kiri) - Diperlebar
-   CreateRect("CARD_FORM_DECK", root_x + 14, upper_y, form_w, 275, CLR_CARD_BG, CLR_BORDER_HARD);
+   CreateRect("CARD_FORM_DECK", root_x + 14, upper_y, form_w, 290, CLR_CARD_BG, CLR_BORDER_HARD);
    
    string form_header_txt = (g_editing_rule_idx >= 0) ? StringFormat("EDIT RULE #%d CONFIGURATION", g_editing_rule_idx + 1) : "ADD AUTO TRADER RULE";
    color form_header_clr = (g_editing_rule_idx >= 0) ? CLR_GOLD_NEON : CLR_CYAN_NEON;
@@ -1697,9 +1861,64 @@ void CreateDashboardUI()
    string max_btn_lbl = (g_form_max_orders <= 0) ? "UNL" : IntegerToString(g_form_max_orders) + "x";
    CreateButton("BTN_TOGGLE_MAX_ORD", root_x + 495, row_c_y, 30, 20, max_btn_lbl, CLR_PANEL_BG, CLR_CYAN_NEON, CLR_BORDER_HARD);
    
-   // Row D: Lot Mode & Value & Multiplier (y = upper_y + 96)
+   // Row D: Stop Loss Mode & Value / Target (y = upper_y + 96)
    int row_d_y = upper_y + 96;
-   CreateLabel("LBL_LOT_MODE", root_x + 22, row_d_y + 3, "LOT MODE:", CLR_TEXT_PURE, 8, true);
+   CreateLabel("LBL_SL_MODE", root_x + 22, row_d_y + 3, "SL MODE:", CLR_TEXT_PURE, 8, true);
+   
+   string sl_btn_lbl = "SL: ATR%";
+   color  sl_btn_clr = CLR_CYAN_NEON;
+   if(g_form_sl_mode == SL_MODE_RANGE)
+   {
+      sl_btn_lbl = "SL: RANGE";
+      sl_btn_clr = CLR_GOLD_NEON;
+   }
+   else if(g_form_sl_mode == SL_MODE_TARGET)
+   {
+      sl_btn_lbl = "SL: TARGET";
+      sl_btn_clr = CLR_BULL_NEON;
+   }
+   CreateButton("BTN_TOGGLE_SL_MODE", root_x + 85, row_d_y, 90, 20, sl_btn_lbl, CLR_CANVAS_BG, sl_btn_clr, CLR_BORDER_HARD);
+   
+   if(g_form_sl_mode == SL_MODE_ATR_PCT)
+   {
+      CreateLabel("LBL_SL_VAL", root_x + 185, row_d_y + 3, "% ATR:", CLR_TEXT_MED, 7, true);
+      CreateEdit("INP_SL_VAL", root_x + 225, row_d_y, 50, 20, FormatFloatClean(g_form_sl_val, 1), CLR_CANVAS_BG, CLR_CYAN_NEON);
+      CreateLabel("LBL_SL_HINT", root_x + 285, row_d_y + 3, "% penyangga dari ATR lilin (def: 50%)", CLR_TEXT_MED, 7, false);
+   }
+   else if(g_form_sl_mode == SL_MODE_RANGE)
+   {
+      CreateLabel("LBL_SL_VAL", root_x + 185, row_d_y + 3, "PIPS:", CLR_TEXT_MED, 7, true);
+      CreateEdit("INP_SL_VAL", root_x + 225, row_d_y, 50, 20, FormatFloatClean(g_form_sl_val, 1), CLR_CANVAS_BG, CLR_GOLD_NEON);
+      CreateLabel("LBL_SL_HINT", root_x + 285, row_d_y + 3, "Jarak pips universal (Smart Pip Engine)", CLR_TEXT_MED, 7, false);
+   }
+   else if(g_form_sl_mode == SL_MODE_TARGET)
+   {
+      if(g_form_direction == TRADE_DIR_BOTH)
+      {
+         CreateLabel("LBL_SL_TGT_B", root_x + 180, row_d_y + 3, "BUY SL:", CLR_BULL_NEON, 7, true);
+         CreateEdit("INP_SL_TGT_B", root_x + 230, row_d_y, 80, 20, g_form_sl_target_buy, CLR_CANVAS_BG, CLR_TEXT_PURE);
+         
+         CreateLabel("LBL_SL_TGT_S", root_x + 320, row_d_y + 3, "SELL SL:", CLR_BEAR_NEON, 7, true);
+         CreateEdit("INP_SL_TGT_S", root_x + 375, row_d_y, 80, 20, g_form_sl_target_sell, CLR_CANVAS_BG, CLR_TEXT_PURE);
+         CreateLabel("LBL_SL_HINT", root_x + 465, row_d_y + 3, "*auto safe fallback", CLR_TEXT_MED, 6, false);
+      }
+      else if(g_form_direction == TRADE_DIR_BUY)
+      {
+         CreateLabel("LBL_SL_TGT_B", root_x + 185, row_d_y + 3, "BUY SL TARGET:", CLR_BULL_NEON, 7, true);
+         CreateEdit("INP_SL_TGT_B", root_x + 285, row_d_y, 110, 20, g_form_sl_target_buy, CLR_CANVAS_BG, CLR_TEXT_PURE);
+         CreateLabel("LBL_SL_HINT", root_x + 405, row_d_y + 3, "*fallback safe SL jika terlewati", CLR_TEXT_MED, 7, false);
+      }
+      else if(g_form_direction == TRADE_DIR_SELL)
+      {
+         CreateLabel("LBL_SL_TGT_S", root_x + 185, row_d_y + 3, "SELL SL TARGET:", CLR_BEAR_NEON, 7, true);
+         CreateEdit("INP_SL_TGT_S", root_x + 285, row_d_y, 110, 20, g_form_sl_target_sell, CLR_CANVAS_BG, CLR_TEXT_PURE);
+         CreateLabel("LBL_SL_HINT", root_x + 405, row_d_y + 3, "*fallback safe SL jika terlewati", CLR_TEXT_MED, 7, false);
+      }
+   }
+   
+   // Row E: Lot Mode & Value & Multiplier (y = upper_y + 120)
+   int row_e_y = upper_y + 120;
+   CreateLabel("LBL_LOT_MODE", root_x + 22, row_e_y + 3, "LOT MODE:", CLR_TEXT_PURE, 8, true);
    string cur_code = AccountInfoString(ACCOUNT_CURRENCY);
    if(cur_code == "") cur_code = "USD";
    string lot_mode_str = "FIXED LOT";
@@ -1714,97 +1933,97 @@ void CreateDashboardUI()
       lot_mode_str = cur_code;
       lot_mode_clr = CLR_BULL_NEON;
    }
-   CreateButton("BTN_TOGGLE_LOT_MODE", root_x + 85, row_d_y, 75, 20, lot_mode_str, CLR_CANVAS_BG, lot_mode_clr, CLR_BORDER_HARD);
-   CreateEdit("INP_LOT", root_x + 165, row_d_y, 50, 20, DoubleToString(g_form_lot_val, 2), CLR_CANVAS_BG, CLR_TEXT_PURE);
+   CreateButton("BTN_TOGGLE_LOT_MODE", root_x + 85, row_e_y, 75, 20, lot_mode_str, CLR_CANVAS_BG, lot_mode_clr, CLR_BORDER_HARD);
+   CreateEdit("INP_LOT", root_x + 165, row_e_y, 50, 20, DoubleToString(g_form_lot_val, 2), CLR_CANVAS_BG, CLR_TEXT_PURE);
    
-   CreateLabel("LBL_ENTRI_MULT", root_x + 225, row_d_y + 3, "ENTRY MULT:", CLR_TEXT_PURE, 8, true);
-   CreateEdit("INP_ENTRI_MULT", root_x + 305, row_d_y, 35, 20, IntegerToString(g_form_entry_mult), CLR_CANVAS_BG, CLR_GOLD_NEON);
+   CreateLabel("LBL_ENTRI_MULT", root_x + 225, row_e_y + 3, "ENTRY MULT:", CLR_TEXT_PURE, 8, true);
+   CreateEdit("INP_ENTRI_MULT", root_x + 305, row_e_y, 35, 20, IntegerToString(g_form_entry_mult), CLR_CANVAS_BG, CLR_GOLD_NEON);
    
-   CreateLabel("LBL_MULTI_TP", root_x + 348, row_d_y + 3, "MULTI TP:", CLR_TEXT_PURE, 8, true);
-   CreateEdit("INP_MULTI_TP", root_x + 405, row_d_y, 30, 20, IntegerToString(g_form_multi_tp), CLR_CANVAS_BG, CLR_GOLD_NEON);
+   CreateLabel("LBL_MULTI_TP", root_x + 348, row_e_y + 3, "MULTI TP:", CLR_TEXT_PURE, 8, true);
+   CreateEdit("INP_MULTI_TP", root_x + 405, row_e_y, 30, 20, IntegerToString(g_form_multi_tp), CLR_CANVAS_BG, CLR_GOLD_NEON);
 
    string cont_str = g_form_continuation ? "CONT: ON" : "CONT: OFF";
    color  cont_bg  = g_form_continuation ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG;
    color  cont_clr = g_form_continuation ? CLR_GOLD_NEON : CLR_TEXT_MED;
-   CreateButton("BTN_TOGGLE_CONT", root_x + 442, row_d_y, 82, 20, cont_str, cont_bg, cont_clr, cont_clr);
+   CreateButton("BTN_TOGGLE_CONT", root_x + 442, row_e_y, 82, 20, cont_str, cont_bg, cont_clr, cont_clr);
    
-   // Row E: Trailing EWMA TR Settings (y = upper_y + 120)
-   int row_e_y = upper_y + 120;
-   CreateLabel("LBL_TRAIL", root_x + 22, row_e_y + 3, "TRAIL EWMA:", CLR_TEXT_PURE, 8, true);
+   // Row F: Trailing EWMA TR Settings (y = upper_y + 144)
+   int row_f_y = upper_y + 144;
+   CreateLabel("LBL_TRAIL", root_x + 22, row_f_y + 3, "TRAIL EWMA:", CLR_TEXT_PURE, 8, true);
    string trail_mode_str = g_form_trail_on ? "ON" : "OFF";
    color trail_mode_clr = g_form_trail_on ? CLR_GOLD_NEON : CLR_TEXT_MED;
-   CreateButton("BTN_TOGGLE_TRAIL", root_x + 95, row_e_y, 40, 20, trail_mode_str, CLR_CANVAS_BG, trail_mode_clr, CLR_BORDER_HARD);
+   CreateButton("BTN_TOGGLE_TRAIL", root_x + 95, row_f_y, 40, 20, trail_mode_str, CLR_CANVAS_BG, trail_mode_clr, CLR_BORDER_HARD);
    
-   CreateLabel("LBL_BE_DIST", root_x + 138, row_e_y + 3, "BE%:", CLR_TEXT_MED, 7, true);
-   CreateEdit("INP_TRAIL_BE_DIST", root_x + 165, row_e_y, 30, 20, IntegerToString((int)MathRound(g_form_be_dist_pct)), CLR_CANVAS_BG, CLR_GOLD_NEON);
+   CreateLabel("LBL_BE_DIST", root_x + 138, row_f_y + 3, "BE%:", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_TRAIL_BE_DIST", root_x + 165, row_f_y, 30, 20, IntegerToString((int)MathRound(g_form_be_dist_pct)), CLR_CANVAS_BG, CLR_GOLD_NEON);
    
-   CreateLabel("LBL_EXT_DIST", root_x + 202, row_e_y + 3, "EXT%:", CLR_TEXT_MED, 7, true);
-   CreateEdit("INP_TRAIL_EXT_DIST", root_x + 235, row_e_y, 30, 20, IntegerToString((int)MathRound(g_form_ext_dist_pct)), CLR_CANVAS_BG, CLR_GOLD_NEON);
+   CreateLabel("LBL_EXT_DIST", root_x + 202, row_f_y + 3, "EXT%:", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_TRAIL_EXT_DIST", root_x + 235, row_f_y, 30, 20, IntegerToString((int)MathRound(g_form_ext_dist_pct)), CLR_CANVAS_BG, CLR_GOLD_NEON);
    
-   CreateLabel("LBL_TRAIL_DIST", root_x + 273, row_e_y + 3, "MAX TR:", CLR_TEXT_MED, 7, true);
-   CreateEdit("INP_TRAIL_DIST", root_x + 323, row_e_y, 38, 20, DoubleToString(g_form_trail_dist, 1), CLR_CANVAS_BG, CLR_GOLD_NEON);
+   CreateLabel("LBL_TRAIL_DIST", root_x + 273, row_f_y + 3, "MAX TR:", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_TRAIL_DIST", root_x + 323, row_f_y, 38, 20, DoubleToString(g_form_trail_dist, 1), CLR_CANVAS_BG, CLR_GOLD_NEON);
    
-   CreateLabel("LBL_ATR_MULT_LBL", root_x + 368, row_e_y + 3, "RELVOL:", CLR_TEXT_MED, 7, true);
-   CreateEdit("INP_ATR_MULT", root_x + 420, row_e_y, 48, 20, FormatFloatClean(g_form_atr_mult, 2), CLR_CANVAS_BG, CLR_CYAN_NEON);
+   CreateLabel("LBL_ATR_MULT_LBL", root_x + 368, row_f_y + 3, "RELVOL:", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_ATR_MULT", root_x + 420, row_f_y, 48, 20, FormatFloatClean(g_form_atr_mult, 2), CLR_CANVAS_BG, CLR_CYAN_NEON);
    
-   // Row F: % TF Progress Delay vs TF Close (y = upper_y + 144)
-   int row_f_y = upper_y + 144;
-   CreateLabel("LBL_DELAY_MODE", root_x + 22, row_f_y + 3, "DELAY MODE:", CLR_TEXT_PURE, 8, true);
+   // Row G: % TF Progress Delay vs TF Close (y = upper_y + 168)
+   int row_g_y = upper_y + 168;
+   CreateLabel("LBL_DELAY_MODE", root_x + 22, row_g_y + 3, "DELAY MODE:", CLR_TEXT_PURE, 8, true);
    string delay_mode_str = g_form_delay_close ? "TF CLOSE" : "% TF PROGRESS";
    color delay_mode_clr = g_form_delay_close ? CLR_GOLD_NEON : CLR_CYAN_NEON;
-   CreateButton("BTN_TOGGLE_DELAY_MODE", root_x + 105, row_f_y, 115, 20, delay_mode_str, CLR_CANVAS_BG, delay_mode_clr, CLR_BORDER_HARD);
+   CreateButton("BTN_TOGGLE_DELAY_MODE", root_x + 105, row_g_y, 115, 20, delay_mode_str, CLR_CANVAS_BG, delay_mode_clr, CLR_BORDER_HARD);
    
    if(!g_form_delay_close)
    {
-      CreateLabel("LBL_DELAY_SEC", root_x + 230, row_f_y + 3, "% TF DELAY:", CLR_TEXT_PURE, 8, true);
-      CreateEdit("INP_DELAY_SEC", root_x + 310, row_f_y, 45, 20, IntegerToString(g_form_delay_pct), CLR_CANVAS_BG, CLR_GOLD_NEON);
-      CreateLabel("LBL_SEC_UNIT", root_x + 360, row_f_y + 3, "% umur lilin (0=instan)", CLR_TEXT_MED, 7, false);
+      CreateLabel("LBL_DELAY_SEC", root_x + 230, row_g_y + 3, "% TF DELAY:", CLR_TEXT_PURE, 8, true);
+      CreateEdit("INP_DELAY_SEC", root_x + 310, row_g_y, 45, 20, IntegerToString(g_form_delay_pct), CLR_CANVAS_BG, CLR_GOLD_NEON);
+      CreateLabel("LBL_SEC_UNIT", root_x + 360, row_g_y + 3, "% umur lilin (0=instan)", CLR_TEXT_MED, 7, false);
    }
    
-   // Row G: Price Bounds with Grace Period Note (y = upper_y + 172)
-   int row_g_y = upper_y + 172;
+   // Row H: Price Bounds with Grace Period Note (y = upper_y + 192)
+   int row_h_y = upper_y + 192;
    if(g_form_direction == TRADE_DIR_BOTH)
    {
-      CreateLabel("LBL_BULL_MAX", root_x + 22, row_g_y + 3, "BUY BOUND:", CLR_BULL_NEON, 8, true);
-      CreateEdit("INP_BULL_MAX", root_x + 100, row_g_y, 150, 20, g_form_bmax, CLR_CANVAS_BG, CLR_TEXT_PURE);
+      CreateLabel("LBL_BULL_MAX", root_x + 22, row_h_y + 3, "BUY BOUND:", CLR_BULL_NEON, 8, true);
+      CreateEdit("INP_BULL_MAX", root_x + 100, row_h_y, 150, 20, g_form_bmax, CLR_CANVAS_BG, CLR_TEXT_PURE);
       
-      CreateLabel("LBL_BEAR_MIN", root_x + 265, row_g_y + 3, "SELL BOUND:", CLR_BEAR_NEON, 8, true);
-      CreateEdit("INP_BEAR_MIN", root_x + 345, row_g_y, 150, 20, g_form_smin, CLR_CANVAS_BG, CLR_TEXT_PURE);
+      CreateLabel("LBL_BEAR_MIN", root_x + 265, row_h_y + 3, "SELL BOUND:", CLR_BEAR_NEON, 8, true);
+      CreateEdit("INP_BEAR_MIN", root_x + 345, row_h_y, 150, 20, g_form_smin, CLR_CANVAS_BG, CLR_TEXT_PURE);
    }
    else if(g_form_direction == TRADE_DIR_BUY)
    {
-      CreateLabel("LBL_BULL_MAX", root_x + 22, row_g_y + 3, "BUY BOUND (cth: <1.0850 atau 4040-4078):", CLR_BULL_NEON, 8, true);
-      CreateEdit("INP_BULL_MAX", root_x + 280, row_g_y, 220, 20, g_form_bmax, CLR_CANVAS_BG, CLR_TEXT_PURE);
+      CreateLabel("LBL_BULL_MAX", root_x + 22, row_h_y + 3, "BUY BOUND (cth: <1.0850 atau 4040-4078):", CLR_BULL_NEON, 8, true);
+      CreateEdit("INP_BULL_MAX", root_x + 280, row_h_y, 220, 20, g_form_bmax, CLR_CANVAS_BG, CLR_TEXT_PURE);
    }
    else if(g_form_direction == TRADE_DIR_SELL)
    {
-      CreateLabel("LBL_BEAR_MIN", root_x + 22, row_g_y + 3, "SELL BOUND (cth: >1.0900 atau 4040-4078):", CLR_BEAR_NEON, 8, true);
-      CreateEdit("INP_BEAR_MIN", root_x + 280, row_g_y, 220, 20, g_form_smin, CLR_CANVAS_BG, CLR_TEXT_PURE);
+      CreateLabel("LBL_BEAR_MIN", root_x + 22, row_h_y + 3, "SELL BOUND (cth: >1.0900 atau 4040-4078):", CLR_BEAR_NEON, 8, true);
+      CreateEdit("INP_BEAR_MIN", root_x + 280, row_h_y, 220, 20, g_form_smin, CLR_CANVAS_BG, CLR_TEXT_PURE);
    }
-   CreateLabel("LBL_GRACE_NOTE", root_x + 22, row_g_y + 24, "*Toleransi keluar area: 1.5x TF (wajib masuk area terlebih dahulu)", CLR_TEXT_MED, 7, false);
+   CreateLabel("LBL_GRACE_NOTE", root_x + 22, row_h_y + 24, "*Toleransi keluar area: 1.5x TF (wajib masuk area terlebih dahulu)", CLR_TEXT_MED, 7, false);
    
-   // Row H: Form Action Buttons (y = upper_y + 228)
-   int row_h_y = upper_y + 228;
+   // Row I: Form Action Buttons (y = upper_y + 242)
+   int row_i_y = upper_y + 242;
    if(g_editing_rule_idx >= 0)
    {
-      CreateButton("BTN_SUBMIT_RULE", root_x + 22, row_h_y, 280, 28, "UPDATE RULE #" + IntegerToString(g_editing_rule_idx + 1), CLR_TAB_ACTIVE_BG, CLR_GOLD_NEON, CLR_GOLD_NEON);
-      CreateButton("BTN_DEFAULT_RULE", root_x + 310, row_h_y, 100, 28, "DEFAULT", CLR_CARD_BG, CLR_CYAN_NEON, CLR_BORDER_HARD);
-      CreateButton("BTN_CANCEL_EDIT", root_x + 418, row_h_y, 95, 28, "CANCEL", CLR_CARD_BG, CLR_TEXT_MED, CLR_BORDER_HARD);
+      CreateButton("BTN_SUBMIT_RULE", root_x + 22, row_i_y, 280, 28, "UPDATE RULE #" + IntegerToString(g_editing_rule_idx + 1), CLR_TAB_ACTIVE_BG, CLR_GOLD_NEON, CLR_GOLD_NEON);
+      CreateButton("BTN_DEFAULT_RULE", root_x + 310, row_i_y, 100, 28, "DEFAULT", CLR_CARD_BG, CLR_CYAN_NEON, CLR_BORDER_HARD);
+      CreateButton("BTN_CANCEL_EDIT", root_x + 418, row_i_y, 95, 28, "CANCEL", CLR_CARD_BG, CLR_TEXT_MED, CLR_BORDER_HARD);
    }
    else
    {
-      CreateButton("BTN_SUBMIT_RULE", root_x + 22, row_h_y, 385, 28, "+ ADD AUTO TRADER RULE", CLR_TAB_ACTIVE_BG, CLR_CYAN_NEON, CLR_CYAN_NEON);
-      CreateButton("BTN_DEFAULT_RULE", root_x + 415, row_h_y, 100, 28, "DEFAULT", CLR_CARD_BG, CLR_CYAN_NEON, CLR_BORDER_HARD);
+      CreateButton("BTN_SUBMIT_RULE", root_x + 22, row_i_y, 385, 28, "+ ADD AUTO TRADER RULE", CLR_TAB_ACTIVE_BG, CLR_CYAN_NEON, CLR_CYAN_NEON);
+      CreateButton("BTN_DEFAULT_RULE", root_x + 415, row_i_y, 100, 28, "DEFAULT", CLR_CARD_BG, CLR_CYAN_NEON, CLR_BORDER_HARD);
    }
    
    // 1B. Live Simulation & Active Settings Box (Kanan) - Lebih Ramping & Bermanfaat
-   CreateRect("CARD_SIM_BOX", prev_x, upper_y, prev_w, 275, CLR_CANVAS_BG, CLR_BORDER_HARD);
+   CreateRect("CARD_SIM_BOX", prev_x, upper_y, prev_w, 290, CLR_CANVAS_BG, CLR_BORDER_HARD);
    CreateRect("SIM_BOX_TOP", prev_x, upper_y, prev_w, 24, CLR_CARD_BG, CLR_BORDER_HARD);
    CreateLabel("SIM_BOX_TITLE", prev_x + 10, upper_y + 5, "ACTIVE SETTINGS & TRAIL SIMULATION", CLR_CYAN_NEON, 8, true);
    CreateLabel("SIM_BOX_TAG", prev_x + prev_w - 95, upper_y + 5, "[LIVE ENGINE]", CLR_GOLD_NEON, 8, true);
    
    // ================= SECTION 2: RULES TABLE (BOTTOM) =================
-   int table_y = upper_y + 285;
+   int table_y = upper_y + 295;
    CreateRect("CARD_TABLE", root_x + 14, table_y, win_w - 28, 270, CLR_CANVAS_BG, CLR_BORDER_HARD);
    
    // Table Header Bar (Dynamic Sort Buttons)
@@ -1885,12 +2104,20 @@ void UpdatePreviewTerminalBox()
    bool   prev_stoch = g_form_sig_stoch;
    double prev_be_pct = g_form_be_dist_pct;
    double prev_ext_pct= g_form_ext_dist_pct;
+   ENUM_SL_MODE prev_sl_mode        = g_form_sl_mode;
+   double       prev_sl_val         = g_form_sl_val;
+   string       prev_sl_target_buy  = g_form_sl_target_buy;
+   string       prev_sl_target_sell = g_form_sl_target_sell;
    string prev_rule_tag = (g_editing_rule_idx >= 0) ? StringFormat("[RULE #%d EDIT]", g_editing_rule_idx + 1) : "[FORM INPUT]";
    
    int total_rules = ArraySize(g_rules);
    if(g_selected_rule_idx >= 0 && g_selected_rule_idx < total_rules && g_editing_rule_idx < 0)
    {
       int idx = g_selected_rule_idx;
+      prev_sl_mode        = g_rules[idx].sl_mode;
+      prev_sl_val         = g_rules[idx].sl_value;
+      prev_sl_target_buy  = g_rules[idx].sl_target_buy;
+      prev_sl_target_sell = g_rules[idx].sl_target_sell;
       prev_sym   = g_rules[idx].symbol;
       prev_tf    = StringSubstr(EnumToString(g_rules[idx].timeframe), 7);
       if(g_rules[idx].timeframe == PERIOD_M5)
@@ -1929,8 +2156,23 @@ void UpdatePreviewTerminalBox()
    }
    if(sig_list == "") sig_list = "NONE";
    
+   string sl_desc = "";
+   if(prev_sl_mode == SL_MODE_ATR_PCT)
+      sl_desc = StringFormat("SL: %.0f%% ATR", prev_sl_val > 0 ? prev_sl_val : 50.0);
+   else if(prev_sl_mode == SL_MODE_RANGE)
+      sl_desc = StringFormat("SL: %.1f Pips", prev_sl_val > 0 ? prev_sl_val : 15.0);
+   else if(prev_sl_mode == SL_MODE_TARGET)
+   {
+      if(prev_dir == "BUY ONLY")
+         sl_desc = StringFormat("SL Tgt: %s", prev_sl_target_buy != "" ? prev_sl_target_buy : "SafeAuto");
+      else if(prev_dir == "SELL ONLY")
+         sl_desc = StringFormat("SL Tgt: %s", prev_sl_target_sell != "" ? prev_sl_target_sell : "SafeAuto");
+      else
+         sl_desc = StringFormat("SL Tgt: B:%s|S:%s", prev_sl_target_buy != "" ? prev_sl_target_buy : "Auto", prev_sl_target_sell != "" ? prev_sl_target_sell : "Auto");
+   }
+   
    string l1 = StringFormat("Target: %s (%s) | %s | %s", prev_sym, prev_tf, prev_dir, prev_rule_tag);
-   string l2 = StringFormat("Rasio RR: %s | Mode Lot: %s", FormatRR(prev_rr), prev_lot);
+   string l2 = StringFormat("Rasio RR: %s | %s | Mode Lot: %s", FormatRR(prev_rr), sl_desc, prev_lot);
    string l3 = StringFormat("Entry Mult: %dx | Multi TP: %dx | Mode: %s", prev_mult, prev_mtp, prev_sm);
    string l4 = StringFormat("Sinyal Aktif: %s", sig_list);
    string l5 = "-------------------------------------------------------------";
@@ -1971,7 +2213,7 @@ void UpdateDashboardUI()
    int root_y  = 20;
    int win_w   = 1040;
    int upper_y = root_y + 44;
-   int table_y = upper_y + 285;
+   int table_y = upper_y + 295;
    int start_y = table_y + 28;
    
    RenderTableHeaders(root_x, table_y);
@@ -2049,9 +2291,13 @@ void UpdateDashboardUI()
       CreateLabel(r_pfx + "DELAY", root_x + 560, cur_y + 9, delay_disp, CLR_CYAN_NEON, 8, false);
       
       string f_str = "";
+      if(g_rules[i].sl_mode == SL_MODE_RANGE) f_str = StringFormat("SL:%.0fp ", g_rules[i].sl_value);
+      else if(g_rules[i].sl_mode == SL_MODE_TARGET) f_str = "SL:Tgt ";
+      else if(g_rules[i].sl_value != 50.0 && g_rules[i].sl_value > 0) f_str = StringFormat("SL:%.0f%% ", g_rules[i].sl_value);
+      
       if(g_rules[i].direction == TRADE_DIR_BUY)
       {
-         f_str = "B:" + g_rules[i].bull_price_filter;
+         f_str += "B:" + g_rules[i].bull_price_filter;
       }
       else if(g_rules[i].direction == TRADE_DIR_SELL)
       {
@@ -2104,7 +2350,7 @@ void SaveStateToFile()
    if(handle != INVALID_HANDLE)
    {
       FileWriteInteger(handle, g_master_power_enabled ? 1 : 0);
-      FileWriteInteger(handle, 7); // v7 = v6 plus trail_ext_rem_dist_pct
+      FileWriteInteger(handle, 8); // v8 = v7 plus sl_mode, sl_value, sl_target_buy, sl_target_sell
       
       int total_rules = ArraySize(g_rules);
       FileWriteInteger(handle, total_rules);
@@ -2153,6 +2399,16 @@ void SaveStateToFile()
 
          // V7 additions per rule
          FileWriteDouble(handle, g_rules[i].trail_ext_rem_dist_pct);
+
+         // V8 additions per rule
+         FileWriteInteger(handle, (int)g_rules[i].sl_mode);
+         FileWriteDouble(handle, g_rules[i].sl_value);
+         int stb_len = StringLen(g_rules[i].sl_target_buy);
+         FileWriteInteger(handle, stb_len);
+         if(stb_len > 0) FileWriteString(handle, g_rules[i].sl_target_buy, stb_len);
+         int sts_len = StringLen(g_rules[i].sl_target_sell);
+         FileWriteInteger(handle, sts_len);
+         if(sts_len > 0) FileWriteString(handle, g_rules[i].sl_target_sell, sts_len);
       }
 
       // 3. Persistent Add/Edit form state (so re-attach keeps last typed values)
@@ -2199,6 +2455,16 @@ void SaveStateToFile()
       // V7 additions for form state
       FileWriteDouble(handle, g_form_ext_dist_pct);
 
+      // V8 additions for form state
+      FileWriteInteger(handle, (int)g_form_sl_mode);
+      FileWriteDouble(handle, g_form_sl_val);
+      int f_stb_len = StringLen(g_form_sl_target_buy);
+      FileWriteInteger(handle, f_stb_len);
+      if(f_stb_len > 0) FileWriteString(handle, g_form_sl_target_buy, f_stb_len);
+      int f_sts_len = StringLen(g_form_sl_target_sell);
+      FileWriteInteger(handle, f_sts_len);
+      if(f_sts_len > 0) FileWriteString(handle, g_form_sl_target_sell, f_sts_len);
+
       FileClose(handle);
    }
 }
@@ -2234,6 +2500,11 @@ void LoadStateFromFile()
       g_rules[0].trail_be_rem_dist_pct = InpTrailBERemDistPct;
       g_rules[0].trail_ext_rem_dist_pct = InpTrailExtRemDistPct;
       g_rules[0].allow_m1_fallback = true;
+      g_rules[0].continuation_mode = InpContinuationMode;
+      g_rules[0].sl_mode           = InpDefaultSLMode;
+      g_rules[0].sl_value          = InpDefaultSLVal;
+      g_rules[0].sl_target_buy     = "";
+      g_rules[0].sl_target_sell    = "";
       g_rules[0].bull_bound_entered_time = 0;
       g_rules[0].bear_bound_entered_time = 0;
       g_rules[0].bull_bound_exit_time    = 0;
@@ -2294,7 +2565,7 @@ void LoadStateFromFile()
          g_rules[i].orders_opened_count = FileReadInteger(handle);
          g_rules[i].active            = (FileReadInteger(handle) == 1);
          
-         if(state_ver >= 7)
+         if(state_ver >= 8)
          {
             g_rules[i].sig_engulfing = (FileReadInteger(handle) == 1);
             g_rules[i].sig_hammer_ss = (FileReadInteger(handle) == 1);
@@ -2304,6 +2575,29 @@ void LoadStateFromFile()
             g_rules[i].allow_m1_fallback = (FileReadInteger(handle) == 1);
             g_rules[i].continuation_mode = (FileReadInteger(handle) == 1);
             g_rules[i].trail_ext_rem_dist_pct = FileReadDouble(handle);
+            g_rules[i].sl_mode       = (ENUM_SL_MODE)FileReadInteger(handle);
+            g_rules[i].sl_value      = FileReadDouble(handle);
+            int stb_len = FileReadInteger(handle);
+            if(stb_len > 0) g_rules[i].sl_target_buy = FileReadString(handle, stb_len);
+            else g_rules[i].sl_target_buy = "";
+            int sts_len = FileReadInteger(handle);
+            if(sts_len > 0) g_rules[i].sl_target_sell = FileReadString(handle, sts_len);
+            else g_rules[i].sl_target_sell = "";
+         }
+         else if(state_ver >= 7)
+         {
+            g_rules[i].sig_engulfing = (FileReadInteger(handle) == 1);
+            g_rules[i].sig_hammer_ss = (FileReadInteger(handle) == 1);
+            g_rules[i].sig_stoch_ha  = (FileReadInteger(handle) == 1);
+            g_rules[i].signal_mode   = (ENUM_SIGNAL_MODE)FileReadInteger(handle);
+            g_rules[i].trail_be_rem_dist_pct = FileReadDouble(handle);
+            g_rules[i].allow_m1_fallback = (FileReadInteger(handle) == 1);
+            g_rules[i].continuation_mode = (FileReadInteger(handle) == 1);
+            g_rules[i].trail_ext_rem_dist_pct = FileReadDouble(handle);
+            g_rules[i].sl_mode       = InpDefaultSLMode;
+            g_rules[i].sl_value      = InpDefaultSLVal;
+            g_rules[i].sl_target_buy = "";
+            g_rules[i].sl_target_sell= "";
          }
          else if(state_ver >= 6)
          {
@@ -2398,7 +2692,29 @@ void LoadStateFromFile()
          g_form_trail_dist  = FileReadDouble(handle);
          g_form_atr_mult    = FileReadDouble(handle);
          
-         if(state_ver >= 7 && FileIsEnding(handle) == false)
+         if(state_ver >= 8 && FileIsEnding(handle) == false)
+         {
+            g_form_sig_eng   = (FileReadInteger(handle) == 1);
+            g_form_sig_hmr   = (FileReadInteger(handle) == 1);
+            g_form_sig_stoch = (FileReadInteger(handle) == 1);
+            g_form_sig_mode  = (ENUM_SIGNAL_MODE)FileReadInteger(handle);
+            g_form_be_dist_pct = FileReadDouble(handle);
+            g_form_m1_fallback = (FileReadInteger(handle) == 1);
+            g_form_continuation= (FileReadInteger(handle) == 1);
+            g_form_ext_dist_pct= FileReadDouble(handle);
+            if(FileIsEnding(handle) == false)
+            {
+               g_form_sl_mode = (ENUM_SL_MODE)FileReadInteger(handle);
+               g_form_sl_val  = FileReadDouble(handle);
+               int f_stb_len  = FileReadInteger(handle);
+               if(f_stb_len > 0) g_form_sl_target_buy = FileReadString(handle, f_stb_len);
+               else g_form_sl_target_buy = "";
+               int f_sts_len  = FileReadInteger(handle);
+               if(f_sts_len > 0) g_form_sl_target_sell = FileReadString(handle, f_sts_len);
+               else g_form_sl_target_sell = "";
+            }
+         }
+         else if(state_ver >= 7 && FileIsEnding(handle) == false)
          {
             g_form_sig_eng   = (FileReadInteger(handle) == 1);
             g_form_sig_hmr   = (FileReadInteger(handle) == 1);
@@ -2514,6 +2830,20 @@ void CaptureFormInputs()
       if(cur_ext_dist > 0 && cur_ext_dist <= 100) g_form_ext_dist_pct = cur_ext_dist;
    }
    
+   if(ObjectFind(0, g_prefix + "INP_SL_VAL") >= 0)
+   {
+      double sl_v = ParseDoubleClean(ObjectGetString(0, g_prefix + "INP_SL_VAL", OBJPROP_TEXT));
+      if(sl_v > 0) g_form_sl_val = sl_v;
+   }
+   if(ObjectFind(0, g_prefix + "INP_SL_TGT_B") >= 0)
+   {
+      g_form_sl_target_buy = ObjectGetString(0, g_prefix + "INP_SL_TGT_B", OBJPROP_TEXT);
+   }
+   if(ObjectFind(0, g_prefix + "INP_SL_TGT_S") >= 0)
+   {
+      g_form_sl_target_sell = ObjectGetString(0, g_prefix + "INP_SL_TGT_S", OBJPROP_TEXT);
+   }
+   
    string mord_str = ObjectGetString(0, g_prefix + "INP_MAX_ORD", OBJPROP_TEXT);
    if(mord_str != "")
    {
@@ -2562,6 +2892,26 @@ void OnChartEvent(const int id,
       if(sparam == g_prefix + "BTN_TOGGLE_MASTER")
       {
          g_master_power_enabled = !g_master_power_enabled;
+         CreateDashboardUI();
+         return;
+      }
+      else if(sparam == g_prefix + "BTN_TOGGLE_SL_MODE")
+      {
+         CaptureFormInputs();
+         if(g_form_sl_mode == SL_MODE_ATR_PCT)
+         {
+            g_form_sl_mode = SL_MODE_RANGE;
+            if(g_form_sl_val == 50.0) g_form_sl_val = 15.0; // smart default for pips
+         }
+         else if(g_form_sl_mode == SL_MODE_RANGE)
+         {
+            g_form_sl_mode = SL_MODE_TARGET;
+         }
+         else
+         {
+            g_form_sl_mode = SL_MODE_ATR_PCT;
+            if(g_form_sl_val == 15.0) g_form_sl_val = 50.0; // smart default for ATR%
+         }
          CreateDashboardUI();
          return;
       }
@@ -2707,6 +3057,10 @@ void OnChartEvent(const int id,
          g_form_sig_mode   = InpDefaultSigMode;
          g_form_bmax       = "ALL";
          g_form_smin       = "ALL";
+         g_form_sl_mode    = InpDefaultSLMode;
+         g_form_sl_val     = InpDefaultSLVal;
+         g_form_sl_target_buy = "";
+         g_form_sl_target_sell= "";
          g_editing_rule_idx = -1;
          CreateDashboardUI();
          return;
@@ -2802,6 +3156,20 @@ void OnChartEvent(const int id,
             ext_dist_val = ParseDoubleClean(ObjectGetString(0, g_prefix + "INP_TRAIL_EXT_DIST", OBJPROP_TEXT));
          if(ext_dist_val <= 0 || ext_dist_val > 100) ext_dist_val = 20.0;
          
+         double sl_val_input = 50.0;
+         if(ObjectFind(0, g_prefix + "INP_SL_VAL") >= 0)
+            sl_val_input = ParseDoubleClean(ObjectGetString(0, g_prefix + "INP_SL_VAL", OBJPROP_TEXT));
+         if(sl_val_input <= 0)
+            sl_val_input = (g_form_sl_mode == SL_MODE_RANGE) ? 15.0 : 50.0;
+            
+         string sl_tgt_b_val = "";
+         if(ObjectFind(0, g_prefix + "INP_SL_TGT_B") >= 0)
+            sl_tgt_b_val = ObjectGetString(0, g_prefix + "INP_SL_TGT_B", OBJPROP_TEXT);
+            
+         string sl_tgt_s_val = "";
+         if(ObjectFind(0, g_prefix + "INP_SL_TGT_S") >= 0)
+            sl_tgt_s_val = ObjectGetString(0, g_prefix + "INP_SL_TGT_S", OBJPROP_TEXT);
+         
          int max_ord_val = (int)StringToInteger(ObjectGetString(0, g_prefix + "INP_MAX_ORD", OBJPROP_TEXT));
          
          int mult_val = (int)StringToInteger(ObjectGetString(0, g_prefix + "INP_ENTRI_MULT", OBJPROP_TEXT));
@@ -2869,6 +3237,9 @@ void OnChartEvent(const int id,
          g_form_max_orders= max_ord_val;
          g_form_bmax      = b_filter;
          g_form_smin      = s_filter;
+         g_form_sl_val    = sl_val_input;
+         g_form_sl_target_buy = sl_tgt_b_val;
+         g_form_sl_target_sell= sl_tgt_s_val;
          
          int target_idx = g_editing_rule_idx;
          if(target_idx < 0)
@@ -2895,6 +3266,10 @@ void OnChartEvent(const int id,
          g_rules[target_idx].allow_m1_fallback   = g_form_m1_fallback;
          g_rules[target_idx].bull_price_filter   = b_filter;
          g_rules[target_idx].bear_price_filter   = s_filter;
+         g_rules[target_idx].sl_mode             = g_form_sl_mode;
+         g_rules[target_idx].sl_value            = sl_val_input;
+         g_rules[target_idx].sl_target_buy       = sl_tgt_b_val;
+         g_rules[target_idx].sl_target_sell      = sl_tgt_s_val;
          g_rules[target_idx].max_orders          = max_ord_val;
          g_rules[target_idx].entry_multiplier    = mult_val;
          g_rules[target_idx].multi_tp          = multi_tp_val;
@@ -2970,6 +3345,10 @@ void OnChartEvent(const int id,
             g_form_max_orders   = g_rules[i].max_orders;
             g_form_bmax         = g_rules[i].bull_price_filter;
             g_form_smin         = g_rules[i].bear_price_filter;
+            g_form_sl_mode      = g_rules[i].sl_mode;
+            g_form_sl_val       = g_rules[i].sl_value;
+            g_form_sl_target_buy= g_rules[i].sl_target_buy;
+            g_form_sl_target_sell= g_rules[i].sl_target_sell;
             CreateDashboardUI();
             return;
          }
@@ -3210,7 +3589,7 @@ void OnTick()
                if(IsStrongBullishEngulfingBreak(sym, sig_tf, shift_to_check, atr_dummy, eng_broken, cur_price))
                {
                   buy_eng_valid = true;
-                  eng_sl_level  = eng_broken - atr_50;
+                  eng_sl_level  = ComputeStopLossPrice(sym, sig_tf, POSITION_TYPE_BUY, eng_broken, ask, spread, digits, g_rules[r].sl_mode, g_rules[r].sl_value, g_rules[r].sl_target_buy, g_rules[r].sl_target_sell, r);
                }
             }
             
@@ -3222,7 +3601,7 @@ void OnTick()
                if(IsStrongHammer(sym, sig_tf, shift_to_check, hmr_low, cur_price))
                {
                   buy_hmr_valid = true;
-                  hmr_sl_level  = hmr_low - atr_50; // Opsi A: Low - 50% ATR (Buy: no spread needed)
+                  hmr_sl_level  = ComputeStopLossPrice(sym, sig_tf, POSITION_TYPE_BUY, hmr_low, ask, spread, digits, g_rules[r].sl_mode, g_rules[r].sl_value, g_rules[r].sl_target_buy, g_rules[r].sl_target_sell, r);
                }
             }
             
@@ -3279,7 +3658,8 @@ void OnTick()
                {
                   trigger_buy = true;
                   sig_name    = "Stochastic + Heikin Ashi Buy";
-                  chosen_sl   = ask - atr_50 * 2.0;
+                  double dummy_anchor = ask - (atr_50 * 2.0);
+                  chosen_sl   = ComputeStopLossPrice(sym, sig_tf, POSITION_TYPE_BUY, dummy_anchor, ask, spread, digits, g_rules[r].sl_mode, g_rules[r].sl_value, g_rules[r].sl_target_buy, g_rules[r].sl_target_sell, r);
                }
             }
             
@@ -3462,7 +3842,7 @@ void OnTick()
                if(IsStrongBearishEngulfingBreak(sym, sig_tf, shift_to_check, atr_dummy, eng_broken, cur_price))
                {
                   sell_eng_valid = true;
-                  eng_sl_level   = eng_broken + atr_50 + spread;
+                  eng_sl_level   = ComputeStopLossPrice(sym, sig_tf, POSITION_TYPE_SELL, eng_broken, bid, spread, digits, g_rules[r].sl_mode, g_rules[r].sl_value, g_rules[r].sl_target_buy, g_rules[r].sl_target_sell, r);
                }
             }
             
@@ -3474,7 +3854,7 @@ void OnTick()
                if(IsStrongShootingStar(sym, sig_tf, shift_to_check, ss_high, cur_price))
                {
                   sell_ss_valid = true;
-                  ss_sl_level   = ss_high + atr_50 + spread; // High + 50% ATR + Spread
+                  ss_sl_level   = ComputeStopLossPrice(sym, sig_tf, POSITION_TYPE_SELL, ss_high, bid, spread, digits, g_rules[r].sl_mode, g_rules[r].sl_value, g_rules[r].sl_target_buy, g_rules[r].sl_target_sell, r);
                }
             }
             
@@ -3530,7 +3910,8 @@ void OnTick()
                {
                   trigger_sell = true;
                   sig_name     = "Stochastic + Heikin Ashi Sell";
-                  chosen_sl    = bid + atr_50 * 2.0 + spread;
+                  double dummy_anchor = bid + (atr_50 * 2.0);
+                  chosen_sl    = ComputeStopLossPrice(sym, sig_tf, POSITION_TYPE_SELL, dummy_anchor, bid, spread, digits, g_rules[r].sl_mode, g_rules[r].sl_value, g_rules[r].sl_target_buy, g_rules[r].sl_target_sell, r);
                }
             }
             
