@@ -186,6 +186,18 @@ Menggantikan indikator ATR klasik yang lambat dengan model *Relative Volatility*
                                                                        (Kunci Profit ke Level TP Lama)
 ```
 
+### Matriks Solusi Perbaikan Masalah & Logika Trail BE
+| Masalah / Keterbatasan Awal | Solusi yang Diterapkan di v10 | Lokasi & Implementasi |
+|---|---|---|
+| **1. Ketiadaan Kontrol di UI Panel** | Ditambahkan tombol interaktif `BTN_TOGGLE_BE_MODE` (`BE: PROX` Cyan / `BE: PROF` Gold) | Row F UI Form Dashboard & HTML Preview |
+| **2. Scope Global (F7) bukan Per-Rule** | Konfigurasi BE Mode & Multiplier dipindahkan ke level per-rule | Struct `AutoTraderRule` & `SPositionTracking` |
+| **3. Input `BE%` Mati di Mode Profit** | Label & field input otomatis berganti dinamis: `BE%:` (persentase) atau `xTR:` (pengali) | Row F edit box `INP_TRAIL_BE_DIST` |
+| **4. Multiplier 1.5x Hardcoded** | Angka pengali kini fleksibel per-rule via field `xTR:` (default `1.5x`, bebas diubah) | `g_form_be_profit_mult` & `InpTrailBEProfitMult` |
+| **5. Moving Goalpost Lonjakan Volatilitas** | Nilai EWMA TR dibekukan saat posisi dibuka (*entry snapshot*), target stabil | `initial_ewma_tr` di `RegisterPositionTracking` |
+| **6. Overshoot TP pada Target Pendek** | Pemicu BE dibatasi otomatis maksimal $\le 75\%$ dari target TP | Cap otomatis `req_gain <= base_target_dist * 0.75` |
+| **7. Proximity Lumpuh saat TP = 0** | Smart Fallback otomatis ke jarak SL awal atau $1.5\times$ snapshot TR jika TP kosong | Fallback `base_target_dist` & `eval_tp` |
+| **8. Persistensi State Antar-Reload** | Format biner dinaikkan ke v10 dengan kompatibilitas mundur penuh dari v9 ke bawah | `SaveStateToFile()` & `LoadStateFromFile()` v10 |
+
 1. **Trail BE (Pengamanan Modal Mandiri):**
    - **Murni berbasis jarak target TP atau volatilitas modal.** Tidak membutuhkan lonjakan volatilitas.
    - Pilihan pendekatan (Dapat diatur langsung per-rule via UI Dashboard Row F tombol `BE: PROX` / `BE: PROF`):
