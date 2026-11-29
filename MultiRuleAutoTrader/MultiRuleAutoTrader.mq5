@@ -2558,13 +2558,11 @@ void UpdateDashboardUI()
                        DoubleToString(g_rules[i].lot_value, 1) + (AccountInfoString(ACCOUNT_CURRENCY) != "" ? AccountInfoString(ACCOUNT_CURRENCY) : "M"));
       CreateLabel(r_pfx + "LOT", root_x + 224, cur_y + 8, lot_str, CLR_TEXT_PURE, 9, true);
       
-      string sl_part = "1";
+      string sl_part = StringFormat("%.0f%%", (g_rules[i].sl_value > 0 ? g_rules[i].sl_value : 50.0));
       if(g_rules[i].sl_mode == SL_MODE_RANGE)
          sl_part = StringFormat("%.0fp", g_rules[i].sl_value);
       else if(g_rules[i].sl_mode == SL_MODE_TARGET)
          sl_part = "TGT";
-      else if(g_rules[i].sl_value != 50.0 && g_rules[i].sl_value > 0)
-         sl_part = StringFormat("%.0f%%", g_rules[i].sl_value);
       
       string tp_part = "2";
       if(g_rules[i].tp_mode == TP_MODE_TARGET)

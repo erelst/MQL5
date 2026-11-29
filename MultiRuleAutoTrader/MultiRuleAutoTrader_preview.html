@@ -816,10 +816,9 @@
         }
 
         let lotTxt = r.lotMode === 'FIXED' ? `${r.lotVal}L` : (r.lotMode === 'RISK' ? `${r.lotVal}%R` : `${r.lotVal}$`);
-        let slPart = '1';
+        let slPart = `${parseFloat(r.slVal || 50).toFixed(0)}%`;
         if (r.slMode === 'RANGE') slPart = `${parseFloat(r.slVal || 15).toFixed(0)}p`;
         else if (r.slMode === 'TARGET') slPart = 'TGT';
-        else if (parseFloat(r.slVal) !== 50.0 && r.slVal) slPart = `${parseFloat(r.slVal).toFixed(0)}%`;
 
         let tpPart = (r.tpMode === 'TARGET') ? 'TGT' : (r.rr || '2.00');
         let sltpDisp = `${slPart}:${tpPart}`;
