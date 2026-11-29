@@ -480,17 +480,16 @@
           <thead>
             <tr>
               <th style="width: 35px;">NO</th>
-              <th style="width: 80px;">SYMBOL</th>
+              <th style="width: 85px;">SYMBOL</th>
               <th style="width: 90px;">DIRECTION</th>
               <th style="width: 70px;">LOT/RISK</th>
               <th style="width: 50px;">RR</th>
               <th style="width: 45px;">TF</th>
               <th style="width: 45px;">MAX</th>
-              <th style="width: 45px;">MULT</th>
-              <th style="width: 50px;">MODE</th>
+              <th style="width: 60px;">MULT/TP</th>
               <th style="width: 65px;">DELAY</th>
-              <th style="width: 120px;">PRICE BOUNDS</th>
-              <th style="width: 120px;">TYPE</th>
+              <th style="width: 150px;">PRICE BOUNDS</th>
+              <th style="width: 110px;">TYPE</th>
               <th style="width: 70px;">STATUS</th>
               <th style="width: 80px; text-align: center;">ACTIONS</th>
             </tr>
@@ -804,14 +803,9 @@
         }
 
         let lotTxt = r.lotMode === 'FIXED' ? `${r.lotVal}L` : (r.lotMode === 'RISK' ? `${r.lotVal}%R` : `${r.lotVal}$`);
-        let contBadge = r.continuation ? `<span style="color:var(--gold-bright); font-size:9px;">[CONT]</span>` : `<span style="color:var(--text-med); font-size:9px;">[SEQ]</span>`;
-        let slPrefix = "";
-        if (r.slMode === 'RANGE') slPrefix = `SL:${parseFloat(r.slVal || 15).toFixed(0)}p `;
-        else if (r.slMode === 'TARGET') slPrefix = `SL:Tgt `;
-        else if (parseFloat(r.slVal) !== 50.0 && r.slVal) slPrefix = `SL:${parseFloat(r.slVal).toFixed(0)}% `;
-        let rrDisp = r.tpMode === 'TARGET' ? `<span style="color:var(--bull-bright); font-weight:800;">TARGET</span>` : `<span style="color:var(--cyan-bright);">1:${r.rr}</span>`;
-        let tpPrefix = r.tpMode === 'TARGET' ? 'TP:Tgt ' : '';
-        let boundsTxt = `${slPrefix}${tpPrefix}B:${r.bMax} | S:${r.sMin}`;
+        let rrDisp = r.tpMode === 'TARGET' ? `<span style="color:var(--bull-bright); font-weight:800;">TGT</span>` : `<span style="color:var(--cyan-bright);">1:${r.rr}</span>`;
+        let boundsTxt = (r.direction === 'BUY') ? `B:${r.bMax}` : ((r.direction === 'SELL') ? `S:${r.sMin}` : `B:${r.bMax} | S:${r.sMin}`);
+        let multTpTxt = `${r.mult || 1}x/${r.multiTp || 1}x`;
         let typeBadge = r.sigMode === 'COMBO' ? `<span style="color:var(--gold-bright); font-weight:800;">COMBO (AND)</span>` : `<span style="color:var(--cyan-bright); font-weight:800;">ANY (OR)</span>`;
         let delayTxt = r.delayClose ? 'TF Close' : `${r.delayPct}%`;
         let statusBadge = r.active ? 
@@ -828,8 +822,7 @@
           <td>${rrDisp}</td>
           <td style="color:var(--gold-bright); font-weight:800;">[${r.tf}]</td>
           <td>${r.maxOrd}</td>
-          <td style="color:var(--gold-bright);">${r.mult}x</td>
-          <td>${contBadge}</td>
+          <td style="color:var(--gold-bright); font-weight:800;">${multTpTxt}</td>
           <td>${delayTxt}</td>
           <td style="color:var(--text-med); font-size:9px;">${boundsTxt}</td>
           <td>${typeBadge}</td>

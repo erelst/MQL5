@@ -1633,19 +1633,19 @@ int CompareRules(int a, int b)
          break;
       }
       case RULE_SORT_MULT:
+      case RULE_SORT_TP:
       {
          int mua = g_rules[a].entry_multiplier;
          int mub = g_rules[b].entry_multiplier;
          if(mua < mub) res = -1;
          else if(mua > mub) res = 1;
-         break;
-      }
-      case RULE_SORT_TP:
-      {
-         int tpa = g_rules[a].multi_tp;
-         int tpb = g_rules[b].multi_tp;
-         if(tpa < tpb) res = -1;
-         else if(tpa > tpb) res = 1;
+         else
+         {
+            int tpa = g_rules[a].multi_tp;
+            int tpb = g_rules[b].multi_tp;
+            if(tpa < tpb) res = -1;
+            else if(tpa > tpb) res = 1;
+         }
          break;
       }
       case RULE_SORT_DELAY:
@@ -2214,33 +2214,31 @@ void RenderTableHeaders(int root_x, int table_y)
    ObjectsDeleteAll(0, g_prefix + "BTN_TH_");
    ObjectsDeleteAll(0, g_prefix + "TH_");
    
-   string s_no    = "NO"     + (g_sort_col == RULE_SORT_NO     ? (g_sort_asc ? " ▲" : " ▼") : "");
-   string s_sym   = "SYMBOL" + (g_sort_col == RULE_SORT_SYM    ? (g_sort_asc ? " ▲" : " ▼") : "");
-   string s_dir   = "DIR"    + (g_sort_col == RULE_SORT_DIR    ? (g_sort_asc ? " ▲" : " ▼") : "");
-   string s_lot   = "LOT"    + (g_sort_col == RULE_SORT_LOT    ? (g_sort_asc ? " ▲" : " ▼") : "");
-   string s_rr    = "RR"     + (g_sort_col == RULE_SORT_RR     ? (g_sort_asc ? " ▲" : " ▼") : "");
-   string s_tf    = "TF"     + (g_sort_col == RULE_SORT_TF     ? (g_sort_asc ? " ▲" : " ▼") : "");
-   string s_max   = "MAX"    + (g_sort_col == RULE_SORT_MAX    ? (g_sort_asc ? " ▲" : " ▼") : "");
-   string s_mult  = "MULT"   + (g_sort_col == RULE_SORT_MULT   ? (g_sort_asc ? " ▲" : " ▼") : "");
-   string s_tp    = "TP"     + (g_sort_col == RULE_SORT_TP     ? (g_sort_asc ? " ▲" : " ▼") : "");
-   string s_delay = "DELAY"  + (g_sort_col == RULE_SORT_DELAY  ? (g_sort_asc ? " ▲" : " ▼") : "");
-   string s_price = "PRICE"  + (g_sort_col == RULE_SORT_PRICE  ? (g_sort_asc ? " ▲" : " ▼") : "");
-   string s_type  = "TYPE"   + (g_sort_col == RULE_SORT_TYPE   ? (g_sort_asc ? " ▲" : " ▼") : "");
-   string s_stat  = "STATUS" + (g_sort_col == RULE_SORT_STATUS ? (g_sort_asc ? " ▲" : " ▼") : "");
+   string s_no      = "NO"      + (g_sort_col == RULE_SORT_NO     ? (g_sort_asc ? " ▲" : " ▼") : "");
+   string s_sym     = "SYMBOL"  + (g_sort_col == RULE_SORT_SYM    ? (g_sort_asc ? " ▲" : " ▼") : "");
+   string s_dir     = "DIR"     + (g_sort_col == RULE_SORT_DIR    ? (g_sort_asc ? " ▲" : " ▼") : "");
+   string s_lot     = "LOT"     + (g_sort_col == RULE_SORT_LOT    ? (g_sort_asc ? " ▲" : " ▼") : "");
+   string s_rr      = "RR"      + (g_sort_col == RULE_SORT_RR     ? (g_sort_asc ? " ▲" : " ▼") : "");
+   string s_tf      = "TF"      + (g_sort_col == RULE_SORT_TF     ? (g_sort_asc ? " ▲" : " ▼") : "");
+   string s_max     = "MAX"     + (g_sort_col == RULE_SORT_MAX    ? (g_sort_asc ? " ▲" : " ▼") : "");
+   string s_mult_tp = "MULT/TP" + ((g_sort_col == RULE_SORT_MULT || g_sort_col == RULE_SORT_TP) ? (g_sort_asc ? " ▲" : " ▼") : "");
+   string s_delay   = "DELAY"   + (g_sort_col == RULE_SORT_DELAY  ? (g_sort_asc ? " ▲" : " ▼") : "");
+   string s_price   = "PRICE"   + (g_sort_col == RULE_SORT_PRICE  ? (g_sort_asc ? " ▲" : " ▼") : "");
+   string s_type    = "TYPE"    + (g_sort_col == RULE_SORT_TYPE   ? (g_sort_asc ? " ▲" : " ▼") : "");
+   string s_stat    = "STATUS"  + (g_sort_col == RULE_SORT_STATUS ? (g_sort_asc ? " ▲" : " ▼") : "");
 
-   CreateLabel("BTN_TH_NO",     root_x + 18,  table_y + 6, s_no,    (g_sort_col == RULE_SORT_NO)     ? CLR_GOLD_NEON : CLR_TEXT_MED, 8, true);
-   CreateLabel("BTN_TH_SYM",    root_x + 56,  table_y + 6, s_sym,   (g_sort_col == RULE_SORT_SYM)    ? CLR_GOLD_NEON : CLR_TEXT_MED, 8, true);
-   CreateLabel("BTN_TH_DIR",    root_x + 144, table_y + 6, s_dir,   (g_sort_col == RULE_SORT_DIR)    ? CLR_GOLD_NEON : CLR_TEXT_MED, 8, true);
-   CreateLabel("BTN_TH_LOT",    root_x + 232, table_y + 6, s_lot,   (g_sort_col == RULE_SORT_LOT)    ? CLR_GOLD_NEON : CLR_TEXT_MED, 8, true);
-   CreateLabel("BTN_TH_RR",     root_x + 310, table_y + 6, s_rr,    (g_sort_col == RULE_SORT_RR)     ? CLR_GOLD_NEON : CLR_TEXT_MED, 8, true);
-   CreateLabel("BTN_TH_TF",     root_x + 358, table_y + 6, s_tf,    (g_sort_col == RULE_SORT_TF)     ? CLR_GOLD_NEON : CLR_TEXT_MED, 8, true);
-   CreateLabel("BTN_TH_MAX",    root_x + 418, table_y + 6, s_max,   (g_sort_col == RULE_SORT_MAX)    ? CLR_GOLD_NEON : CLR_TEXT_MED, 8, true);
-   CreateLabel("BTN_TH_MULT",   root_x + 472, table_y + 6, s_mult,  (g_sort_col == RULE_SORT_MULT)   ? CLR_GOLD_NEON : CLR_GOLD_NEON, 8, true);
-   CreateLabel("BTN_TH_TP",     root_x + 518, table_y + 6, s_tp,    (g_sort_col == RULE_SORT_TP)     ? CLR_GOLD_NEON : CLR_GOLD_NEON, 8, true);
-   CreateLabel("BTN_TH_DELAY",  root_x + 560, table_y + 6, s_delay, (g_sort_col == RULE_SORT_DELAY)  ? CLR_GOLD_NEON : CLR_CYAN_NEON, 8, true);
-   CreateLabel("BTN_TH_PRICE",  root_x + 620, table_y + 6, s_price, (g_sort_col == RULE_SORT_PRICE)  ? CLR_GOLD_NEON : CLR_TEXT_MED, 8, true);
-   CreateLabel("BTN_TH_TYPE",   root_x + 740, table_y + 6, s_type,  (g_sort_col == RULE_SORT_TYPE)   ? CLR_GOLD_NEON : CLR_TEXT_MED, 8, true);
-   CreateLabel("BTN_TH_STATUS", root_x + 885, table_y + 6, s_stat,  (g_sort_col == RULE_SORT_STATUS) ? CLR_GOLD_NEON : CLR_TEXT_MED, 8, true);
+   CreateLabel("BTN_TH_NO",      root_x + 18,  table_y + 6, s_no,      (g_sort_col == RULE_SORT_NO)     ? CLR_GOLD_NEON : CLR_TEXT_MED, 8, true);
+   CreateLabel("BTN_TH_SYM",     root_x + 54,  table_y + 6, s_sym,     (g_sort_col == RULE_SORT_SYM)    ? CLR_GOLD_NEON : CLR_TEXT_MED, 8, true);
+   CreateLabel("BTN_TH_DIR",     root_x + 152, table_y + 6, s_dir,     (g_sort_col == RULE_SORT_DIR)    ? CLR_GOLD_NEON : CLR_TEXT_MED, 8, true);
+   CreateLabel("BTN_TH_LOT",     root_x + 234, table_y + 6, s_lot,     (g_sort_col == RULE_SORT_LOT)    ? CLR_GOLD_NEON : CLR_TEXT_MED, 8, true);
+   CreateLabel("BTN_TH_RR",      root_x + 308, table_y + 6, s_rr,      (g_sort_col == RULE_SORT_RR)     ? CLR_GOLD_NEON : CLR_TEXT_MED, 8, true);
+   CreateLabel("BTN_TH_TF",      root_x + 358, table_y + 6, s_tf,      (g_sort_col == RULE_SORT_TF)     ? CLR_GOLD_NEON : CLR_TEXT_MED, 8, true);
+   CreateLabel("BTN_TH_MAX",     root_x + 416, table_y + 6, s_max,     (g_sort_col == RULE_SORT_MAX)    ? CLR_GOLD_NEON : CLR_TEXT_MED, 8, true);
+   CreateLabel("BTN_TH_MULT_TP", root_x + 466, table_y + 6, s_mult_tp, (g_sort_col == RULE_SORT_MULT || g_sort_col == RULE_SORT_TP) ? CLR_GOLD_NEON : CLR_GOLD_NEON, 8, true);
+   CreateLabel("BTN_TH_DELAY",   root_x + 526, table_y + 6, s_delay,   (g_sort_col == RULE_SORT_DELAY)  ? CLR_GOLD_NEON : CLR_CYAN_NEON, 8, true);
+   CreateLabel("BTN_TH_PRICE",   root_x + 580, table_y + 6, s_price,   (g_sort_col == RULE_SORT_PRICE)  ? CLR_GOLD_NEON : CLR_TEXT_MED, 8, true);
+   CreateLabel("BTN_TH_TYPE",    root_x + 750, table_y + 6, s_type,    (g_sort_col == RULE_SORT_TYPE)   ? CLR_GOLD_NEON : CLR_TEXT_MED, 8, true);
+   CreateLabel("BTN_TH_STATUS",  root_x + 885, table_y + 6, s_stat,    (g_sort_col == RULE_SORT_STATUS) ? CLR_GOLD_NEON : CLR_TEXT_MED, 8, true);
    CreateLabel("TH_ACT",         root_x + 958, table_y + 6, "ACTIONS", CLR_TEXT_MED, 8, true);
 }
 
@@ -2467,27 +2465,27 @@ void UpdateDashboardUI()
       CreateRect(r_pfx + "BG", root_x + 14, cur_y, win_w - 28, 34, row_bg, is_selected ? CLR_GOLD_NEON : CLR_BORDER_SOFT);
       
       CreateLabel(r_pfx + "NO", root_x + 18, cur_y + 9, StringFormat("#%d", i + 1), CLR_TEXT_PURE, 8, true);
-      CreateLabel(r_pfx + "SYM", root_x + 56, cur_y + 9, g_rules[i].symbol, CLR_TEXT_PURE, 8, true);
+      CreateLabel(r_pfx + "SYM", root_x + 54, cur_y + 9, g_rules[i].symbol, CLR_TEXT_PURE, 8, true);
       
       string dir_str = "BUY & SELL";
       color  dir_clr = CLR_CYAN_NEON;
       if(g_rules[i].direction == TRADE_DIR_BUY)  { dir_str = "BUY ONLY";  dir_clr = CLR_BULL_NEON; }
       if(g_rules[i].direction == TRADE_DIR_SELL) { dir_str = "SELL ONLY"; dir_clr = CLR_BEAR_NEON; }
-      CreateLabel(r_pfx + "DIR", root_x + 144, cur_y + 9, dir_str, dir_clr, 8, true);
+      CreateLabel(r_pfx + "DIR", root_x + 152, cur_y + 9, dir_str, dir_clr, 8, true);
       
       string lot_str = (g_rules[i].lot_mode == LOT_FIXED) ? DoubleToString(g_rules[i].lot_value, 2) + "L" : 
                        (g_rules[i].lot_mode == LOT_RISK_PCT ? DoubleToString(g_rules[i].lot_value, 1) + "%R" : 
                        DoubleToString(g_rules[i].lot_value, 1) + (AccountInfoString(ACCOUNT_CURRENCY) != "" ? AccountInfoString(ACCOUNT_CURRENCY) : "M"));
-      CreateLabel(r_pfx + "LOT", root_x + 232, cur_y + 9, lot_str, CLR_TEXT_PURE, 8, false);
+      CreateLabel(r_pfx + "LOT", root_x + 234, cur_y + 9, lot_str, CLR_TEXT_PURE, 8, false);
       
       string rr_disp = FormatRR(g_rules[i].risk_reward_ratio);
       color  rr_clr  = CLR_CYAN_NEON;
       if(g_rules[i].tp_mode == TP_MODE_TARGET)
       {
-         rr_disp = "TARGET";
+         rr_disp = "TGT";
          rr_clr  = CLR_BULL_NEON;
       }
-      CreateLabel(r_pfx + "RR", root_x + 310, cur_y + 9, rr_disp, rr_clr, 8, true);
+      CreateLabel(r_pfx + "RR", root_x + 308, cur_y + 9, rr_disp, rr_clr, 8, true);
       
       string str_tf = StringSubstr(EnumToString(g_rules[i].timeframe), 7);
       if(g_rules[i].timeframe == PERIOD_M5)
@@ -2496,27 +2494,20 @@ void UpdateDashboardUI()
       
       string max_ord_disp = (g_rules[i].max_orders <= 0) ? "UNL" : StringFormat("%d/%dx", g_rules[i].orders_opened_count, g_rules[i].max_orders);
       color max_ord_clr = (g_rules[i].max_orders > 0 && g_rules[i].orders_opened_count >= g_rules[i].max_orders) ? CLR_BEAR_NEON : CLR_TEXT_PURE;
-      CreateLabel(r_pfx + "MAX", root_x + 418, cur_y + 9, max_ord_disp, max_ord_clr, 8, true);
+      CreateLabel(r_pfx + "MAX", root_x + 416, cur_y + 9, max_ord_disp, max_ord_clr, 8, true);
       
       int mult_disp = (g_rules[i].entry_multiplier <= 0) ? 1 : g_rules[i].entry_multiplier;
-      CreateLabel(r_pfx + "MULT", root_x + 472, cur_y + 9, IntegerToString(mult_disp) + "x", CLR_GOLD_NEON, 8, true);
-
-      int mtp_disp = (g_rules[i].multi_tp <= 0) ? 1 : g_rules[i].multi_tp;
-      CreateLabel(r_pfx + "MTP", root_x + 518, cur_y + 9, IntegerToString(mtp_disp) + "x", CLR_GOLD_NEON, 8, true);
+      int mtp_disp  = (g_rules[i].multi_tp <= 0) ? 1 : g_rules[i].multi_tp;
+      string mult_tp_str = StringFormat("%dx/%dx", mult_disp, mtp_disp);
+      CreateLabel(r_pfx + "MULT_TP", root_x + 466, cur_y + 9, mult_tp_str, CLR_GOLD_NEON, 8, true);
       
       string delay_disp = g_rules[i].delay_is_tf_close ? "Close" : (IntegerToString(g_rules[i].delay_tf_pct) + "%");
-      CreateLabel(r_pfx + "DELAY", root_x + 560, cur_y + 9, delay_disp, CLR_CYAN_NEON, 8, false);
+      CreateLabel(r_pfx + "DELAY", root_x + 526, cur_y + 9, delay_disp, CLR_CYAN_NEON, 8, false);
       
       string f_str = "";
-      if(g_rules[i].sl_mode == SL_MODE_RANGE) f_str = StringFormat("SL:%.0fp ", g_rules[i].sl_value);
-      else if(g_rules[i].sl_mode == SL_MODE_TARGET) f_str = "SL:Tgt ";
-      else if(g_rules[i].sl_value != 50.0 && g_rules[i].sl_value > 0) f_str = StringFormat("SL:%.0f%% ", g_rules[i].sl_value);
-      
-      if(g_rules[i].tp_mode == TP_MODE_TARGET) f_str += "TP:Tgt ";
-      
       if(g_rules[i].direction == TRADE_DIR_BUY)
       {
-         f_str += "B:" + g_rules[i].bull_price_filter;
+         f_str = "B:" + g_rules[i].bull_price_filter;
       }
       else if(g_rules[i].direction == TRADE_DIR_SELL)
       {
@@ -2526,11 +2517,11 @@ void UpdateDashboardUI()
       {
          f_str = "B:" + g_rules[i].bull_price_filter + " | S:" + g_rules[i].bear_price_filter;
       }
-      CreateLabel(r_pfx + "FLT", root_x + 620, cur_y + 9, f_str, CLR_TEXT_MED, 7, false);
+      CreateLabel(r_pfx + "FLT", root_x + 580, cur_y + 9, f_str, CLR_TEXT_MED, 7, false);
       
       string type_str = (g_rules[i].signal_mode == SIGNAL_MODE_COMBO) ? "COMBO (AND)" : "ANY (OR)";
       color  type_clr = (g_rules[i].signal_mode == SIGNAL_MODE_COMBO) ? CLR_GOLD_NEON : CLR_CYAN_NEON;
-      CreateLabel(r_pfx + "TYPE", root_x + 740, cur_y + 9, type_str, type_clr, 8, true);
+      CreateLabel(r_pfx + "TYPE", root_x + 750, cur_y + 9, type_str, type_clr, 8, true);
       
       string r_status_txt = g_rules[i].active ? "ACTIVE" : "PAUSED";
       color  r_status_bg  = g_rules[i].active ? CLR_POWER_ON_BG : CLR_POWER_OFF_BG;
@@ -3428,8 +3419,7 @@ void OnChartEvent(const int id,
          else if(col_key == "RR")    target_col = RULE_SORT_RR;
          else if(col_key == "TF")    target_col = RULE_SORT_TF;
          else if(col_key == "MAX")   target_col = RULE_SORT_MAX;
-         else if(col_key == "MULT")  target_col = RULE_SORT_MULT;
-         else if(col_key == "TP")    target_col = RULE_SORT_TP;
+         else if(col_key == "MULT" || col_key == "MULT_TP" || col_key == "TP") target_col = RULE_SORT_MULT;
          else if(col_key == "DELAY") target_col = RULE_SORT_DELAY;
          else if(col_key == "PRICE") target_col = RULE_SORT_PRICE;
          else if(col_key == "TYPE" || col_key == "TRAIL") target_col = RULE_SORT_TYPE;
@@ -3658,7 +3648,7 @@ void OnChartEvent(const int id,
             sparam == g_prefix + r_pfx + "TF" || sparam == g_prefix + r_pfx + "FLT" ||
             sparam == g_prefix + r_pfx + "TYPE" || sparam == g_prefix + r_pfx + "TRL" ||
             sparam == g_prefix + r_pfx + "MTP" || sparam == g_prefix + r_pfx + "MAX" || sparam == g_prefix + r_pfx + "MULT" ||
-            sparam == g_prefix + r_pfx + "DELAY")
+            sparam == g_prefix + r_pfx + "MULT_TP" || sparam == g_prefix + r_pfx + "DELAY")
          {
             g_selected_rule_idx = i;
             UpdatePreviewTerminalBox();

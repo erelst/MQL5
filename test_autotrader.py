@@ -388,15 +388,16 @@ def check_table_sorting_and_columns():
     # Header sortable labels & shortened labels
     assert 'CreateLabel("BTN_TH_NO"' in src
     assert 'CreateLabel("BTN_TH_SYM"' in src
-    assert 'CreateLabel("BTN_TH_TP"' in src
+    assert 'CreateLabel("BTN_TH_MULT_TP"' in src
     assert 'CreateLabel("BTN_TH_PRICE"' in src
     assert 'CreateLabel("BTN_TH_TYPE"' in src
-    assert 's_price = "PRICE"' in src
-    assert 's_type  = "TYPE"' in src
-    assert 's_tp    = "TP"' in src
-    # Table data display has MTP and TYPE column
-    assert 'CreateLabel(r_pfx + "MTP"' in src
+    assert 's_price   = "PRICE"' in src
+    assert 's_type    = "TYPE"' in src
+    assert 's_mult_tp = "MULT/TP"' in src
+    # Table data display has MULT_TP and TYPE column
+    assert 'CreateLabel(r_pfx + "MULT_TP"' in src
     assert 'CreateLabel(r_pfx + "TYPE"' in src
+    assert 'rr_disp = "TGT";' in src
     # Sorting logic & index mapping
     assert "void GetSortedRuleIndices(int &indices[])" in src
     assert "int CompareRules(int a, int b)" in src
@@ -405,7 +406,7 @@ def check_table_sorting_and_columns():
     # Chart event clicks for header buttons
     assert 'StringFind(sparam, g_prefix + "BTN_TH_") == 0' in src
     assert 'RenderTableHeaders(root_x, table_y);' in src
-    print("test_table_sorting_and_columns: OK (Sortable columns, PRICE header, TP column restored)")
+    print("test_table_sorting_and_columns: OK (Sortable columns, PRICE header, MULT/TP merged column, TGT badge)")
 
 
 def check_be_progress_verification():
@@ -554,7 +555,7 @@ def check_rr_and_relvol_precision_and_parsing():
     
     # 4. Table list display: RR column uses FormatRR, TYPE column displays COMBO (AND) / ANY (OR)
     assert ('CreateLabel(r_pfx + "RR", root_x + 310, cur_y + 9, FormatRR(g_rules[i].risk_reward_ratio)' in src or 'string rr_disp = FormatRR(g_rules[i].risk_reward_ratio);' in src)
-    assert 'CreateLabel(r_pfx + "TYPE", root_x + 740, cur_y + 9, type_str, type_clr, 8, true);' in src
+    assert ('CreateLabel(r_pfx + "TYPE", root_x + 750, cur_y + 9, type_str, type_clr, 8, true);' in src or 'CreateLabel(r_pfx + "TYPE", root_x + 740, cur_y + 9, type_str, type_clr, 8, true);' in src)
     assert 'COMBO (AND)' in src
     assert 'ANY (OR)' in src
     

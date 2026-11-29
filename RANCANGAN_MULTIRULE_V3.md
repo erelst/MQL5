@@ -660,9 +660,13 @@ Berbeda dengan SL yang harus selalu memiliki batas aman broker untuk mencegah ke
      * Mode TARGET: `Take Profit: [TARGET] Buy TP: 1.09500 | Sell TP: 1.07500` atau `Tanpa TP (Set Manual)` (Green Neon).
    * **Baris 3 (Stop Loss):**
      * Menampilkan tipe `[ATR%]`, `[RANGE]`, atau `[TARGET]` beserta nilai atau level harga aktif.
-3. **Tabel Rules Bawah:**
-   * Kolom `RR` menampilkan `TARGET` berwarna hijau saat mode TP Target aktif.
-   * Kolom `PRICE BOUNDS` mencantumkan tag `TP:Tgt`.
+3. **Tabel Rules Bawah (Refinement Visual Bersih):**
+   * **Penggabungan Kolom `MULT/TP`:** Kolom `MULT` dan `TP` digabung menjadi satu kolom ringkas **`MULT/TP`** dengan isi terpisah jelas (contoh: `1x/1x`, `1x/2x`).
+   * **Pembersihan Kolom `PRICE`:** Kolom `PRICE` dibersihkan 100% dari semua prefix/tag SL dan TP (`SL:Tgt`, `SL:15p`, `SL:50%`, `TP:Tgt`), murni hanya menampilkan batas harga entry (Price Bounds) seperti `B:ALL`, `B:<88348.99`, atau rentang `B:4040-4078`.
+   * **Penyempurnaan Kolom `RR`:**
+     * Menampilkan **`TGT`** (hijau neon) **hanya jika TP Target yang diset**.
+     * Jika SL mode Target tetapi TP mode RR, kolom tetap menampilkan rasio angka (contoh: `1:2.0`, cyan neon).
+   * **Pelebaran Spasi:** Ruang ekstra dialokasikan untuk memperlebar kolom `SYMBOL` (94 px) dan `PRICE` (165 px) sehingga tampilan sangat lega, rapi, dan tidak ada teks bertumpuk.
 
 ---
 
