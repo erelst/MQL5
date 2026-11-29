@@ -1266,8 +1266,6 @@ void ProcessAutoTrailSLTP()
       double spread  = ask - bid;
       int digits     = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
       
-      if(cur_tp <= 0) continue;
-      
       m_trade.SetExpertMagicNumber(m_position.Magic());
       
       ENUM_TIMEFRAMES tf = AtrBaseTF(g_tracking_list[i].timeframe);
@@ -1315,9 +1313,18 @@ void ProcessAutoTrailSLTP()
             if(base_target_dist > 0 && req_gain > (base_target_dist * 0.75))
                req_gain = base_target_dist * 0.75;
                
-            // ponytail: leg_bars >= 2 ensures at least 1 closed candle in profit before BE can lock
-            if(ptype == POSITION_TYPE_BUY  && (bid - open_p) >= req_gain && leg_bars >= 2 && bid > (open_p + spread)) trigger_be = true;
-            if(ptype == POSITION_TYPE_SELL && (open_p - ask) >= req_gain && leg_bars >= 2 && ask < (open_p - spread)) trigger_be = true;
+            // ponytail: leg_bars >= 2 ensures at least 1 closed candle in profit before BE can lock,
+            // OR if gain has expanded massively (>= 2x required gain), lock BE immediately without waiting for bar close
+            if(ptype == POSITION_TYPE_BUY)
+            {
+               double cur_gain = bid - open_p;
+               if(cur_gain >= req_gain && (leg_bars >= 2 || cur_gain >= (2.0 * req_gain)) && bid > (open_p + spread)) trigger_be = true;
+            }
+            else if(ptype == POSITION_TYPE_SELL)
+            {
+               double cur_gain = open_p - ask;
+               if(cur_gain >= req_gain && (leg_bars >= 2 || cur_gain >= (2.0 * req_gain)) && ask < (open_p - spread)) trigger_be = true;
+            }
          }
          else
          {
@@ -1400,6 +1407,7 @@ void ProcessAutoTrailSLTP()
       // - TP1 (target terdekat) DILARANG di-extend agar profit pertama pasti secured.
       // - Hanya target paling ekstrem (tertinggi untuk BUY, terendah untuk SELL) yang di-extend!
       // ===================================================================
+      if(cur_tp <= 0) continue; // TP Extension & SL Lock require a valid Take Profit level
       bool is_eligible_tp_runner = true;
       for(int p_chk = PositionsTotal() - 1; p_chk >= 0; p_chk--)
       {
