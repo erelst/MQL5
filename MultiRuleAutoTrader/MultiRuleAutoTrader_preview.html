@@ -268,7 +268,7 @@
     .table-container {
       width: 100%;
       border-collapse: collapse;
-      font-size: 11px;
+      font-size: 12px;
     }
 
     .table-container th {
@@ -276,7 +276,7 @@
       color: var(--text-med);
       padding: 8px 6px;
       text-align: left;
-      font-size: 10px;
+      font-size: 11px;
       font-weight: 800;
       border-bottom: 1px solid var(--border-hard);
       letter-spacing: 0.5px;
@@ -285,7 +285,8 @@
     .table-container td {
       padding: 7px 6px;
       border-bottom: 1px solid var(--border-soft);
-      font-weight: 700;
+      font-size: 11px;
+      font-weight: 800;
       vertical-align: middle;
       cursor: pointer;
     }
@@ -823,16 +824,16 @@
         tr.onclick = () => selectRow(idx);
 
         tr.innerHTML = `
-          <td>#${idx + 1}</td>
+          <td style="font-weight:800;">#${idx + 1}</td>
           <td style="color:var(--text-pure); font-weight:800;">${r.symbol}</td>
           <td>${dirBadge}</td>
-          <td>${lotTxt}</td>
+          <td style="font-weight:800;">${lotTxt}</td>
           <td>${sltpBadge}</td>
           <td style="color:var(--gold-bright); font-weight:800;">[${r.tf}]</td>
-          <td>${r.maxOrd}</td>
+          <td style="font-weight:800;">${r.maxOrd}</td>
           <td style="color:var(--gold-bright); font-weight:800;">${multTpTxt}</td>
-          <td>${delayTxt}</td>
-          <td style="color:var(--text-med); font-size:9px;">${boundsTxt}</td>
+          <td style="font-weight:800;">${delayTxt}</td>
+          <td style="color:var(--text-pure); font-weight:800;">${boundsTxt}</td>
           <td>${typeBadge}</td>
           <td>${statusBadge}</td>
           <td style="text-align: center;">

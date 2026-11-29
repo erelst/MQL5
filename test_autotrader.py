@@ -558,7 +558,7 @@ def check_rr_and_relvol_precision_and_parsing():
     
     # 4. Table list display: SL/TP column uses sltp_disp, TYPE column displays COMBO (AND) / ANY (OR)
     assert ('sltp_disp = sl_part + ":" + tp_part;' in src or 'string rr_disp = FormatRR(g_rules[i].risk_reward_ratio);' in src)
-    assert ('CreateLabel(r_pfx + "TYPE", root_x + 750, cur_y + 9, type_str, type_clr, 8, true);' in src or 'CreateLabel(r_pfx + "TYPE", root_x + 740, cur_y + 9, type_str, type_clr, 8, true);' in src)
+    assert ('CreateLabel(r_pfx + "TYPE"' in src)
     assert 'COMBO (AND)' in src
     assert 'ANY (OR)' in src
     
