@@ -195,14 +195,15 @@ Menggantikan indikator ATR klasik yang lambat dengan model *Relative Volatility*
 | **4. Multiplier 1.5x Hardcoded** | Angka pengali kini fleksibel per-rule via field `xTR:` (default `1.5x`, bebas diubah) | `g_form_be_profit_mult` & `InpTrailBEProfitMult` |
 | **5. Moving Goalpost Lonjakan Volatilitas** | Nilai EWMA TR dibekukan saat posisi dibuka (*entry snapshot*), target stabil | `initial_ewma_tr` di `RegisterPositionTracking` |
 | **6. Overshoot TP pada Target Pendek** | Pemicu BE dibatasi otomatis maksimal $\le 75\%$ dari target TP | Cap otomatis `req_gain <= base_target_dist * 0.75` |
-| **7. Proximity Lumpuh saat TP = 0** | Smart Fallback otomatis ke jarak SL awal atau $1.5\times$ snapshot TR jika TP kosong | Fallback `base_target_dist` & `eval_tp` |
+| **7. Guardrail TP=0 & Proximity Tanpa TP** | Pemindahan filter `cur_tp <= 0` dari kepala loop trailing ke tahap TP Extend, ditambah Smart Fallback otomatis ke `initial_sl_dist` atau $1.5\times$ snapshot TR | Trail BE kini 100% aktif mengawal posisi tanpa TP |
 | **8. Persistensi State Antar-Reload** | Format biner dinaikkan ke v10 dengan kompatibilitas mundur penuh dari v9 ke bawah | `SaveStateToFile()` & `LoadStateFromFile()` v10 |
+| **9. Keterlambatan Lock saat Spike di TF Besar (H1/H4)** | Ditambahkan *Massive Gain Fast-Lock Override* (`gain >= 2x req_gain`) membypass syarat candle close | Kunci BE instan pada lonjakan masif $\ge 3\times$ TR |
 
 1. **Trail BE (Pengamanan Modal Mandiri):**
    - **Murni berbasis jarak target TP atau volatilitas modal.** Tidak membutuhkan lonjakan volatilitas.
    - Pilihan pendekatan (Dapat diatur langsung per-rule via UI Dashboard Row F tombol `BE: PROX` / `BE: PROF`):
      - *Opsi 1 (`TRAIL_BE_PROXIMITY` - Default & Rekomendasi):* Aktif saat sisa jarak menuju TP $\le \text{BE\%}$ dari target TP awal (`rem_dist <= base_target_dist * be_pct`) dan posisi sudah profit $\ge (100 - \text{BE})\%$. Memiliki *Smart Fallback* jika order dibuka tanpa TP (`TP = 0`), di mana target dialihkan ke jarak SL awal atau $1.5\times$ snapshot EWMA TR.
-     - *Opsi 2 (`TRAIL_BE_PROFIT`):* Aktif saat running profit mencapai $\text{Multiplier} \times \text{Snapshot EWMA TR}$ dari harga Open. Volatilitas di-snapshot saat entry (`initial_ewma_tr`) untuk mengunci target stabil tanpa *moving goalpost*. Dilengkapi *Filter Unbroken Profit Leg* (`MathMax(snapshot, curr_tr)` dan `leg_bars >= 2`) untuk mencegah BE terpicu prematur pada entri di pasar sepi, serta *Overshoot Protection* (dibatasi maksimal $\le 75\%$ jarak TP).
+     - *Opsi 2 (`TRAIL_BE_PROFIT`):* Aktif saat running profit mencapai $\text{Multiplier} \times \text{Snapshot EWMA TR}$ dari harga Open. Volatilitas di-snapshot saat entry (`initial_ewma_tr`) untuk mengunci target stabil tanpa *moving goalpost*. Dilengkapi *Filter Unbroken Profit Leg* (`MathMax(snapshot, curr_tr)` dan `leg_bars >= 2`) untuk mencegah BE terpicu prematur pada entri di pasar sepi, *Massive Gain Fast-Lock Override* (`gain >= 2x req_gain`) untuk mengunci BE instan jika terjadi dorongan masif mendadak, serta *Overshoot Protection* (dibatasi maksimal $\le 75\%$ jarak TP).
    - Menggeser SL ke Break-Even (`Open ± Spread`) untuk mengunci posisi bebas risiko tanpa risiko terpicu prematur di awal pergerakan posisi.
 2. **Trail TP Extension (Perpanjangan Target Selektif):**
    - Wajib memenuhi **dua syarat sekaligus**:

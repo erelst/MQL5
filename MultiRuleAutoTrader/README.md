@@ -69,8 +69,9 @@ Menggantikan ATR lambat dengan rasio volatilitas *Relative Volatility* ($\text{R
 | **4. Multiplier 1.5x Hardcoded** | Angka pengali kini fleksibel per-rule via field `xTR:` (default `1.5x`, bebas diubah) | `g_form_be_profit_mult` & `InpTrailBEProfitMult` |
 | **5. Moving Goalpost Lonjakan Volatilitas** | Nilai EWMA TR dibekukan saat posisi dibuka (*entry snapshot*), target stabil | `initial_ewma_tr` di `RegisterPositionTracking` |
 | **6. Overshoot TP pada Target Pendek** | Pemicu BE dibatasi otomatis maksimal $\le 75\%$ dari target TP | Cap otomatis `req_gain <= base_target_dist * 0.75` |
-| **7. Proximity Lumpuh saat TP = 0** | Smart Fallback otomatis ke jarak SL awal atau $1.5\times$ snapshot TR jika TP kosong | Fallback `base_target_dist` & `eval_tp` |
+| **7. Guardrail TP=0 & Proximity Tanpa TP** | Pemindahan filter `cur_tp <= 0` dari kepala loop trailing ke tahap TP Extend, ditambah Smart Fallback otomatis ke `initial_sl_dist` atau $1.5\times$ snapshot TR | Trail BE kini 100% aktif mengawal posisi tanpa TP |
 | **8. Persistensi State Antar-Reload** | Format biner dinaikkan ke v10 dengan kompatibilitas mundur penuh dari v9 ke bawah | `SaveStateToFile()` & `LoadStateFromFile()` v10 |
+| **9. Keterlambatan Lock saat Spike di TF Besar (H1/H4)** | Ditambahkan *Massive Gain Fast-Lock Override* (`gain >= 2x req_gain`) membypass syarat candle close | Kunci BE instan pada lonjakan masif $\ge 3\times$ TR |
 
 1. **Dua Tipe Trail BE (Pengamanan Modal Mandiri):**
    * **`TRAIL_BE_PROXIMITY` (`BE: PROX` - Default):** Mengunci SL ke Break-Even (`Open ± Spread`) saat sisa jarak menuju target TP $\le \text{BE\%}$ (default 20%) dan posisi sudah menempuh $\ge (100 - \text{BE})\%$ profit dari target awal.
@@ -78,6 +79,7 @@ Menggantikan ATR lambat dengan rasio volatilitas *Relative Volatility* ($\text{R
    * **`TRAIL_BE_PROFIT` (`BE: PROF`):** Mengunci SL ke Break-Even saat profit berjalan $\ge \text{Multiplier} \times \text{Snapshot EWMA TR}$.
      * *Entry EWMA TR Snapshot (`initial_ewma_tr`):* Nilai volatilitas dibekukan saat posisi dibuka untuk mengeliminasi fenomena *moving goalpost* (ambang batas kabur menjauh akibat lonjakan lilin berita).
      * *Filter Unbroken Profit Leg (`MathMax(snapshot, curr_tr)` & `leg_bars >= 2`):* Mencegah BE terpicu terlalu dekat atau prematur jika entri dilakukan di pasar sepi yang kemudian meledak menjadi tren besar. Ambang jarak profit pemicu BE otomatis membesar mengikuti lilin dorongan terbesar (`curr_tr`) dan hanya boleh mengunci SL setelah minimal 1 lilin utuh ditutup di zona profit (`leg_bars >= 2`).
+     * *Massive Gain Fast-Lock Override:* Jika harga melonjak masif $\ge 2\times$ target profit ($\ge 3.0\times$ TR), level BE langsung dikunci seketika tanpa harus menunggu candle tertutup (`leg_bars >= 2`), mencegah hilangnya keuntungan besar saat spike cepat di timeframe tinggi (H1/H4).
      * *Overshoot Protection:* Target profit dibatasi maksimal $\le 75\%$ dari target TP pada strategi scalping/TP pendek agar level BE tidak terlampaui sebelum TP tersentuh.
      * *Pengaturan Dinamis di UI:* Mode dapat di-toggle langsung via tombol `BE: PROX` / `BE: PROF` di Row F panel UI, dengan input dinamis (`BE%:` untuk persentase atau `xTR:` untuk pengali volatilitas).
 2. **Trail TP Extension (Perpanjangan Target Selektif):** Wajib memenuhi syarat progres target ($\le \text{EXT DIST\%}$) **DAN** terjadi lonjakan volatilitas nyata ($\text{RelVol} \ge \text{RELVOL THR}$).
