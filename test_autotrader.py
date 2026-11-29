@@ -388,16 +388,19 @@ def check_table_sorting_and_columns():
     # Header sortable labels & shortened labels
     assert 'CreateLabel("BTN_TH_NO"' in src
     assert 'CreateLabel("BTN_TH_SYM"' in src
+    assert 'CreateLabel("BTN_TH_SLTP"' in src
     assert 'CreateLabel("BTN_TH_MULT_TP"' in src
     assert 'CreateLabel("BTN_TH_PRICE"' in src
     assert 'CreateLabel("BTN_TH_TYPE"' in src
+    assert 's_sltp    = "SL/TP"' in src
     assert 's_price   = "PRICE"' in src
     assert 's_type    = "TYPE"' in src
     assert 's_mult_tp = "MULT/TP"' in src
-    # Table data display has MULT_TP and TYPE column
+    # Table data display has SL/TP, MULT_TP and TYPE column
+    assert 'CreateLabel(r_pfx + "RR"' in src
     assert 'CreateLabel(r_pfx + "MULT_TP"' in src
     assert 'CreateLabel(r_pfx + "TYPE"' in src
-    assert 'rr_disp = "TGT";' in src
+    assert 'sltp_disp = sl_part + ":" + tp_part;' in src
     # Sorting logic & index mapping
     assert "void GetSortedRuleIndices(int &indices[])" in src
     assert "int CompareRules(int a, int b)" in src
@@ -553,8 +556,8 @@ def check_rr_and_relvol_precision_and_parsing():
     assert 'CreateEdit("INP_RR", root_x + 200, row_c_y, 48, 20, FormatFloatClean(g_form_rr, 2)' in src
     assert 'CreateEdit("INP_ATR_MULT", root_x + 420, row_f_y, 48, 20, FormatFloatClean(g_form_atr_mult, 2)' in src
     
-    # 4. Table list display: RR column uses FormatRR, TYPE column displays COMBO (AND) / ANY (OR)
-    assert ('CreateLabel(r_pfx + "RR", root_x + 310, cur_y + 9, FormatRR(g_rules[i].risk_reward_ratio)' in src or 'string rr_disp = FormatRR(g_rules[i].risk_reward_ratio);' in src)
+    # 4. Table list display: SL/TP column uses sltp_disp, TYPE column displays COMBO (AND) / ANY (OR)
+    assert ('sltp_disp = sl_part + ":" + tp_part;' in src or 'string rr_disp = FormatRR(g_rules[i].risk_reward_ratio);' in src)
     assert ('CreateLabel(r_pfx + "TYPE", root_x + 750, cur_y + 9, type_str, type_clr, 8, true);' in src or 'CreateLabel(r_pfx + "TYPE", root_x + 740, cur_y + 9, type_str, type_clr, 8, true);' in src)
     assert 'COMBO (AND)' in src
     assert 'ANY (OR)' in src

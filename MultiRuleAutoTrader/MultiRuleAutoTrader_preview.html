@@ -483,7 +483,7 @@
               <th style="width: 85px;">SYMBOL</th>
               <th style="width: 90px;">DIRECTION</th>
               <th style="width: 70px;">LOT/RISK</th>
-              <th style="width: 50px;">RR</th>
+              <th style="width: 60px;">SL/TP</th>
               <th style="width: 45px;">TF</th>
               <th style="width: 45px;">MAX</th>
               <th style="width: 60px;">MULT/TP</th>
@@ -803,7 +803,15 @@
         }
 
         let lotTxt = r.lotMode === 'FIXED' ? `${r.lotVal}L` : (r.lotMode === 'RISK' ? `${r.lotVal}%R` : `${r.lotVal}$`);
-        let rrDisp = r.tpMode === 'TARGET' ? `<span style="color:var(--bull-bright); font-weight:800;">TGT</span>` : `<span style="color:var(--cyan-bright);">1:${r.rr}</span>`;
+        let slPart = '1';
+        if (r.slMode === 'RANGE') slPart = `${parseFloat(r.slVal || 15).toFixed(0)}p`;
+        else if (r.slMode === 'TARGET') slPart = 'TGT';
+        else if (parseFloat(r.slVal) !== 50.0 && r.slVal) slPart = `${parseFloat(r.slVal).toFixed(0)}%`;
+
+        let tpPart = (r.tpMode === 'TARGET') ? 'TGT' : (r.rr || '2.00');
+        let sltpDisp = `${slPart}:${tpPart}`;
+        let sltpClr = (r.tpMode === 'TARGET') ? 'var(--bull-bright)' : ((r.slMode === 'TARGET') ? 'var(--gold-bright)' : 'var(--cyan-bright)');
+        let sltpBadge = `<span style="color:${sltpClr}; font-weight:800;">${sltpDisp}</span>`;
         let boundsTxt = (r.direction === 'BUY') ? `B:${r.bMax}` : ((r.direction === 'SELL') ? `S:${r.sMin}` : `B:${r.bMax} | S:${r.sMin}`);
         let multTpTxt = `${r.mult || 1}x/${r.multiTp || 1}x`;
         let typeBadge = r.sigMode === 'COMBO' ? `<span style="color:var(--gold-bright); font-weight:800;">COMBO (AND)</span>` : `<span style="color:var(--cyan-bright); font-weight:800;">ANY (OR)</span>`;
@@ -819,7 +827,7 @@
           <td style="color:var(--text-pure); font-weight:800;">${r.symbol}</td>
           <td>${dirBadge}</td>
           <td>${lotTxt}</td>
-          <td>${rrDisp}</td>
+          <td>${sltpBadge}</td>
           <td style="color:var(--gold-bright); font-weight:800;">[${r.tf}]</td>
           <td>${r.maxOrd}</td>
           <td style="color:var(--gold-bright); font-weight:800;">${multTpTxt}</td>

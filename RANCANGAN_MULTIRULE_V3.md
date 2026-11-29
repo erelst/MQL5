@@ -663,9 +663,11 @@ Berbeda dengan SL yang harus selalu memiliki batas aman broker untuk mencegah ke
 3. **Tabel Rules Bawah (Refinement Visual Bersih):**
    * **Penggabungan Kolom `MULT/TP`:** Kolom `MULT` dan `TP` digabung menjadi satu kolom ringkas **`MULT/TP`** dengan isi terpisah jelas (contoh: `1x/1x`, `1x/2x`).
    * **Pembersihan Kolom `PRICE`:** Kolom `PRICE` dibersihkan 100% dari semua prefix/tag SL dan TP (`SL:Tgt`, `SL:15p`, `SL:50%`, `TP:Tgt`), murni hanya menampilkan batas harga entry (Price Bounds) seperti `B:ALL`, `B:<88348.99`, atau rentang `B:4040-4078`.
-   * **Penyempurnaan Kolom `RR`:**
-     * Menampilkan **`TGT`** (hijau neon) **hanya jika TP Target yang diset**.
-     * Jika SL mode Target tetapi TP mode RR, kolom tetap menampilkan rasio angka (contoh: `1:2.0`, cyan neon).
+   * **Kolom `SL/TP` Terpadu:**
+     * Menggantikan kolom `RR` tunggal untuk menampilkan perbandingan metode Stop Loss dan Take Profit sekaligus dalam format ringkas `[SL]:[TP]` (contoh: `1:2`, `15p:2`, `TGT:2`, `1:TGT`, `15p:TGT`, `TGT:TGT`).
+     * SL menampilkan `1` (ATR standar 50%), spesifik pips (contoh: `15p`), persentase kustom (contoh: `30%`), atau `TGT` (Target statis).
+     * TP menampilkan rasio angka RR (contoh: `2`, `1.5`) atau `TGT` (Target statis).
+     * Pewarnaan adaptif: Hijau neon jika TP Target aktif (`1:TGT`, `TGT:TGT`), Gold neon jika SL Target (`TGT:2`), dan Cyan neon jika standar RR (`1:2`, `15p:2`).
    * **Pelebaran Spasi:** Ruang ekstra dialokasikan untuk memperlebar kolom `SYMBOL` (94 px) dan `PRICE` (165 px) sehingga tampilan sangat lega, rapi, dan tidak ada teks bertumpuk.
 
 ---

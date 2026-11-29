@@ -2218,7 +2218,7 @@ void RenderTableHeaders(int root_x, int table_y)
    string s_sym     = "SYMBOL"  + (g_sort_col == RULE_SORT_SYM    ? (g_sort_asc ? " ▲" : " ▼") : "");
    string s_dir     = "DIR"     + (g_sort_col == RULE_SORT_DIR    ? (g_sort_asc ? " ▲" : " ▼") : "");
    string s_lot     = "LOT"     + (g_sort_col == RULE_SORT_LOT    ? (g_sort_asc ? " ▲" : " ▼") : "");
-   string s_rr      = "RR"      + (g_sort_col == RULE_SORT_RR     ? (g_sort_asc ? " ▲" : " ▼") : "");
+   string s_sltp    = "SL/TP"   + (g_sort_col == RULE_SORT_RR     ? (g_sort_asc ? " ▲" : " ▼") : "");
    string s_tf      = "TF"      + (g_sort_col == RULE_SORT_TF     ? (g_sort_asc ? " ▲" : " ▼") : "");
    string s_max     = "MAX"     + (g_sort_col == RULE_SORT_MAX    ? (g_sort_asc ? " ▲" : " ▼") : "");
    string s_mult_tp = "MULT/TP" + ((g_sort_col == RULE_SORT_MULT || g_sort_col == RULE_SORT_TP) ? (g_sort_asc ? " ▲" : " ▼") : "");
@@ -2231,7 +2231,7 @@ void RenderTableHeaders(int root_x, int table_y)
    CreateLabel("BTN_TH_SYM",     root_x + 54,  table_y + 6, s_sym,     (g_sort_col == RULE_SORT_SYM)    ? CLR_GOLD_NEON : CLR_TEXT_MED, 8, true);
    CreateLabel("BTN_TH_DIR",     root_x + 152, table_y + 6, s_dir,     (g_sort_col == RULE_SORT_DIR)    ? CLR_GOLD_NEON : CLR_TEXT_MED, 8, true);
    CreateLabel("BTN_TH_LOT",     root_x + 234, table_y + 6, s_lot,     (g_sort_col == RULE_SORT_LOT)    ? CLR_GOLD_NEON : CLR_TEXT_MED, 8, true);
-   CreateLabel("BTN_TH_RR",      root_x + 308, table_y + 6, s_rr,      (g_sort_col == RULE_SORT_RR)     ? CLR_GOLD_NEON : CLR_TEXT_MED, 8, true);
+   CreateLabel("BTN_TH_SLTP",    root_x + 306, table_y + 6, s_sltp,    (g_sort_col == RULE_SORT_RR)     ? CLR_GOLD_NEON : CLR_TEXT_MED, 8, true);
    CreateLabel("BTN_TH_TF",      root_x + 358, table_y + 6, s_tf,      (g_sort_col == RULE_SORT_TF)     ? CLR_GOLD_NEON : CLR_TEXT_MED, 8, true);
    CreateLabel("BTN_TH_MAX",     root_x + 416, table_y + 6, s_max,     (g_sort_col == RULE_SORT_MAX)    ? CLR_GOLD_NEON : CLR_TEXT_MED, 8, true);
    CreateLabel("BTN_TH_MULT_TP", root_x + 466, table_y + 6, s_mult_tp, (g_sort_col == RULE_SORT_MULT || g_sort_col == RULE_SORT_TP) ? CLR_GOLD_NEON : CLR_GOLD_NEON, 8, true);
@@ -2478,14 +2478,28 @@ void UpdateDashboardUI()
                        DoubleToString(g_rules[i].lot_value, 1) + (AccountInfoString(ACCOUNT_CURRENCY) != "" ? AccountInfoString(ACCOUNT_CURRENCY) : "M"));
       CreateLabel(r_pfx + "LOT", root_x + 234, cur_y + 9, lot_str, CLR_TEXT_PURE, 8, false);
       
-      string rr_disp = FormatRR(g_rules[i].risk_reward_ratio);
-      color  rr_clr  = CLR_CYAN_NEON;
+      string sl_part = "1";
+      if(g_rules[i].sl_mode == SL_MODE_RANGE)
+         sl_part = StringFormat("%.0fp", g_rules[i].sl_value);
+      else if(g_rules[i].sl_mode == SL_MODE_TARGET)
+         sl_part = "TGT";
+      else if(g_rules[i].sl_value != 50.0 && g_rules[i].sl_value > 0)
+         sl_part = StringFormat("%.0f%%", g_rules[i].sl_value);
+      
+      string tp_part = "2";
       if(g_rules[i].tp_mode == TP_MODE_TARGET)
-      {
-         rr_disp = "TGT";
-         rr_clr  = CLR_BULL_NEON;
-      }
-      CreateLabel(r_pfx + "RR", root_x + 308, cur_y + 9, rr_disp, rr_clr, 8, true);
+         tp_part = "TGT";
+      else
+         tp_part = FormatFloatClean(g_rules[i].risk_reward_ratio, 2);
+         
+      string sltp_disp = sl_part + ":" + tp_part;
+      
+      color sltp_clr = CLR_CYAN_NEON;
+      if(g_rules[i].tp_mode == TP_MODE_TARGET)
+         sltp_clr = CLR_BULL_NEON;
+      else if(g_rules[i].sl_mode == SL_MODE_TARGET)
+         sltp_clr = CLR_GOLD_NEON;
+      CreateLabel(r_pfx + "RR", root_x + 306, cur_y + 9, sltp_disp, sltp_clr, 8, true);
       
       string str_tf = StringSubstr(EnumToString(g_rules[i].timeframe), 7);
       if(g_rules[i].timeframe == PERIOD_M5)
@@ -3416,7 +3430,7 @@ void OnChartEvent(const int id,
          else if(col_key == "SYM")   target_col = RULE_SORT_SYM;
          else if(col_key == "DIR")   target_col = RULE_SORT_DIR;
          else if(col_key == "LOT")   target_col = RULE_SORT_LOT;
-         else if(col_key == "RR")    target_col = RULE_SORT_RR;
+         else if(col_key == "RR" || col_key == "SLTP" || col_key == "SL_TP") target_col = RULE_SORT_RR;
          else if(col_key == "TF")    target_col = RULE_SORT_TF;
          else if(col_key == "MAX")   target_col = RULE_SORT_MAX;
          else if(col_key == "MULT" || col_key == "MULT_TP" || col_key == "TP") target_col = RULE_SORT_MULT;
