@@ -295,7 +295,36 @@ def check_price_range_order():
     assert not hit(3039, 3051, 3040) and not hit(3052, 3040, 3051), \
         "outside band must be rejected"
 
-    print("test_price_range: OK (3040-3051 == 3051-3040, bounds inclusive)")
+    # Operator aliases verification in EvaluatePriceFilter: <=, =<, >=, =>
+    src = open(SRC).read()
+    assert 'StringFind(filter_str, "<=") == 0 || StringFind(filter_str, "=<") == 0' in src
+    assert 'StringFind(filter_str, ">=") == 0 || StringFind(filter_str, "=>") == 0' in src
+
+    def sim_eval_filter(price, filter_str):
+        fs = filter_str.strip().upper()
+        if fs in ("", "ALL", "BEBAS", "FREE"):
+            return True
+        if "-" in fs:
+            parts = fs.split("-")
+            a, b = float(parts[0]), float(parts[1])
+            lo, hi = (a, b) if a <= b else (b, a)
+            return lo <= price <= hi
+        if fs.startswith("<=") or fs.startswith("=<"):
+            return price <= float(fs[2:])
+        if fs.startswith(">=") or fs.startswith("=>"):
+            return price >= float(fs[2:])
+        if fs.startswith("<"):
+            return price < float(fs[1:])
+        if fs.startswith(">"):
+            return price > float(fs[1:])
+        return False
+
+    assert sim_eval_filter(2700, "<=2700") and sim_eval_filter(2700, "=<2700")
+    assert sim_eval_filter(2699, "=<2700") and not sim_eval_filter(2701, "=<2700")
+    assert sim_eval_filter(2700, ">=2700") and sim_eval_filter(2700, "=>2700")
+    assert sim_eval_filter(2701, "=>2700") and not sim_eval_filter(2699, "=>2700")
+
+    print("test_price_range: OK (3040-3051 == 3051-3040, bounds inclusive, operators <=, =<, >=, =>)")
 
 
 def check_rule_reactivation():
