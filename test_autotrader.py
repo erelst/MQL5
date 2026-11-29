@@ -951,8 +951,10 @@ def check_be_mode_and_snapshot_engine():
     assert 'sparam == g_prefix + "BTN_TOGGLE_BE_MODE"' in src_at
 
     # 3. Trail BE Execution Logic & Mathematical Invariants
-    # Mode Profit: Snapshot TR and Overshoot Cap
-    assert "double be_tr = (g_tracking_list[i].initial_ewma_tr > 0) ? g_tracking_list[i].initial_ewma_tr : ewma_tr;" in src_at
+    # Mode Profit: Snapshot TR, Unbroken Leg curr_tr scaling, leg_bars >= 2, and Overshoot Cap
+    assert "double snap_tr = (g_tracking_list[i].initial_ewma_tr > 0) ? g_tracking_list[i].initial_ewma_tr : ewma_tr;" in src_at
+    assert "double be_tr = MathMax(snap_tr, curr_tr);" in src_at
+    assert "leg_bars >= 2" in src_at
     assert "req_gain > (base_target_dist * 0.75)" in src_at
     assert "req_gain = base_target_dist * 0.75;" in src_at
     assert "bid > (open_p + spread)" in src_at
@@ -972,9 +974,31 @@ def check_be_mode_and_snapshot_engine():
     # 5. TradeManager Synchronization
     assert "double   initial_ewma_tr;" in src_tm
     assert "double   initial_sl_dist;" in src_tm
-    assert "double be_tr = (g_tracking_list[i].initial_ewma_tr > 0) ? g_tracking_list[i].initial_ewma_tr : ewma_tr;" in src_tm
+    assert "double snap_tr = (g_tracking_list[i].initial_ewma_tr > 0) ? g_tracking_list[i].initial_ewma_tr : ewma_tr;" in src_tm
+    assert "double be_tr = MathMax(snap_tr, curr_tr);" in src_tm
+    assert "leg_bars >= 2" in src_tm
     assert "req_gain > (base_target_dist * 0.75)" in src_tm
     assert "eval_tp = (cur_tp > 0) ? cur_tp : (open_p + base_target_dist);" in src_tm
+
+    # 6. Python simulation of BE logic
+    # Case A1: Profit Mode quiet entry (snap_tr=2.0) with breakout impulse (curr_tr=15.0) -> scales to 22.5 pips
+    snap_tr = 2.0
+    curr_tr = 15.0
+    be_tr = max(snap_tr, curr_tr)
+    mult = 1.5
+    req_gain = mult * be_tr
+    assert req_gain == 22.5, "MathMax(snap_tr, curr_tr) must scale required gain to 22.5 pips"
+
+    # Case A2: leg_bars gate: leg_bars=1 must NOT trigger BE even if gain >= req_gain
+    cur_gain = 25.0
+    leg_bars = 1
+    trig_leg1 = (cur_gain >= req_gain and leg_bars >= 2)
+    assert trig_leg1 is False, "leg_bars < 2 must block premature BE trigger on first bar spike"
+
+    # Case A3: leg_bars >= 2 successfully triggers
+    leg_bars = 2
+    trig_leg2 = (cur_gain >= req_gain and leg_bars >= 2)
+    assert trig_leg2 is True, "leg_bars >= 2 allows valid BE lock after closed profit candle"
 
     # 6. Python simulation of BE logic
     # Case A: Profit Mode with TP overshoot cap (Short TP = 10 pips, Snapshot TR = 10 pips, Mult = 1.5 -> req_gain capped to 7.5 pips)

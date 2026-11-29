@@ -1360,13 +1360,16 @@ void ProcessAutoTrailSLTP()
 
          if(InpTrailBEMode == TRAIL_BE_PROFIT)
          {
-            double be_tr = (g_tracking_list[i].initial_ewma_tr > 0) ? g_tracking_list[i].initial_ewma_tr : ewma_tr;
+            double snap_tr = (g_tracking_list[i].initial_ewma_tr > 0) ? g_tracking_list[i].initial_ewma_tr : ewma_tr;
+            // ponytail: MathMax(snap_tr, curr_tr) scales up gain requirement if market breaks into high volatility
+            double be_tr = MathMax(snap_tr, curr_tr);
             double req_gain = 1.5 * be_tr;
             if(base_target_dist > 0 && req_gain > (base_target_dist * 0.75))
                req_gain = base_target_dist * 0.75;
                
-            if(ptype == POSITION_TYPE_BUY  && (bid - open_p) >= req_gain && bid > (open_p + spread)) trigger_be = true;
-            if(ptype == POSITION_TYPE_SELL && (open_p - ask) >= req_gain && ask < (open_p - spread)) trigger_be = true;
+            // ponytail: leg_bars >= 2 ensures at least 1 closed candle in profit before BE can lock
+            if(ptype == POSITION_TYPE_BUY  && (bid - open_p) >= req_gain && leg_bars >= 2 && bid > (open_p + spread)) trigger_be = true;
+            if(ptype == POSITION_TYPE_SELL && (open_p - ask) >= req_gain && leg_bars >= 2 && ask < (open_p - spread)) trigger_be = true;
          }
          else
          {

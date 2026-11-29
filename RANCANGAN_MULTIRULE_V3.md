@@ -202,7 +202,7 @@ Menggantikan indikator ATR klasik yang lambat dengan model *Relative Volatility*
    - **Murni berbasis jarak target TP atau volatilitas modal.** Tidak membutuhkan lonjakan volatilitas.
    - Pilihan pendekatan (Dapat diatur langsung per-rule via UI Dashboard Row F tombol `BE: PROX` / `BE: PROF`):
      - *Opsi 1 (`TRAIL_BE_PROXIMITY` - Default & Rekomendasi):* Aktif saat sisa jarak menuju TP $\le \text{BE\%}$ dari target TP awal (`rem_dist <= base_target_dist * be_pct`) dan posisi sudah profit $\ge (100 - \text{BE})\%$. Memiliki *Smart Fallback* jika order dibuka tanpa TP (`TP = 0`), di mana target dialihkan ke jarak SL awal atau $1.5\times$ snapshot EWMA TR.
-     - *Opsi 2 (`TRAIL_BE_PROFIT`):* Aktif saat running profit mencapai $\text{Multiplier} \times \text{Snapshot EWMA TR}$ dari harga Open. Volatilitas di-snapshot saat entry (`initial_ewma_tr`) untuk mengunci target stabil tanpa *moving goalpost*. Dilengkapi *Overshoot Protection* (dibatasi maksimal $\le 75\%$ jarak TP).
+     - *Opsi 2 (`TRAIL_BE_PROFIT`):* Aktif saat running profit mencapai $\text{Multiplier} \times \text{Snapshot EWMA TR}$ dari harga Open. Volatilitas di-snapshot saat entry (`initial_ewma_tr`) untuk mengunci target stabil tanpa *moving goalpost*. Dilengkapi *Filter Unbroken Profit Leg* (`MathMax(snapshot, curr_tr)` dan `leg_bars >= 2`) untuk mencegah BE terpicu prematur pada entri di pasar sepi, serta *Overshoot Protection* (dibatasi maksimal $\le 75\%$ jarak TP).
    - Menggeser SL ke Break-Even (`Open ± Spread`) untuk mengunci posisi bebas risiko tanpa risiko terpicu prematur di awal pergerakan posisi.
 2. **Trail TP Extension (Perpanjangan Target Selektif):**
    - Wajib memenuhi **dua syarat sekaligus**:
