@@ -423,11 +423,16 @@
           <!-- Row E: Trailing EWMA TR Settings -->
           <div class="form-row">
             <span class="form-label" style="color:var(--gold-bright);">TRAIL EWMA:</span>
-            <button class="btn-toggle active-both" id="btn-trail" onclick="toggleTrail()" style="width: 50px; flex-shrink:0;">ON</button>
-            <span style="font-size: 9px; color: var(--text-med); margin-left: 6px;">Max Dist TR:</span>
-            <input type="text" id="inp-traildist" value="1.10" style="width: 45px;" oninput="updatePreviewFromForm()">
-            <span style="font-size: 9px; color: var(--text-med); margin-left: 6px;">RelVol Thr:</span>
-            <input type="text" id="inp-atrmult" value="1.25" style="width: 45px;" oninput="updatePreviewFromForm()">
+            <button class="btn-toggle active-both" id="btn-trail" onclick="toggleTrail()" style="width: 40px; flex-shrink:0;">ON</button>
+            <button class="btn-toggle active-both" id="btn-bemode" onclick="toggleBeMode()" style="width: 70px; flex-shrink:0; margin-left: 6px;">BE: PROX</button>
+            <span id="lbl-bedist" style="font-size: 9px; color: var(--text-med); margin-left: 4px;">BE%:</span>
+            <input type="text" id="inp-bedist" value="20" style="width: 32px;" oninput="updatePreviewFromForm()">
+            <span style="font-size: 9px; color: var(--text-med); margin-left: 4px;">EXT%:</span>
+            <input type="text" id="inp-extdist" value="20" style="width: 30px;" oninput="updatePreviewFromForm()">
+            <span style="font-size: 9px; color: var(--text-med); margin-left: 4px;">MAX TR:</span>
+            <input type="text" id="inp-traildist" value="1.10" style="width: 36px;" oninput="updatePreviewFromForm()">
+            <span style="font-size: 9px; color: var(--text-med); margin-left: 4px;">RELVOL:</span>
+            <input type="text" id="inp-atrmult" value="1.25" style="width: 36px;" oninput="updatePreviewFromForm()">
           </div>
 
           <!-- Row F: % TF Progress Delay vs TF Close -->
@@ -508,6 +513,10 @@
     let currentDir = 'BOTH';
     let lotMode = 'FIXED';
     let isTrailOn = true;
+    let beMode = 'PROXIMITY';
+    let beProfitMult = 1.5;
+    let beDistPct = 20;
+    let extDistPct = 20;
     let isContinuation = false;
     let isDelayClose = false;
     let sigEng = true;
@@ -743,7 +752,10 @@
           </div>
           <div style="border-top: 1px dashed var(--border-soft); padding-top: 4px; margin-top: 4px;">
             🛡️ <strong class="hl-gold">Auto Trail EWMA Engine</strong>: AKTIF (ON)<br>
-            • <strong class="hl-cyan">BE Trigger (BE%)</strong>: Sisa Target &le; <span class="hl-cyan">${bePctStr}%</span> &rarr; Kunci BE<br>
+            ${(r.beMode === 'PROFIT') ? 
+              `• <strong class="hl-cyan">BE Trigger (Profit)</strong>: Gain &ge; <span class="hl-cyan">${r.beProfitMult || '1.5'}x TR</span> &rarr; Kunci BE<br>` :
+              `• <strong class="hl-cyan">BE Trigger (Proximity)</strong>: Sisa Target &le; <span class="hl-cyan">${bePctStr}%</span> &rarr; Kunci BE<br>`
+            }
             • <strong class="hl-bull">TP Extend Dist (EXT%)</strong>: Sisa Target &le; <span class="hl-cyan">${extPctStr}%</span><br>
             • <strong class="hl-gold">Max Dist TR (D)</strong>: &le; ${r.trailDist || '1.10'}TR | <strong class="hl-gold">RelVol</strong>: &ge; <span class="hl-gold">${r.atrMult}x</span><br>
             • <strong class="hl-text">Trail SL Lock (Cycle 2+)</strong>: Kunci ke Prev TP
@@ -1171,6 +1183,30 @@
       updatePreviewFromForm();
     }
 
+    function toggleBeMode() {
+      beMode = (beMode === 'PROXIMITY') ? 'PROFIT' : 'PROXIMITY';
+      refreshBeModeButton();
+      updatePreviewFromForm();
+    }
+
+    function refreshBeModeButton() {
+      const btn = document.getElementById('btn-bemode');
+      const lbl = document.getElementById('lbl-bedist');
+      const inp = document.getElementById('inp-bedist');
+      if (!btn) return;
+      if (beMode === 'PROFIT') {
+        btn.innerText = 'BE: PROF';
+        btn.className = 'btn-toggle active-buy';
+        if (lbl) lbl.innerText = 'xTR:';
+        if (inp) inp.value = beProfitMult || '1.5';
+      } else {
+        btn.innerText = 'BE: PROX';
+        btn.className = 'btn-toggle active-both';
+        if (lbl) lbl.innerText = 'BE%:';
+        if (inp) inp.value = beDistPct || '20';
+      }
+    }
+
     function toggleDelayMode() {
       isDelayClose = !isDelayClose;
       const btn = document.getElementById('btn-delaymode');
@@ -1258,6 +1294,11 @@
       btnTrail.innerText = isTrailOn ? 'ON' : 'OFF';
       btnTrail.className = isTrailOn ? 'btn-toggle active-both' : 'btn-toggle';
 
+      beMode = r.beMode || 'PROXIMITY';
+      beProfitMult = r.beProfitMult || 1.5;
+      beDistPct = r.bePct || 20;
+      refreshBeModeButton();
+
       slMode = r.slMode || 'ATR_PCT';
       slVal = r.slVal !== undefined ? r.slVal : 50.0;
       slTargetBuy = r.slTargetBuy || '';
@@ -1342,6 +1383,11 @@
       btnTrail.innerText = 'ON';
       btnTrail.className = 'btn-toggle active-both';
 
+      beMode = 'PROXIMITY';
+      beProfitMult = 1.5;
+      beDistPct = 20;
+      refreshBeModeButton();
+
       slMode = 'ATR_PCT';
       slVal = 50.0;
       slTargetBuy = '';
@@ -1400,6 +1446,10 @@
         tpTargetBuy: tpTgtBInput,
         tpTargetSell: tpTgtSInput,
         trailOn: isTrailOn,
+        beMode: beMode,
+        beProfitMult: (beMode === 'PROFIT') ? (parseFloat(document.getElementById('inp-bedist')?.value) || 1.5) : 1.5,
+        bePct: (beMode === 'PROXIMITY') ? (parseFloat(document.getElementById('inp-bedist')?.value) || 20) : 20,
+        extPct: parseFloat(document.getElementById('inp-extdist')?.value) || 20,
         trailDist: trailDist,
         atrMult: atrMult,
         delayClose: isDelayClose,

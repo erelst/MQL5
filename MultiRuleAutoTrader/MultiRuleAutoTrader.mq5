@@ -84,6 +84,8 @@ struct AutoTraderRule
    double               atr_multiplier;    // Relative Volatility Threshold (default 1.60)
    double               trail_be_rem_dist_pct; // Sisa jarak ke target TP untuk BE (default 0.20)
    double               trail_ext_rem_dist_pct;// Sisa jarak ke target TP untuk TP Extend (default 0.20)
+   ENUM_TRAIL_BE_MODE   be_mode;              // BE Mode: TRAIL_BE_PROXIMITY or TRAIL_BE_PROFIT
+   double               trail_be_profit_mult; // Multiplier EWMA TR untuk BE Profit (default 1.5)
    string               bull_price_filter; // e.g. "< 1.0850", "<= 1.0820", "4040-4078", "ALL"
    string               bear_price_filter; // e.g. "> 1.0900", ">= 1.0910", "4040-4078", "ALL"
    int                  max_orders;        // 1 = 1x open then paused, 0/-1 = Unlimited
@@ -131,6 +133,10 @@ struct SPositionTracking
    double   atr_multiplier;
    double   trail_be_rem_dist_pct; // Remaining target ratio for BE lock (default 0.20)
    double   trail_ext_rem_dist_pct;// Remaining target ratio for TP Extend (default 0.20)
+   ENUM_TRAIL_BE_MODE be_mode;        // Trail BE Mode (Proximity vs Profit)
+   double   trail_be_profit_mult;  // Multiplier EWMA TR untuk BE Profit (default 1.5)
+   double   initial_ewma_tr;       // Snapshot EWMA TR saat order dibuka / tracking dimulai
+   double   initial_sl_dist;       // Snapshot jarak SL awal untuk fallback jika TP=0
    bool     be_applied;       // Track if BE has already been locked
    bool     active;
 };
@@ -164,6 +170,7 @@ input ENUM_TP_MODE         InpDefaultTPMode    = TP_MODE_RR;      // Default Tak
 input group "=== AUTO TRAIL SL & TP (EWMA TR ENGINE) ==="
 input bool                 InpEnableTrail      = true;           // Default Enable Trail SL & TP
 input ENUM_TRAIL_BE_MODE   InpTrailBEMode      = TRAIL_BE_PROXIMITY; // Default Trail BE Mode
+input double               InpTrailBEProfitMult= 1.5;            // Default Trail BE Profit Multiplier (x EWMA TR)
 input double               InpTrailBERemDistPct= 0.20;           // Default Trail BE Remaining TP Distance Ratio (0.20 = 20%)
 input double               InpTrailExtRemDistPct= 0.20;          // Default TP Extension Remaining TP Distance Ratio (0.20 = 20%)
 input double               InpMaxDistATR       = 1.10;           // Default Max Proximity to TP (in EWMA TR units)
@@ -242,6 +249,8 @@ double               g_form_trail_dist  = 1.10; // Max Proximity in EWMA TR unit
 double               g_form_atr_mult    = 1.25; // RelVol Threshold
 double               g_form_be_dist_pct = 20.0; // Sisa Jarak TP % untuk BE (default 20%)
 double               g_form_ext_dist_pct= 20.0; // Sisa Jarak TP % untuk TP Extend (default 20%)
+ENUM_TRAIL_BE_MODE   g_form_be_mode     = TRAIL_BE_PROXIMITY;
+double               g_form_be_profit_mult = 1.5; // Multiplier EWMA TR untuk BE Profit
 bool                 g_form_m1_fallback = true; // M1 fallback for M5 timeframe rules
 int                  g_form_max_orders  = 1;
 int                  g_form_entry_mult  = 1;
@@ -278,7 +287,7 @@ int  CompareRules(int a, int b);
 void SaveStateToFile();
 void LoadStateFromFile();
 void ProcessAutoTrailSLTP();
-void RegisterPositionTracking(ulong ticket, string sym, ENUM_TIMEFRAMES tf, double atr100, double open_p, double tp_p, double trail_dist, double atr_mult, double be_rem_dist_pct, double ext_rem_dist_pct);
+void RegisterPositionTracking(ulong ticket, string sym, ENUM_TIMEFRAMES tf, double atr100, double open_p, double tp_p, double trail_dist, double atr_mult, double be_rem_dist_pct, double ext_rem_dist_pct, ENUM_TRAIL_BE_MODE be_mode = TRAIL_BE_PROXIMITY, double be_profit_mult = 1.5);
 ulong ResolvePositionTicket(ulong order_ticket, ulong deal_ticket, string sym);
 void AdoptOpenEAPositions();
 string FindExactOrMarketWatchSymbol(string input_sym);
@@ -1122,6 +1131,8 @@ void AdoptOpenEAPositions()
       double atr_mult   = InpRelVolThreshold;
       double be_rem_pct = InpTrailBERemDistPct;
       double ext_rem_pct= InpTrailExtRemDistPct;
+      ENUM_TRAIL_BE_MODE be_mode = InpTrailBEMode;
+      double be_profit_mult      = InpTrailBEProfitMult;
       bool trail_enabled = true;
       
       bool found_rule = false;
@@ -1136,6 +1147,8 @@ void AdoptOpenEAPositions()
                adopted_tf    = g_rules[r].timeframe;
                trail_dist    = g_rules[r].trail_max_dist;
                atr_mult      = g_rules[r].atr_multiplier;
+               be_mode       = g_rules[r].be_mode;
+               be_profit_mult= (g_rules[r].trail_be_profit_mult > 0) ? g_rules[r].trail_be_profit_mult : InpTrailBEProfitMult;
                be_rem_pct    = g_rules[r].trail_be_rem_dist_pct;
                ext_rem_pct   = g_rules[r].trail_ext_rem_dist_pct;
                trail_enabled = g_rules[r].enable_trail;
@@ -1155,19 +1168,30 @@ void AdoptOpenEAPositions()
       if(!trail_enabled) continue;
       
       double atr100 = CalculateATR100(sym, AtrBaseTF(adopted_tf), InpATRPeriod);
-      RegisterPositionTracking(tkt, sym, adopted_tf, atr100, open_p, tp_p, trail_dist, atr_mult, be_rem_pct, ext_rem_pct);
-      PrintFormat("[AUTO-ADOPT] Position #%I64u on %s (Magic: %I64u) adopted by Auto Trail (TF: %s | BE Rem: %.0f%% | EXT Rem: %.0f%% | D: %.1f | RV: %.2f)",
-                  tkt, sym, (ulong)m_position.Magic(), EnumToString(adopted_tf), be_rem_pct * 100.0, ext_rem_pct * 100.0, trail_dist, atr_mult);
+      RegisterPositionTracking(tkt, sym, adopted_tf, atr100, open_p, tp_p, trail_dist, atr_mult, be_rem_pct, ext_rem_pct, be_mode, be_profit_mult);
+      PrintFormat("[AUTO-ADOPT] Position #%I64u on %s (Magic: %I64u) adopted by Auto Trail (TF: %s | BE Mode: %s | BE Rem: %.0f%% | EXT Rem: %.0f%% | D: %.1f | RV: %.2f)",
+                  tkt, sym, (ulong)m_position.Magic(), EnumToString(adopted_tf), (be_mode == TRAIL_BE_PROFIT ? "PROFIT" : "PROXIMITY"), be_rem_pct * 100.0, ext_rem_pct * 100.0, trail_dist, atr_mult);
    }
 }
 
 //+------------------------------------------------------------------+
 //| POSITION TRACKING MANAGEMENT (AUTO TRAIL SL & TRAIL TP)          |
 //+------------------------------------------------------------------+
-void RegisterPositionTracking(ulong ticket, string sym, ENUM_TIMEFRAMES tf, double atr100, double open_p, double tp_p, double trail_dist, double atr_mult, double be_rem_dist_pct, double ext_rem_dist_pct)
+void RegisterPositionTracking(ulong ticket, string sym, ENUM_TIMEFRAMES tf, double atr100, double open_p, double tp_p, double trail_dist, double atr_mult, double be_rem_dist_pct, double ext_rem_dist_pct, ENUM_TRAIL_BE_MODE be_mode = TRAIL_BE_PROXIMITY, double be_profit_mult = 1.5)
 {
    double rem_pct = (be_rem_dist_pct > 0) ? (be_rem_dist_pct > 1.0 ? be_rem_dist_pct / 100.0 : be_rem_dist_pct) : InpTrailBERemDistPct;
    double ext_pct = (ext_rem_dist_pct > 0) ? (ext_rem_dist_pct > 1.0 ? ext_rem_dist_pct / 100.0 : ext_rem_dist_pct) : InpTrailExtRemDistPct;
+   double init_ewma = GetEWMA_TR(sym, AtrBaseTF(tf), InpEWMABars, InpEWMALambda);
+   if(init_ewma <= 0) init_ewma = atr100;
+   if(init_ewma <= 0) init_ewma = SymbolInfoDouble(sym, SYMBOL_POINT) * 10;
+   
+   double init_sl_dist = 0.0;
+   if(m_position.SelectByTicket(ticket))
+   {
+      double cur_pos_sl = m_position.StopLoss();
+      if(cur_pos_sl > 0) init_sl_dist = MathAbs(open_p - cur_pos_sl);
+   }
+
    int size = ArraySize(g_tracking_list);
    for(int i = 0; i < size; i++)
    {
@@ -1183,6 +1207,10 @@ void RegisterPositionTracking(ulong ticket, string sym, ENUM_TIMEFRAMES tf, doub
          g_tracking_list[i].atr_multiplier    = (atr_mult > 0)   ? atr_mult   : InpRelVolThreshold;
          g_tracking_list[i].trail_be_rem_dist_pct  = rem_pct;
          g_tracking_list[i].trail_ext_rem_dist_pct = ext_pct;
+         g_tracking_list[i].be_mode           = be_mode;
+         g_tracking_list[i].trail_be_profit_mult = (be_profit_mult > 0) ? be_profit_mult : 1.5;
+         g_tracking_list[i].initial_ewma_tr   = init_ewma;
+         if(init_sl_dist > 0) g_tracking_list[i].initial_sl_dist = init_sl_dist;
          g_tracking_list[i].be_applied        = false;
          g_tracking_list[i].active            = true;
          return;
@@ -1201,6 +1229,10 @@ void RegisterPositionTracking(ulong ticket, string sym, ENUM_TIMEFRAMES tf, doub
    g_tracking_list[size].atr_multiplier    = (atr_mult > 0)   ? atr_mult   : InpRelVolThreshold;
    g_tracking_list[size].trail_be_rem_dist_pct  = rem_pct;
    g_tracking_list[size].trail_ext_rem_dist_pct = ext_pct;
+   g_tracking_list[size].be_mode           = be_mode;
+   g_tracking_list[size].trail_be_profit_mult = (be_profit_mult > 0) ? be_profit_mult : 1.5;
+   g_tracking_list[size].initial_ewma_tr   = init_ewma;
+   g_tracking_list[size].initial_sl_dist   = init_sl_dist;
    g_tracking_list[size].be_applied        = false;
    g_tracking_list[size].active            = true;
 }
@@ -1261,22 +1293,43 @@ void ProcessAutoTrailSLTP()
       if(atr_ref <= 0) atr_ref = ewma_tr;
       
       // ===================================================================
-      // 1. TRAIL BE (BREAK-EVEN): MURNI BERBASIS SISA JARAK TARGET TP
+      // 1. TRAIL BE (BREAK-EVEN): BERBASIS PROXIMITY ATAU PROFIT (DENGAN SNAPSHOT)
       // ===================================================================
       bool trigger_be = false;
       if(!g_tracking_list[i].be_applied && g_tracking_list[i].trail_cycle == 0)
       {
-         if(InpTrailBEMode == TRAIL_BE_PROFIT)
+         ENUM_TRAIL_BE_MODE be_mode = g_tracking_list[i].be_mode;
+         double base_target_dist = g_tracking_list[i].initial_tp_dist;
+         if(base_target_dist <= 0 && cur_tp > 0) base_target_dist = MathAbs(cur_tp - open_p);
+
+         if(be_mode == TRAIL_BE_PROFIT)
          {
-            // Opsi 2: Running profit >= 1.5x EWMA TR dari open
-            if(ptype == POSITION_TYPE_BUY  && (bid - open_p) >= (1.5 * ewma_tr)) trigger_be = true;
-            if(ptype == POSITION_TYPE_SELL && (open_p - ask) >= (1.5 * ewma_tr)) trigger_be = true;
+            // Opsi 2: Running profit >= Multiplier * Snapshot EWMA TR
+            double be_tr = (g_tracking_list[i].initial_ewma_tr > 0) ? g_tracking_list[i].initial_ewma_tr : ewma_tr;
+            double mult  = (g_tracking_list[i].trail_be_profit_mult > 0) ? g_tracking_list[i].trail_be_profit_mult : InpTrailBEProfitMult;
+            double req_gain = mult * be_tr;
+            
+            // ponytail: jika ada target TP awal dan TP relatif dekat, batasi req_gain agar tidak melebihi 75% jarak TP
+            if(base_target_dist > 0 && req_gain > (base_target_dist * 0.75))
+               req_gain = base_target_dist * 0.75;
+               
+            if(ptype == POSITION_TYPE_BUY  && (bid - open_p) >= req_gain && bid > (open_p + spread)) trigger_be = true;
+            if(ptype == POSITION_TYPE_SELL && (open_p - ask) >= req_gain && ask < (open_p - spread)) trigger_be = true;
          }
          else
          {
             // Opsi 1 (Default): Sisa jarak ke TP <= persentase target awal & posisi sudah profit
-            double base_target_dist = g_tracking_list[i].initial_tp_dist;
-            if(base_target_dist <= 0) base_target_dist = MathAbs(cur_tp - open_p);
+            // ponytail: fallback jika TP=0 (manual TP), gunakan initial_sl_dist atau 1.5x snapshot TR
+            if(base_target_dist <= 0)
+            {
+               if(g_tracking_list[i].initial_sl_dist > 0)
+                  base_target_dist = g_tracking_list[i].initial_sl_dist;
+               else
+               {
+                  double be_tr = (g_tracking_list[i].initial_ewma_tr > 0) ? g_tracking_list[i].initial_ewma_tr : ewma_tr;
+                  base_target_dist = 1.5 * be_tr;
+               }
+            }
             
             if(base_target_dist > 0)
             {
@@ -1285,14 +1338,16 @@ void ProcessAutoTrailSLTP()
                double min_profit_req  = base_target_dist * (1.0 - be_pct);
                if(ptype == POSITION_TYPE_BUY)
                {
-                  double rem_dist = cur_tp - bid;
+                  double eval_tp = (cur_tp > 0) ? cur_tp : (open_p + base_target_dist);
+                  double rem_dist = eval_tp - bid;
                   double cur_gain = bid - open_p;
                   if(rem_dist <= max_rem_allowed && cur_gain >= min_profit_req && bid > (open_p + spread))
                      trigger_be = true;
                }
                else if(ptype == POSITION_TYPE_SELL)
                {
-                  double rem_dist = ask - cur_tp;
+                  double eval_tp = (cur_tp > 0) ? cur_tp : (open_p - base_target_dist);
+                  double rem_dist = ask - eval_tp;
                   double cur_gain = open_p - ask;
                   if(rem_dist <= max_rem_allowed && cur_gain >= min_profit_req && ask < (open_p - spread))
                      trigger_be = true;
@@ -2128,17 +2183,23 @@ void CreateDashboardUI()
    color trail_mode_clr = g_form_trail_on ? CLR_GOLD_NEON : CLR_TEXT_MED;
    CreateButton("BTN_TOGGLE_TRAIL", root_x + 95, row_f_y, 40, 20, trail_mode_str, CLR_CANVAS_BG, trail_mode_clr, CLR_BORDER_HARD);
    
-   CreateLabel("LBL_BE_DIST", root_x + 138, row_f_y + 3, "BE%:", CLR_TEXT_MED, 7, true);
-   CreateEdit("INP_TRAIL_BE_DIST", root_x + 165, row_f_y, 30, 20, IntegerToString((int)MathRound(g_form_be_dist_pct)), CLR_CANVAS_BG, CLR_GOLD_NEON);
+   string be_mode_btn = (g_form_be_mode == TRAIL_BE_PROFIT) ? "BE: PROF" : "BE: PROX";
+   color  be_mode_clr = (g_form_be_mode == TRAIL_BE_PROFIT) ? CLR_GOLD_NEON : CLR_CYAN_NEON;
+   CreateButton("BTN_TOGGLE_BE_MODE", root_x + 140, row_f_y, 62, 20, be_mode_btn, CLR_CANVAS_BG, be_mode_clr, CLR_BORDER_HARD);
    
-   CreateLabel("LBL_EXT_DIST", root_x + 202, row_f_y + 3, "EXT%:", CLR_TEXT_MED, 7, true);
-   CreateEdit("INP_TRAIL_EXT_DIST", root_x + 235, row_f_y, 30, 20, IntegerToString((int)MathRound(g_form_ext_dist_pct)), CLR_CANVAS_BG, CLR_GOLD_NEON);
+   string be_lbl_str = (g_form_be_mode == TRAIL_BE_PROFIT) ? "xTR:" : "BE%:";
+   string be_val_str = (g_form_be_mode == TRAIL_BE_PROFIT) ? DoubleToString(g_form_be_profit_mult, 1) : IntegerToString((int)MathRound(g_form_be_dist_pct));
+   CreateLabel("LBL_BE_DIST", root_x + 206, row_f_y + 3, be_lbl_str, CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_TRAIL_BE_DIST", root_x + 232, row_f_y, 34, 20, be_val_str, CLR_CANVAS_BG, be_mode_clr);
    
-   CreateLabel("LBL_TRAIL_DIST", root_x + 273, row_f_y + 3, "MAX TR:", CLR_TEXT_MED, 7, true);
-   CreateEdit("INP_TRAIL_DIST", root_x + 323, row_f_y, 38, 20, DoubleToString(g_form_trail_dist, 1), CLR_CANVAS_BG, CLR_GOLD_NEON);
+   CreateLabel("LBL_EXT_DIST", root_x + 270, row_f_y + 3, "EXT%:", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_TRAIL_EXT_DIST", root_x + 302, row_f_y, 30, 20, IntegerToString((int)MathRound(g_form_ext_dist_pct)), CLR_CANVAS_BG, CLR_GOLD_NEON);
    
-   CreateLabel("LBL_ATR_MULT_LBL", root_x + 368, row_f_y + 3, "RELVOL:", CLR_TEXT_MED, 7, true);
-   CreateEdit("INP_ATR_MULT", root_x + 420, row_f_y, 48, 20, FormatFloatClean(g_form_atr_mult, 2), CLR_CANVAS_BG, CLR_CYAN_NEON);
+   CreateLabel("LBL_TRAIL_DIST", root_x + 338, row_f_y + 3, "MAX TR:", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_TRAIL_DIST", root_x + 385, row_f_y, 35, 20, DoubleToString(g_form_trail_dist, 1), CLR_CANVAS_BG, CLR_GOLD_NEON);
+   
+   CreateLabel("LBL_ATR_MULT_LBL", root_x + 425, row_f_y + 3, "RELVOL:", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_ATR_MULT", root_x + 472, row_f_y, 45, 20, FormatFloatClean(g_form_atr_mult, 2), CLR_CANVAS_BG, CLR_CYAN_NEON);
    
    // Row G: % TF Progress Delay vs TF Close (y = upper_y + 168)
    int row_g_y = upper_y + 168;
@@ -2276,6 +2337,8 @@ void UpdatePreviewTerminalBox()
    bool   prev_stoch = g_form_sig_stoch;
    double prev_be_pct = g_form_be_dist_pct;
    double prev_ext_pct= g_form_ext_dist_pct;
+   ENUM_TRAIL_BE_MODE prev_be_mode      = g_form_be_mode;
+   double       prev_be_profit_mult     = g_form_be_profit_mult;
    ENUM_SL_MODE prev_sl_mode        = g_form_sl_mode;
    double       prev_sl_val         = g_form_sl_val;
    string       prev_sl_target_buy  = g_form_sl_target_buy;
@@ -2309,6 +2372,8 @@ void UpdatePreviewTerminalBox()
       prev_atr_m = g_rules[idx].atr_multiplier;
       prev_be_pct= g_rules[idx].trail_be_rem_dist_pct * 100.0;
       prev_ext_pct= g_rules[idx].trail_ext_rem_dist_pct * 100.0;
+      prev_be_mode        = g_rules[idx].be_mode;
+      prev_be_profit_mult = (g_rules[idx].trail_be_profit_mult > 0) ? g_rules[idx].trail_be_profit_mult : 1.5;
       prev_mult  = g_rules[idx].entry_multiplier;
       prev_mtp   = g_rules[idx].multi_tp;
       prev_sm    = (g_rules[idx].signal_mode == SIGNAL_MODE_ANY) ? "ANY (OR)" : "COMBO (AND)";
@@ -2394,7 +2459,11 @@ void UpdatePreviewTerminalBox()
    if(prev_trail)
    {
       string l6 = "Auto Trail EWMA Engine: AKTIF (ON)";
-      string l7 = StringFormat("• BE Trigger (BE%%): Sisa Target <= %.0f%% -> Kunci BE", prev_be_pct);
+      string l7 = "";
+      if(prev_be_mode == TRAIL_BE_PROFIT)
+         l7 = StringFormat("• BE Trigger (Profit): Gain >= %.1fx TR -> Kunci BE", prev_be_profit_mult);
+      else
+         l7 = StringFormat("• BE Trigger (Proximity): Sisa Target <= %.0f%% -> Kunci BE", prev_be_pct);
       string l8 = StringFormat("• TP Extend Dist (EXT%%): Sisa Target <= %.0f%%", prev_ext_pct);
       string l9 = StringFormat("• Max Dist TR (D): <= %.1f TR | RelVol: >= %sx", prev_dist, FormatFloatClean(prev_atr_m, 2));
       string l10= "• Trail SL Lock: Kunci ke Prev TP pada siklus extend berikutnya";
@@ -2574,7 +2643,7 @@ void SaveStateToFile()
    if(handle != INVALID_HANDLE)
    {
       FileWriteInteger(handle, g_master_power_enabled ? 1 : 0);
-      FileWriteInteger(handle, 9); // v9 = v8 plus tp_mode, tp_target_buy, tp_target_sell
+      FileWriteInteger(handle, 10); // v10 = v9 plus be_mode and trail_be_profit_mult
       
       int total_rules = ArraySize(g_rules);
       FileWriteInteger(handle, total_rules);
@@ -2642,6 +2711,10 @@ void SaveStateToFile()
          int tps_len = StringLen(g_rules[i].tp_target_sell);
          FileWriteInteger(handle, tps_len);
          if(tps_len > 0) FileWriteString(handle, g_rules[i].tp_target_sell, tps_len);
+
+         // V10 additions per rule
+         FileWriteInteger(handle, (int)g_rules[i].be_mode);
+         FileWriteDouble(handle, g_rules[i].trail_be_profit_mult);
       }
 
       // 3. Persistent Add/Edit form state (so re-attach keeps last typed values)
@@ -2707,6 +2780,10 @@ void SaveStateToFile()
       FileWriteInteger(handle, f_tps_len);
       if(f_tps_len > 0) FileWriteString(handle, g_form_tp_target_sell, f_tps_len);
 
+      // V10 additions for form state
+      FileWriteInteger(handle, (int)g_form_be_mode);
+      FileWriteDouble(handle, g_form_be_profit_mult);
+
       FileClose(handle);
    }
 }
@@ -2750,6 +2827,8 @@ void LoadStateFromFile()
       g_rules[0].tp_mode           = InpDefaultTPMode;
       g_rules[0].tp_target_buy     = "";
       g_rules[0].tp_target_sell    = "";
+      g_rules[0].be_mode           = InpTrailBEMode;
+      g_rules[0].trail_be_profit_mult = InpTrailBEProfitMult;
       g_rules[0].bull_bound_entered_time = 0;
       g_rules[0].bear_bound_entered_time = 0;
       g_rules[0].bull_bound_exit_time    = 0;
@@ -2810,7 +2889,7 @@ void LoadStateFromFile()
          g_rules[i].orders_opened_count = FileReadInteger(handle);
          g_rules[i].active            = (FileReadInteger(handle) == 1);
          
-         if(state_ver >= 9)
+         if(state_ver >= 10)
          {
             g_rules[i].sig_engulfing = (FileReadInteger(handle) == 1);
             g_rules[i].sig_hammer_ss = (FileReadInteger(handle) == 1);
@@ -2835,6 +2914,36 @@ void LoadStateFromFile()
             int tps_len = FileReadInteger(handle);
             if(tps_len > 0) g_rules[i].tp_target_sell = FileReadString(handle, tps_len);
             else g_rules[i].tp_target_sell = "";
+            g_rules[i].be_mode       = (ENUM_TRAIL_BE_MODE)FileReadInteger(handle);
+            g_rules[i].trail_be_profit_mult = FileReadDouble(handle);
+         }
+         else if(state_ver >= 9)
+         {
+            g_rules[i].sig_engulfing = (FileReadInteger(handle) == 1);
+            g_rules[i].sig_hammer_ss = (FileReadInteger(handle) == 1);
+            g_rules[i].sig_stoch_ha  = (FileReadInteger(handle) == 1);
+            g_rules[i].signal_mode   = (ENUM_SIGNAL_MODE)FileReadInteger(handle);
+            g_rules[i].trail_be_rem_dist_pct = FileReadDouble(handle);
+            g_rules[i].allow_m1_fallback = (FileReadInteger(handle) == 1);
+            g_rules[i].continuation_mode = (FileReadInteger(handle) == 1);
+            g_rules[i].trail_ext_rem_dist_pct = FileReadDouble(handle);
+            g_rules[i].sl_mode       = (ENUM_SL_MODE)FileReadInteger(handle);
+            g_rules[i].sl_value      = FileReadDouble(handle);
+            int stb_len = FileReadInteger(handle);
+            if(stb_len > 0) g_rules[i].sl_target_buy = FileReadString(handle, stb_len);
+            else g_rules[i].sl_target_buy = "";
+            int sts_len = FileReadInteger(handle);
+            if(sts_len > 0) g_rules[i].sl_target_sell = FileReadString(handle, sts_len);
+            else g_rules[i].sl_target_sell = "";
+            g_rules[i].tp_mode       = (ENUM_TP_MODE)FileReadInteger(handle);
+            int tpb_len = FileReadInteger(handle);
+            if(tpb_len > 0) g_rules[i].tp_target_buy = FileReadString(handle, tpb_len);
+            else g_rules[i].tp_target_buy = "";
+            int tps_len = FileReadInteger(handle);
+            if(tps_len > 0) g_rules[i].tp_target_sell = FileReadString(handle, tps_len);
+            else g_rules[i].tp_target_sell = "";
+            g_rules[i].be_mode       = InpTrailBEMode;
+            g_rules[i].trail_be_profit_mult = InpTrailBEProfitMult;
          }
          else if(state_ver >= 8)
          {
@@ -2857,6 +2966,8 @@ void LoadStateFromFile()
             g_rules[i].tp_mode       = InpDefaultTPMode;
             g_rules[i].tp_target_buy = "";
             g_rules[i].tp_target_sell= "";
+            g_rules[i].be_mode       = InpTrailBEMode;
+            g_rules[i].trail_be_profit_mult = InpTrailBEProfitMult;
          }
          else if(state_ver >= 7)
          {
@@ -2872,6 +2983,8 @@ void LoadStateFromFile()
             g_rules[i].sl_value      = InpDefaultSLVal;
             g_rules[i].sl_target_buy = "";
             g_rules[i].sl_target_sell= "";
+            g_rules[i].be_mode       = InpTrailBEMode;
+            g_rules[i].trail_be_profit_mult = InpTrailBEProfitMult;
          }
          else if(state_ver >= 6)
          {
@@ -2883,6 +2996,8 @@ void LoadStateFromFile()
             g_rules[i].allow_m1_fallback = (FileReadInteger(handle) == 1);
             g_rules[i].continuation_mode = (FileReadInteger(handle) == 1);
             g_rules[i].trail_ext_rem_dist_pct = InpTrailExtRemDistPct;
+            g_rules[i].be_mode       = InpTrailBEMode;
+            g_rules[i].trail_be_profit_mult = InpTrailBEProfitMult;
          }
          else if(state_ver >= 5)
          {
@@ -2996,6 +3111,17 @@ void LoadStateFromFile()
                   int f_tps_len  = FileReadInteger(handle);
                   if(f_tps_len > 0) g_form_tp_target_sell = FileReadString(handle, f_tps_len);
                   else g_form_tp_target_sell = "";
+                  
+                  if(state_ver >= 10 && FileIsEnding(handle) == false)
+                  {
+                     g_form_be_mode        = (ENUM_TRAIL_BE_MODE)FileReadInteger(handle);
+                     g_form_be_profit_mult = FileReadDouble(handle);
+                  }
+                  else
+                  {
+                     g_form_be_mode        = InpTrailBEMode;
+                     g_form_be_profit_mult = InpTrailBEProfitMult;
+                  }
                }
             }
          }
@@ -3129,8 +3255,15 @@ void CaptureFormInputs()
    
    if(ObjectFind(0, g_prefix + "INP_TRAIL_BE_DIST") >= 0)
    {
-      double cur_be_dist = ParseDoubleClean(ObjectGetString(0, g_prefix + "INP_TRAIL_BE_DIST", OBJPROP_TEXT));
-      if(cur_be_dist > 0 && cur_be_dist <= 100) g_form_be_dist_pct = cur_be_dist;
+      double cur_be_val = ParseDoubleClean(ObjectGetString(0, g_prefix + "INP_TRAIL_BE_DIST", OBJPROP_TEXT));
+      if(g_form_be_mode == TRAIL_BE_PROFIT)
+      {
+         if(cur_be_val > 0) g_form_be_profit_mult = cur_be_val;
+      }
+      else
+      {
+         if(cur_be_val > 0 && cur_be_val <= 100) g_form_be_dist_pct = cur_be_val;
+      }
    }
    if(ObjectFind(0, g_prefix + "INP_TRAIL_EXT_DIST") >= 0)
    {
@@ -3362,6 +3495,13 @@ void OnChartEvent(const int id,
          CreateDashboardUI();
          return;
       }
+      else if(sparam == g_prefix + "BTN_TOGGLE_BE_MODE")
+      {
+         CaptureFormInputs();
+         g_form_be_mode = (g_form_be_mode == TRAIL_BE_PROXIMITY) ? TRAIL_BE_PROFIT : TRAIL_BE_PROXIMITY;
+         CreateDashboardUI();
+         return;
+      }
       else if(sparam == g_prefix + "BTN_CANCEL_EDIT")
       {
          g_editing_rule_idx = -1;
@@ -3381,6 +3521,8 @@ void OnChartEvent(const int id,
          g_form_atr_mult   = InpRelVolThreshold;
          g_form_be_dist_pct= 20.0;
          g_form_ext_dist_pct= 20.0;
+         g_form_be_mode    = InpTrailBEMode;
+         g_form_be_profit_mult = InpTrailBEProfitMult;
          g_form_m1_fallback= true;
          g_form_max_orders = InpMaxOrders;
          g_form_entry_mult = InpEntryMultiplier;
@@ -3612,6 +3754,8 @@ void OnChartEvent(const int id,
          g_rules[target_idx].atr_multiplier      = atr_mult;
          g_rules[target_idx].trail_be_rem_dist_pct = be_dist_val / 100.0;
          g_rules[target_idx].trail_ext_rem_dist_pct = ext_dist_val / 100.0;
+         g_rules[target_idx].be_mode             = g_form_be_mode;
+         g_rules[target_idx].trail_be_profit_mult= g_form_be_profit_mult;
          g_rules[target_idx].allow_m1_fallback   = g_form_m1_fallback;
          g_rules[target_idx].bull_price_filter   = b_filter;
          g_rules[target_idx].bear_price_filter   = s_filter;
@@ -3684,6 +3828,8 @@ void OnChartEvent(const int id,
             g_form_atr_mult     = g_rules[i].atr_multiplier;
             g_form_be_dist_pct  = (g_rules[i].trail_be_rem_dist_pct > 0) ? g_rules[i].trail_be_rem_dist_pct * 100.0 : 20.0;
             g_form_ext_dist_pct = (g_rules[i].trail_ext_rem_dist_pct > 0) ? g_rules[i].trail_ext_rem_dist_pct * 100.0 : 20.0;
+            g_form_be_mode      = g_rules[i].be_mode;
+            g_form_be_profit_mult = (g_rules[i].trail_be_profit_mult > 0) ? g_rules[i].trail_be_profit_mult : InpTrailBEProfitMult;
             g_form_m1_fallback  = g_rules[i].allow_m1_fallback;
             g_form_entry_mult   = g_rules[i].entry_multiplier;
             g_form_multi_tp    = g_rules[i].multi_tp;
@@ -4123,7 +4269,7 @@ void OnTick()
                      
                      double atr100 = atr_50 * 2.0;
                      if(g_rules[r].enable_trail)
-                        RegisterPositionTracking(pos_tkt > 0 ? pos_tkt : ord_tkt, sym, tf, atr100, ask, cur_tp, g_rules[r].trail_max_dist, g_rules[r].atr_multiplier, g_rules[r].trail_be_rem_dist_pct, g_rules[r].trail_ext_rem_dist_pct);
+                        RegisterPositionTracking(pos_tkt > 0 ? pos_tkt : ord_tkt, sym, tf, atr100, ask, cur_tp, g_rules[r].trail_max_dist, g_rules[r].atr_multiplier, g_rules[r].trail_be_rem_dist_pct, g_rules[r].trail_ext_rem_dist_pct, g_rules[r].be_mode, g_rules[r].trail_be_profit_mult);
                      
                      string msg = StringFormat("[BUY] %s %s (%s)\nSignal: %s\nEntry: %.5f | SL: %.5f | TP: %.5f\nOrder: #%d (%d/%d) | Lot: %.2f | RR: 1:%.2f",
                                                sym, EnumToString(sig_tf), sig_name,
@@ -4396,7 +4542,7 @@ void OnTick()
                      
                      double atr100 = atr_50 * 2.0;
                      if(g_rules[r].enable_trail)
-                        RegisterPositionTracking(pos_tkt > 0 ? pos_tkt : ord_tkt, sym, tf, atr100, bid, cur_tp, g_rules[r].trail_max_dist, g_rules[r].atr_multiplier, g_rules[r].trail_be_rem_dist_pct, g_rules[r].trail_ext_rem_dist_pct);
+                        RegisterPositionTracking(pos_tkt > 0 ? pos_tkt : ord_tkt, sym, tf, atr100, bid, cur_tp, g_rules[r].trail_max_dist, g_rules[r].atr_multiplier, g_rules[r].trail_be_rem_dist_pct, g_rules[r].trail_ext_rem_dist_pct, g_rules[r].be_mode, g_rules[r].trail_be_profit_mult);
                      
                      string msg = StringFormat("[SELL] %s %s (%s)\nSignal: %s\nEntry: %.5f | SL: %.5f | TP: %.5f\nOrder: #%d (%d/%d) | Lot: %.2f | RR: 1:%.2f",
                                                sym, EnumToString(sig_tf), sig_name,

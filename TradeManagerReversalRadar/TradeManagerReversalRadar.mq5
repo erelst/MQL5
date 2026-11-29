@@ -49,6 +49,8 @@ struct SPositionTracking
    double   atr_multiplier;
    double   trail_be_rem_dist_pct; // Sisa target ratio untuk BE (default 0.20)
    double   trail_ext_rem_dist_pct;// Sisa target ratio untuk TP Extension (default 0.20)
+   double   initial_ewma_tr;       // Snapshot EWMA TR saat order dibuka / tracking dimulai
+   double   initial_sl_dist;       // Snapshot jarak SL awal untuk fallback jika TP=0
    bool     be_applied;            // Track if BE has already been locked
    bool     active;
 };
@@ -1234,6 +1236,17 @@ void RegisterPositionTracking(ulong ticket, string sym, ENUM_TIMEFRAMES tf, doub
 {
    double rem_pct = (be_rem_dist_pct > 0) ? (be_rem_dist_pct > 1.0 ? be_rem_dist_pct / 100.0 : be_rem_dist_pct) : InpTrailBERemDistPct;
    double ext_pct = (ext_rem_dist_pct > 0) ? (ext_rem_dist_pct > 1.0 ? ext_rem_dist_pct / 100.0 : ext_rem_dist_pct) : InpTrailExtRemDistPct;
+   double init_ewma = GetEWMA_TR(sym, AtrBaseTF(tf), InpEWMABars, InpEWMALambda);
+   if(init_ewma <= 0) init_ewma = atr100;
+   if(init_ewma <= 0) init_ewma = SymbolInfoDouble(sym, SYMBOL_POINT) * 10;
+   
+   double init_sl_dist = 0.0;
+   if(m_position.SelectByTicket(ticket))
+   {
+      double cur_pos_sl = m_position.StopLoss();
+      if(cur_pos_sl > 0) init_sl_dist = MathAbs(open_p - cur_pos_sl);
+   }
+
    int size = ArraySize(g_tracking_list);
    for(int i = 0; i < size; i++)
    {
@@ -1249,6 +1262,8 @@ void RegisterPositionTracking(ulong ticket, string sym, ENUM_TIMEFRAMES tf, doub
          g_tracking_list[i].atr_multiplier    = (atr_mult > 0)   ? atr_mult   : InpRelVolThreshold;
          g_tracking_list[i].trail_be_rem_dist_pct  = rem_pct;
          g_tracking_list[i].trail_ext_rem_dist_pct = ext_pct;
+         g_tracking_list[i].initial_ewma_tr   = init_ewma;
+         if(init_sl_dist > 0) g_tracking_list[i].initial_sl_dist = init_sl_dist;
          g_tracking_list[i].be_applied        = false;
          g_tracking_list[i].active            = true;
          return;
@@ -1267,6 +1282,8 @@ void RegisterPositionTracking(ulong ticket, string sym, ENUM_TIMEFRAMES tf, doub
    g_tracking_list[size].atr_multiplier    = (atr_mult > 0)   ? atr_mult   : InpRelVolThreshold;
    g_tracking_list[size].trail_be_rem_dist_pct  = rem_pct;
    g_tracking_list[size].trail_ext_rem_dist_pct = ext_pct;
+   g_tracking_list[size].initial_ewma_tr   = init_ewma;
+   g_tracking_list[size].initial_sl_dist   = init_sl_dist;
    g_tracking_list[size].be_applied        = false;
    g_tracking_list[size].active            = true;
 }
@@ -1334,19 +1351,36 @@ void ProcessAutoTrailSLTP()
       double atr_ref = CalculateATR100(sym, tf, InpDefaultATRPeriod);
       if(atr_ref <= 0) atr_ref = ewma_tr;
       
-      // 1. TRAIL BE (BREAK-EVEN): MURNI BERBASIS SISA JARAK TARGET TP
+      // 1. TRAIL BE (BREAK-EVEN): BERBASIS PROXIMITY ATAU PROFIT (DENGAN SNAPSHOT)
       bool trigger_be = false;
       if(!g_tracking_list[i].be_applied && g_tracking_list[i].trail_cycle == 0)
       {
+         double base_target_dist = g_tracking_list[i].initial_tp_dist;
+         if(base_target_dist <= 0 && cur_tp > 0) base_target_dist = MathAbs(cur_tp - open_p);
+
          if(InpTrailBEMode == TRAIL_BE_PROFIT)
          {
-            if(ptype == POSITION_TYPE_BUY  && (bid - open_p) >= (1.5 * ewma_tr)) trigger_be = true;
-            if(ptype == POSITION_TYPE_SELL && (open_p - ask) >= (1.5 * ewma_tr)) trigger_be = true;
+            double be_tr = (g_tracking_list[i].initial_ewma_tr > 0) ? g_tracking_list[i].initial_ewma_tr : ewma_tr;
+            double req_gain = 1.5 * be_tr;
+            if(base_target_dist > 0 && req_gain > (base_target_dist * 0.75))
+               req_gain = base_target_dist * 0.75;
+               
+            if(ptype == POSITION_TYPE_BUY  && (bid - open_p) >= req_gain && bid > (open_p + spread)) trigger_be = true;
+            if(ptype == POSITION_TYPE_SELL && (open_p - ask) >= req_gain && ask < (open_p - spread)) trigger_be = true;
          }
          else
          {
-            double base_target_dist = g_tracking_list[i].initial_tp_dist;
-            if(base_target_dist <= 0) base_target_dist = MathAbs(cur_tp - open_p);
+            // Fallback jika TP=0 (manual TP), gunakan initial_sl_dist atau 1.5x snapshot TR
+            if(base_target_dist <= 0)
+            {
+               if(g_tracking_list[i].initial_sl_dist > 0)
+                  base_target_dist = g_tracking_list[i].initial_sl_dist;
+               else
+               {
+                  double be_tr = (g_tracking_list[i].initial_ewma_tr > 0) ? g_tracking_list[i].initial_ewma_tr : ewma_tr;
+                  base_target_dist = 1.5 * be_tr;
+               }
+            }
             
             if(base_target_dist > 0)
             {
@@ -1355,14 +1389,16 @@ void ProcessAutoTrailSLTP()
                double min_profit_req  = base_target_dist * (1.0 - be_pct);
                if(ptype == POSITION_TYPE_BUY)
                {
-                  double rem_dist = cur_tp - bid;
+                  double eval_tp = (cur_tp > 0) ? cur_tp : (open_p + base_target_dist);
+                  double rem_dist = eval_tp - bid;
                   double cur_gain = bid - open_p;
                   if(rem_dist <= max_rem_allowed && cur_gain >= min_profit_req && bid > (open_p + spread))
                      trigger_be = true;
                }
                else if(ptype == POSITION_TYPE_SELL)
                {
-                  double rem_dist = ask - cur_tp;
+                  double eval_tp = (cur_tp > 0) ? cur_tp : (open_p - base_target_dist);
+                  double rem_dist = ask - eval_tp;
                   double cur_gain = open_p - ask;
                   if(rem_dist <= max_rem_allowed && cur_gain >= min_profit_req && ask < (open_p - spread))
                      trigger_be = true;

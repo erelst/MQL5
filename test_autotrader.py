@@ -471,7 +471,7 @@ def check_tp_extension_dual_layer_and_ext_dist():
     assert "rejection_ok" in src_at
     assert "[TRAIL PROXIMITY]" in src_at
     assert "INP_TRAIL_EXT_DIST" in src_at
-    assert ("FileWriteInteger(handle, 7);" in src_at or "FileWriteInteger(handle, 8);" in src_at or "FileWriteInteger(handle, 9);" in src_at)
+    assert ("FileWriteInteger(handle, 7);" in src_at or "FileWriteInteger(handle, 8);" in src_at or "FileWriteInteger(handle, 9);" in src_at or "FileWriteInteger(handle, 10);" in src_at)
     assert "state_ver >= 7" in src_at
 
     # 2. TradeManager checks
@@ -581,9 +581,9 @@ def check_rr_and_relvol_precision_and_parsing():
     assert format_rr(1.5) == "1:1.5"
     assert format_rr(2.0) == "1:2.0"
     
-    # 3. Form input creation must use FormatFloatClean and width 48 for RelVol
+    # 3. Form input creation must use FormatFloatClean
     assert 'CreateEdit("INP_RR", root_x + 200, row_c_y, 48, 20, FormatFloatClean(g_form_rr, 2)' in src
-    assert 'CreateEdit("INP_ATR_MULT", root_x + 420, row_f_y, 48, 20, FormatFloatClean(g_form_atr_mult, 2)' in src
+    assert 'CreateEdit("INP_ATR_MULT"' in src and 'FormatFloatClean(g_form_atr_mult, 2)' in src
     
     # 4. Table list display: SL/TP column uses sltp_disp, TYPE column displays COMBO (AND) / ANY (OR)
     assert ('sltp_disp = sl_part + ":" + tp_part;' in src or 'string rr_disp = FormatRR(g_rules[i].risk_reward_ratio);' in src)
@@ -592,7 +592,8 @@ def check_rr_and_relvol_precision_and_parsing():
     assert 'ANY (OR)' in src
     
     # 5. UI preview terminal deck decomposes Trail into explicit BE, EXT, D & RelVol lines
-    assert '• BE Trigger (BE%%): Sisa Target <= %.0f%% -> Kunci BE' in src
+    assert '• BE Trigger (Profit): Gain >= %.1fx TR -> Kunci BE' in src
+    assert '• BE Trigger (Proximity): Sisa Target <= %.0f%% -> Kunci BE' in src
     assert '• TP Extend Dist (EXT%%): Sisa Target <= %.0f%%' in src
     assert '• Max Dist TR (D): <= %.1f TR | RelVol: >= %sx' in src
     
@@ -633,7 +634,7 @@ def check_sl_multi_mode_and_smart_pip_engine():
     assert "INP_SL_VAL" in src
     assert "INP_SL_TGT_B" in src
     assert "INP_SL_TGT_S" in src
-    assert ("FileWriteInteger(handle, 8);" in src or "FileWriteInteger(handle, 9);" in src)
+    assert ("FileWriteInteger(handle, 8);" in src or "FileWriteInteger(handle, 9);" in src or "FileWriteInteger(handle, 10);" in src)
     assert "state_ver >= 8" in src
 
     # 4. Preview Terminal Box dedicated Stop Loss line & live edit listener
@@ -800,7 +801,7 @@ def check_tp_target_mode_and_empty_fallback():
     assert "BTN_TOGGLE_TP_MODE" in src
     assert "INP_TP_TGT_B" in src
     assert "INP_TP_TGT_S" in src
-    assert "FileWriteInteger(handle, 9);" in src
+    assert ("FileWriteInteger(handle, 9);" in src or "FileWriteInteger(handle, 10);" in src)
     assert "state_ver >= 9" in src
 
     # 4. Signal triggers wired with ComputeTakeProfitPrice
@@ -919,6 +920,92 @@ def check_tp_target_mode_and_empty_fallback():
 
 
 
+def check_be_mode_and_snapshot_engine():
+    """Verify Trail BE Mode (Proximity vs Profit) & Logic Fixes:
+    1. UI Row F has interactive BTN_TOGGLE_BE_MODE ("BE: PROX" / "BE: PROF")
+    2. Dynamic label ("BE%:" in Proximity mode, "xTR:" in Profit mode) and dynamic value formatting
+    3. AutoTraderRule and SPositionTracking store be_mode, trail_be_profit_mult, initial_ewma_tr, and initial_sl_dist
+    4. TRAIL_BE_PROFIT uses snapshot EWMA TR, configurable multiplier, TP overshoot cap (0.75 * base_target_dist), and spread buffer
+    5. TRAIL_BE_PROXIMITY has fallback when TP=0 to initial_sl_dist or 1.5 * initial_ewma_tr
+    6. Binary persistence upgraded to v10 with backwards compatibility
+    7. TradeManagerReversalRadar synchronized with identical snapshot and fallback logic
+    """
+    src_at = open(SRC).read()
+    src_tm = open(os.path.join(os.path.dirname(os.path.dirname(SRC)), "TradeManagerReversalRadar", "TradeManagerReversalRadar.mq5")).read()
+
+    # 1. Enums and Structs in AutoTrader
+    assert "enum ENUM_TRAIL_BE_MODE" in src_at
+    assert "TRAIL_BE_PROXIMITY" in src_at
+    assert "TRAIL_BE_PROFIT" in src_at
+    assert "ENUM_TRAIL_BE_MODE   be_mode;" in src_at
+    assert "double               trail_be_profit_mult;" in src_at
+    assert "double   initial_ewma_tr;" in src_at
+    assert "double   initial_sl_dist;" in src_at
+    assert "input double               InpTrailBEProfitMult= 1.5;" in src_at
+
+    # 2. UI Row F Button and Dynamic Label
+    assert "BTN_TOGGLE_BE_MODE" in src_at
+    assert '"BE: PROF" : "BE: PROX"' in src_at
+    assert '"xTR:" : "BE%:"' in src_at
+    assert 'INP_TRAIL_BE_DIST' in src_at
+    assert 'sparam == g_prefix + "BTN_TOGGLE_BE_MODE"' in src_at
+
+    # 3. Trail BE Execution Logic & Mathematical Invariants
+    # Mode Profit: Snapshot TR and Overshoot Cap
+    assert "double be_tr = (g_tracking_list[i].initial_ewma_tr > 0) ? g_tracking_list[i].initial_ewma_tr : ewma_tr;" in src_at
+    assert "req_gain > (base_target_dist * 0.75)" in src_at
+    assert "req_gain = base_target_dist * 0.75;" in src_at
+    assert "bid > (open_p + spread)" in src_at
+    assert "ask < (open_p - spread)" in src_at
+
+    # Mode Proximity: Fallback when TP=0
+    assert "if(g_tracking_list[i].initial_sl_dist > 0)" in src_at
+    assert "base_target_dist = g_tracking_list[i].initial_sl_dist;" in src_at
+    assert "base_target_dist = 1.5 * be_tr;" in src_at
+    assert "eval_tp = (cur_tp > 0) ? cur_tp : (open_p + base_target_dist);" in src_at
+
+    # 4. Binary Persistence v10
+    assert "FileWriteInteger(handle, 10);" in src_at
+    assert "state_ver >= 10" in src_at
+    assert "(ENUM_TRAIL_BE_MODE)FileReadInteger(handle)" in src_at
+
+    # 5. TradeManager Synchronization
+    assert "double   initial_ewma_tr;" in src_tm
+    assert "double   initial_sl_dist;" in src_tm
+    assert "double be_tr = (g_tracking_list[i].initial_ewma_tr > 0) ? g_tracking_list[i].initial_ewma_tr : ewma_tr;" in src_tm
+    assert "req_gain > (base_target_dist * 0.75)" in src_tm
+    assert "eval_tp = (cur_tp > 0) ? cur_tp : (open_p + base_target_dist);" in src_tm
+
+    # 6. Python simulation of BE logic
+    # Case A: Profit Mode with TP overshoot cap (Short TP = 10 pips, Snapshot TR = 10 pips, Mult = 1.5 -> req_gain capped to 7.5 pips)
+    base_dist = 10.0
+    snap_tr = 10.0
+    mult = 1.5
+    raw_req = mult * snap_tr  # 15.0
+    capped_req = raw_req
+    if base_dist > 0 and capped_req > (base_dist * 0.75):
+        capped_req = base_dist * 0.75  # 7.5
+    assert capped_req == 7.5, "Overshoot cap must constrain req_gain to 7.5 pips"
+
+    # Case B: Proximity Mode with TP = 0 (manual TP), initial SL = 20 pips -> fallback base_target_dist = 20 pips
+    cur_tp = 0.0
+    open_p = 100.0
+    init_sl_dist = 20.0
+    be_pct = 0.20
+    fb_base = init_sl_dist if cur_tp <= 0 else cur_tp - open_p
+    eval_tp = open_p + fb_base  # 120.0
+    max_rem = fb_base * be_pct  # 4.0
+    min_gain = fb_base * (1.0 - be_pct)  # 16.0
+    bid = 117.0
+    spread = 0.5
+    rem_dist = eval_tp - bid  # 3.0
+    cur_gain = bid - open_p  # 17.0
+    triggered = (rem_dist <= max_rem and cur_gain >= min_gain and bid > (open_p + spread))
+    assert triggered is True, "Proximity BE must trigger on TP=0 fallback when price reaches progress threshold"
+
+    print("test_be_mode_and_snapshot_engine: OK (UI Row F toggle, dynamic label, EWMA TR snapshot, TP=0 fallback, v10 persistence)")
+
+
 if __name__ == "__main__":
     try:
         check_detector()
@@ -936,6 +1023,7 @@ if __name__ == "__main__":
         check_rr_and_relvol_precision_and_parsing()
         check_sl_multi_mode_and_smart_pip_engine()
         check_tp_target_mode_and_empty_fallback()
+        check_be_mode_and_snapshot_engine()
     except Exception as exc:  # noqa: BLE001 - a test, any failure is a failure
         print("test_autotrader: FAILED -> %s" % exc)
         sys.exit(1)

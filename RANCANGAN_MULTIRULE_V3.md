@@ -187,19 +187,22 @@ Menggantikan indikator ATR klasik yang lambat dengan model *Relative Volatility*
 ```
 
 1. **Trail BE (Pengamanan Modal Mandiri):**
-   - **Murni berbasis jarak target TP.** Tidak membutuhkan lonjakan volatilitas.
-   - Pilihan pendekatan:
-     - *Opsi 1 (Kedekatan ke TP - Default & Rekomendasi):* Aktif saat sisa jarak menuju TP $\le 30\%$ dari target TP awal (`rem_dist <= initial_tp_dist * 0.30`) dan posisi dalam keadaan floating profit (`Bid > Open + Spread` untuk Buy / `Ask < Open - Spread` untuk Sell).
-     - *Opsi 2 (Profit Berjalan):* Aktif saat running profit mencapai $1.5\times$ EWMA TR dari harga Open.
+   - **Murni berbasis jarak target TP atau volatilitas modal.** Tidak membutuhkan lonjakan volatilitas.
+   - Pilihan pendekatan (Dapat diatur langsung per-rule via UI Dashboard Row F tombol `BE: PROX` / `BE: PROF`):
+     - *Opsi 1 (`TRAIL_BE_PROXIMITY` - Default & Rekomendasi):* Aktif saat sisa jarak menuju TP $\le \text{BE\%}$ dari target TP awal (`rem_dist <= base_target_dist * be_pct`) dan posisi sudah profit $\ge (100 - \text{BE})\%$. Memiliki *Smart Fallback* jika order dibuka tanpa TP (`TP = 0`), di mana target dialihkan ke jarak SL awal atau $1.5\times$ snapshot EWMA TR.
+     - *Opsi 2 (`TRAIL_BE_PROFIT`):* Aktif saat running profit mencapai $\text{Multiplier} \times \text{Snapshot EWMA TR}$ dari harga Open. Volatilitas di-snapshot saat entry (`initial_ewma_tr`) untuk mengunci target stabil tanpa *moving goalpost*. Dilengkapi *Overshoot Protection* (dibatasi maksimal $\le 75\%$ jarak TP).
    - Menggeser SL ke Break-Even (`Open ± Spread`) untuk mengunci posisi bebas risiko tanpa risiko terpicu prematur di awal pergerakan posisi.
 2. **Trail TP Extension (Perpanjangan Target Selektif):**
    - Wajib memenuhi **dua syarat sekaligus**:
-     1. Jarak ke TP sudah dekat ($\text{distToTP} \le 1.10\times \text{EWMA TR}$).
-     2. Terjadi ledakan momentum nyata ($\text{RelVol} > 1.60$).
+     1. Jarak ke TP sudah dalam zona progres target ($\le \text{EXT DIST\%}$).
+     2. Terjadi ledakan momentum nyata ($\text{RelVol} \ge \text{RELVOL THR}$).
    - TP diperpanjang secara proporsional terhadap kelebihan volatilitas:
-     $$\text{Extend} = (\text{RelVol} - 1.60) \times \text{ATR} \times 0.70$$
+     $$\text{Extend} = (\text{RelVol} - \text{RELVOL THR}) \times \text{ATR} \times 0.70$$
      *(Dibatasi maksimal ekstensi $1.80\times \text{ATR}$).*
-3. **Trail SL Bertingkat:**
+3. **Terminologi Kunci Trailing Engine:**
+   - **Unbroken Profit Leg (Continuous Impulse Leg):** Rangkaian lilin searah tanpa terputus (maksimal 4 candle ke belakang) yang ditutup di zona profit terhadap entry price. Khusus digunakan mesin TP Extend untuk mengukur impuls momentum (`curr_tr`).
+   - **Reset-on-Breach Lookback (Streak Reset):** Begitu harga mengalami koreksi dan lilin ditutup di area BE/loss, rantai impuls terputus dan perhitungan True Range di-reset ulang dari candle berjalan.
+4. **Trail SL Bertingkat:**
    - Hanya terpicu jika Trail TP berhasil di-extend terlebih dahulu.
    - Begitu TP diperpanjang, SL otomatis digeser mengunci level TP sebelumnya saat harga mendekati TP baru.
 

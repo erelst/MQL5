@@ -59,14 +59,23 @@ Tersedia 3 kelompok sinyal pembalikan arah yang dapat dipilih secara fleksibel:
 ### 5. Arsitektur Trailing EWMA True Range (BE, TP Extend, SL Lock)
 
 Menggantikan ATR lambat dengan rasio volatilitas *Relative Volatility* ($\text{RelVol} = \text{CurrTR} / \text{EWMA\_TR}$):
-1. **Trail BE (Pengamanan Modal Mandiri):** Murni berbasis jarak tanpa memerlukan lonjakan volatilitas. Begitu harga mendekati TP ($\le 1.1\times$ EWMA TR) atau mencapai target running profit, SL dikunci ke Break-Even (`Open ± Spread`).
-2. **Trail TP Extension (Perpanjangan Target Selektif):** Wajib memenuhi **dua syarat sekaligus**: sisa jarak menuju TP $\le 1.1\times$ EWMA TR **DAN** terjadi lonjakan volatilitas pasar nyata ($\text{RelVol} \ge 1.60\times$).
+1. **Dua Tipe Trail BE (Pengamanan Modal Mandiri):**
+   * **`TRAIL_BE_PROXIMITY` (`BE: PROX` - Default):** Mengunci SL ke Break-Even (`Open ± Spread`) saat sisa jarak menuju target TP $\le \text{BE\%}$ (default 20%) dan posisi sudah menempuh $\ge (100 - \text{BE})\%$ profit dari target awal.
+     * *Smart Fallback:* Jika posisi dibuka tanpa TP (`TP = 0` / manual set nanti), sistem secara otomatis mengalihkan acuan target ke jarak SL awal atau $1.5\times$ snapshot EWMA TR, sehingga posisi tetap terlindungi tanpa macet.
+   * **`TRAIL_BE_PROFIT` (`BE: PROF`):** Mengunci SL ke Break-Even saat profit berjalan $\ge \text{Multiplier} \times \text{Snapshot EWMA TR}$.
+     * *Entry EWMA TR Snapshot (`initial_ewma_tr`):* Nilai volatilitas dibekukan saat posisi dibuka untuk mengeliminasi fenomena *moving goalpost* (ambang batas kabur menjauh akibat lonjakan lilin berita).
+     * *Overshoot Protection:* Target profit dibatasi maksimal $\le 75\%$ dari target TP pada strategi scalping/TP pendek agar level BE tidak terlampaui sebelum TP tersentuh.
+     * *Pengaturan Dinamis di UI:* Mode dapat di-toggle langsung via tombol `BE: PROX` / `BE: PROF` di Row F panel UI, dengan input dinamis (`BE%:` untuk persentase atau `xTR:` untuk pengali volatilitas).
+2. **Trail TP Extension (Perpanjangan Target Selektif):** Wajib memenuhi syarat progres target ($\le \text{EXT DIST\%}$) **DAN** terjadi lonjakan volatilitas nyata ($\text{RelVol} \ge \text{RELVOL THR}$).
 3. **Trail SL Lock (Penguncian Bertingkat):** Hanya aktif pada siklus berikutnya setelah TP berhasil di-extend, mengunci SL ke level TP sebelumnya.
-4. **Multi TP Independen:** Setiap tiket posisi hasil pembagian Multi TP dipantau trailing-nya secara independen, difokuskan dari tingkat TP terdekat.
-5. **Toleransi Modifikasi Manual:** Jika SL atau TP digeser manual di chart:
+4. **Terminologi Kunci Trailing:**
+   * **Unbroken Profit Leg (Continuous Impulse Leg):** Rangkaian candle berturut-turut tanpa putus (maksimal 4 bar ke belakang) yang ditutup di zona profit terhadap harga open. Digunakan khusus oleh mesin **TP Extend** untuk mengukur besaran impuls volatilitas riil (`curr_tr`).
+   * **Reset-on-Breach Lookback (Streak Reset):** Begitu harga mengalami retracement hingga candle ditutup di area impas (breakeven) atau rugi, rantai candle profit langsung terputus dan True Range di-reset ulang dari candle aktif (shift 0).
+5. **Multi TP Independen:** Setiap tiket posisi hasil pembagian Multi TP dipantau trailing-nya secara independen, difokuskan dari tingkat TP terdekat.
+6. **Toleransi Modifikasi Manual:** Jika SL atau TP digeser manual di chart:
    - *SL Manual:* EA menerapkan proteksi satu arah (tidak akan memundurkan SL jika posisi SL manual sudah lebih baik/profit dari titik BE).
    - *TP Manual:* Jarak proximity dan pemicu extend otomatis mengikuti level TP baru hasil modifikasi pengguna secara live.
-6. **Resolusi Tiket Posisi & Auto-Adopt Posisi EA:**
+7. **Resolusi Tiket Posisi & Auto-Adopt Posisi EA:**
    - *Resolusi Tiket MT5:* Mengatasi perbedaan nomor Order Ticket vs Position Ticket di MT5 (Hedging/Market Execution) menggunakan resolver bertingkat (`order_ticket` -> `DEAL_POSITION_ID` -> active position scan) agar tiket posisi selalu valid dikawal.
    - *Auto-Adopt Posisi Berjalan:* Jika EA ter-reload atau MT5 restart, sistem secara otomatis mengadopsi kembali posisi aktif yang ber-Magic Number EA (`InpMagicNumber`) agar pengawalan Trail BE dan TP Extend tidak terputus. Order manual (`Magic == 0`) maupun order dari EA lain 100% diabaikan dan tidak disentuh.
 
