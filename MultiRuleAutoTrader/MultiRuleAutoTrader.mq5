@@ -1466,6 +1466,7 @@ void ProcessAutoTrailSLTP()
       }
 
       bool trigger_be = false;
+      string be_reason = "";
       if(!g_tracking_list[i].be_applied && g_tracking_list[i].trail_cycle == 0)
       {
          if(g_tracking_list[i].manual_disarm_time > 0 && (TimeCurrent() - g_tracking_list[i].manual_disarm_time) < 15)
@@ -1477,7 +1478,6 @@ void ProcessAutoTrailSLTP()
          ENUM_TRAIL_BE_MODE be_mode = g_tracking_list[i].be_mode;
          double base_target_dist = g_tracking_list[i].initial_tp_dist;
          if(base_target_dist <= 0 && cur_tp > 0) base_target_dist = MathAbs(cur_tp - open_p);
-         string be_reason = "";
          double pip_sz = GetSmartPipSize(sym);
          if(pip_sz <= 0) pip_sz = _Point;
 
