@@ -19,7 +19,7 @@ EA otomatis multi-aturan (*Multi-Rule List*) untuk eksekusi posisi berdasarkan p
   - **Mode Detik (`Seconds`)**: Syarat harus bertahan terus-menerus tanpa terputus selama $N$ detik (default: 5 detik, 0 = instan). Jika terputus sekejap, timer direset dari awal. Kolom `SEC:` hanya muncul di mode ini.
   - **Mode Close Candle (`TF Close`)**: Sinyal divalidasi pada candle yang **baru saja tertutup** (bar index 1). Mode ini sengaja melewati pemeriksaan candle berjalan, karena candle yang belum tutup bisa berubah bentuk sampai detik terakhir. **Close yang dipakai mengikuti TF sinyalnya**: sinyal M1 divalidasi dengan close M1, sinyal M5 dengan close M5. Kolom `SEC:` disembunyikan di mode ini.
 - **Ergonomi UI & Box Preview Terkategori**: Tata letak form mengikuti prinsip *Risk First, Target Second* (Row C: Stop Loss di atas Row D: Take Profit) dengan terminal preview 4 kategori bold kontras tinggi.
-- **Auto Trail SL & TP Engine (EWMA True Range)**: Menggeser Stop Loss ke Break-Even (disesuaikan dengan spread), pemicu Proximity vs Profit, TP Extension berbasis Relative Volatility, penguncian SL Lock bertingkat, guardrail BE permanen pada re-attach ("sudah ya sudah"), serta penanganan pergeseran manual SL ke zona rugi dengan jeda 15 detik.
+- **Auto Trail SL & TP Engine (EWMA True Range)**: Menggeser Stop Loss ke Break-Even (disesuaikan dengan spread), pemicu Proximity vs Profit, TP Extension berbasis Relative Volatility, penguncian bertingkat Batu Loncatan 50% (Halfway Stepping Stone) dan SL Lock penuh ke target sebelumnya, guardrail BE permanen pada re-attach ("sudah ya sudah"), serta penanganan pergeseran manual SL ke zona rugi dengan jeda 15 detik.
 - **Notifikasi Cerdas & Order Comment Adaptif**: Push notification mobile menyertakan alasan teknis spesifik (`Reason: ...`), identifikasi tier order (`(BUY Tier X/Y)`), serta komentar order broker yang ringkas adaptif (`<= 31 char`, cth: `R1 ENG SL:ATR(30p) TP:2.0(60p)`) bebas redundansi.
 - **Persistent State Storage**: Menyimpan seluruh konfigurasi rule ke file biner per akun secara aman.
 
@@ -30,7 +30,7 @@ EA otomatis multi-aturan (*Multi-Rule List*) untuk eksekusi posisi berdasarkan p
 Dashboard manajemen posisi terbuka dan pemantau multi-symbol real-time.
 
 ### Fitur Utama:
-- **Order Manager Tab**: Pilih posisi/order secara selektif atau massal (`SELECT ALL`, `CLEAR`), atur SL/TP massal, Auto Break-Even (BE), dan Auto Trail EWMA TR dengan proteksi anti-spam re-attach dan jeda pergeseran SL manual.
+- **Order Manager Tab**: Pilih posisi/order secara selektif atau massal (`SELECT ALL`, `CLEAR`), atur SL/TP massal, Auto Break-Even (BE), dan Auto Trail EWMA TR dengan sistem Batu Loncatan 50%, proteksi anti-spam re-attach, dan jeda pergeseran SL manual.
 - **Reversal Radar Tab**: Pantau berbagai simbol dan timeframe secara simultan dengan deteksi *Strong Engulfing*, *Strong Hammer & Shooting Star*, serta *Stochastic + Heikin Ashi* real-time.
 - **Mode Sinyal Fleksibel**: Mendukung `ANY (OR)` dan `COMBO (AND)` dengan toleransi filter delay (`% TF Progress` vs `TF Close`).
 - **Pagination Dinamis**: Navigasi halaman otomatis untuk daftar posisi dan watchlist radar.

@@ -17,7 +17,7 @@ Tool Expert Advisor (EA) multi-simbol untuk MetaTrader 5 dengan dashboard intera
   - **Penanganan SL Manual ke Zona Rugi & Jeda 15 Detik**: Jika trader menggeser manual SL kembali ke area rugi/non-profit, status `be_applied` otomatis di-reset menjadi `false` dengan masa jeda 15 detik agar EA tidak langsung menarik paksa SL trader kembali ke BE.
   - **Notifikasi Push Ringkas Berisi Alasan & Tier Tag**: Mengirimkan alasan pemicu teknis secara transparan (`Reason: ...`) dan menyematkan tag tier posisi (cth: `(BUY Tier 1/2)`) tanpa spam.
   - **Trail TP Extension**: Memperpanjang TP secara dinamis jika harga mendekati target ($\le 1.10\text{TR}$) bersamaan dengan lonjakan volatilitas pasar ($\text{RelVol} \ge 1.60\times$).
-  - **Trail SL Lock (Cycle 2+)**: Mengunci SL ke level TP sebelumnya saat harga mendekati target baru.
+  - **Trail SL Lock & Batu Loncatan 50% (Halfway Stepping Stone)**: Menerapkan pengamanan bertingkat logis di mana saat TP Extend terjadi, SL langsung mengunci batu loncatan 50% dari target sebelumnya agar posisi mengantongi setengah profit tanpa diletakkan mendahului harga pasar. Begitu target lama berhasil ditembus dan harga mendekati target baru, SL dipindahkan mengunci penuh 100% di level target lama.
   - Form kontrol khusus di Action Deck bawah lengkap dengan input `BASE TF`, `MAX DIST TR`, `RELVOL THRESH`, dan `BE DIST %`.
 - **Checkbox Seleksi Fleksibel**: Anda bebas memilih order mana saja yang ingin diubah menggunakan tombol `[X]` per baris atau tombol cepat `SELECT ALL` / `CLEAR`.
 - **Bulk SL & TP Price**: Masukkan nominal harga Stop Loss atau Take Profit yang Anda inginkan, lalu klik `SET SL` atau `SET TP` untuk menerapkan ke semua order yang ditandai sekaligus.

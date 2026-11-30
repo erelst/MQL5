@@ -848,6 +848,30 @@ TP: TARGET [1.05800 / 60.0 pips]
   - Pemetaan singkatan sinyal berjalan akurat untuk single maupun combo signal.
 * Total unit test meningkat menjadi **19/19 PASS (100%)**.
 
+---
+
+## XIV. MEKANISME TRAILING STEPPED LOCK & BATU LONCATAN 50% (HALFWAY STEPPING STONE)
+
+### A. Latar Belakang & Anomali Logika Trailing Konvensional
+Pada perancangan awal sistem trailing TP Extension, terdapat sebuah paradoks logika yang perlu disempurnakan. Ketika volume pasar meledak dan rasio Relative Volatility melampaui ambang batas saat sisa jarak menuju Take Profit mencapai toleransi 20% (harga berjalan berada di kisaran 80% dari jarak target), sistem otomatis memperpanjang target Take Profit ke level yang lebih jauh. Namun pada detik perpanjangan tersebut terjadi, level Take Profit lama pada kenyataannya belum pernah ditembus atau bahkan belum disentuh sama sekali oleh harga pasar aktif. 
+
+Apabila Stop Loss dipaksakan langsung berpindah ke level Take Profit lama seketika saat perpanjangan terjadi, order modifikasi tersebut pasti ditolak oleh server broker karena mencoba meletakkan Stop Loss di atas harga pasar aktif untuk posisi Buy atau di bawah harga pasar aktif untuk posisi Sell. Sebaliknya, jika Stop Loss dibiarkan tetap pasif di titik Break Even impas (Open + Spread), posisi menjadi sangat rentan. Kenaikan harga yang telah menempuh 80% keuntungan bisa hangus seketika dan kembali ke titik impas apabila pasar mendadak berbalik arah (*flash reversal*) tepat setelah target diperpanjang.
+
+### B. Konsep Batu Loncatan 50% (Halfway Stepping Stone) saat Ekstensi Target
+Untuk mengatasi celah tersebut, sistem menerapkan konsep Batu Loncatan 50% (*Halfway Stepping Stone*). Prinsip dasarnya adalah Stop Loss hanya boleh dipindahkan ke area harga yang secara nyata sudah pasti dilewati oleh lilin pasar. Pada saat pemicu TP Extension berhasil mengeksekusi perpanjangan target, Stop Loss tidak dipindahkan ke target lama, melainkan dinaikkan ke level profit 50% di antara titik acuan awal terhadap target lama tersebut. 
+
+Pada siklus perpanjangan pertama, titik acuan adalah harga pembukaan posisi. Dengan memindahkan Stop Loss ke titik 50% jarak target awal, posisi trading secara instan mengunci setengah dari total proyeksi keuntungan target pertamanya. Karena harga pasar saat perpanjangan berada di area 80%, terdapat bantalan jarak pengaman sekitar 30% antara harga aktif dengan level Stop Loss baru. Ruang nafas sebesar 30% ini sangat ideal untuk memberi keleluasaan bagi volatilitas dan ekor lilin (*wick*) tanpa memicu penutupan dini yang prematur, sekaligus memastikan posisi tidak lagi berstatus sekadar impas melainkan sudah mengantongi profit nyata.
+
+### C. Penguncian Penuh ke Target Sebelumnya (Full Stepped Lock)
+Pemberlakuan penguncian Stop Loss tepat di level Take Profit lama baru diizinkan secara sah pada fase berikutnya, yakni ketika harga pasar telah resmi menembus level Take Profit lama tersebut dan mulai bergerak mendekati target baru berikutnya hingga menyentuh ambang toleransi sisa jarak 20%. 
+
+Pada momentum ini, harga pasar sudah berada jauh di atas Take Profit lama (untuk Buy) atau jauh di bawahnya (untuk Sell). Sistem secara aman menggeser Stop Loss naik mengunci penuh di harga Take Profit lama tersebut. Dengan demikian, 100% keuntungan dari siklus target sebelumnya telah diamankan seutuhnya ke dalam Stop Loss, sementara sisa posisi dibiarkan terus melaju mengejar potensi keuntungan dari target baru.
+
+### D. Mekanisme Berulang pada Tren Kuat (Recursive Multi-Cycle Extension)
+Pendekatan ini dirancang secara rekursif sehingga dapat diterapkan berulang kali tanpa batasan siklus (*multi-cycle trailing*). Apabila kekuatan tren pasar berlanjut dan memicu perpanjangan target berikutnya, Stop Loss kembali menggunakan formula batu loncatan 50% di antara target sebelumnya terhadap target baru yang sedang aktif, mengunci akumulasi profit bertingkat. Begitu harga kembali menembus target tersebut dan mendekati target di atasnya, Stop Loss kembali melangkah naik mengunci level target tersebut secara penuh. 
+
+Dengan perpaduan tangga pengaman ini, Break Even murni tetap bertugas melindungi modal di awal transaksi jika tidak terjadi lonjakan volatilitas, sementara saat tren besar meledak, Stop Loss secara matematis dan sistematis mengawal profit langkah demi langkah tanpa pernah mendahului harga pasar yang belum terbentuk.
+
 
 
 
