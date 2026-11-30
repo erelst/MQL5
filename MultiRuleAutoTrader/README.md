@@ -133,6 +133,24 @@ Menggantikan ATR lambat dengan rasio volatilitas *Relative Volatility* ($\text{R
      - *Trail SL Lock:* `Reason: In Zone (Cycle 1) -> SL Dikunci ke Prev TP (1.08900)`
    - **Identifikasi Tier Order (`Tier X/Y`):** Untuk transaksi Multi-TP (misal 2 atau 3 split target), notifikasi menyertakan label urutan target seperti `(BUY Tier 1/2)` dan `(BUY Tier 2/2)`, sehingga trader langsung mengetahui posisi mana yang tergeser tanpa membingungkan.
 
+4. **Order Comment Broker Adaptif (Maks 31 Karakter) & Notifikasi Entri Terperinci:**
+   - **Komentar Broker MT5:** Menggantikan format lama yang statis dan redundan (`MultiRule Buy #1 (RR 1:2.0)`) dengan format ringkas adaptif:
+     - `R1 ENG SL:ATR(30p) TP:2.0(60p)` (Standard RR)
+     - `R1 ENG T1/2 SL:30p TP:1.0(30p)` (Multi-TP Tier 1)
+     - `R1 ENG T2/2 SL:30p TP:2.0(60p)` (Multi-TP Tier 2)
+     - `R2 HMR SL:15p TP:TGT(45p)` (TP Target Mode)
+     - `R3 STOCH SL:ATR(25p) NoTP` (Tanpa TP / Manual)
+     - Diproteksi sistem bertingkat 4 level pemadatan otomatis agar **tidak pernah melebihi 31 karakter** batas broker.
+   - **Notifikasi Entri Multi-Channel (Push Notif, Pop-up MT5, Tab Experts):**
+     - Menampilkan rincian lengkap proteksi Stop Loss dan Take Profit beserta jarak pips dan nomor tiket posisi:
+       ```text
+       [BUY] EURUSD M5 | R1 [ENG] (BUY Tier 1/2)
+       Entry: 1.05200 | Lot: 0.05 | Ticket: #12345678
+       SL: ATR [1.04900 / 30.0 pips]
+       TP: RR 2.0 [1.05800 / 60.0 pips]
+       Signal bar: 2026.11.30 09:00
+       ```
+
 ---
 
 ## Parameter Input Dasar

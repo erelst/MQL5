@@ -289,6 +289,9 @@ void SaveStateToFile();
 void LoadStateFromFile();
 void ProcessAutoTrailSLTP();
 string GetPositionTierTag(ulong ticket, string sym, ulong magic, ENUM_POSITION_TYPE ptype, double cur_tp);
+string GetShortSignalCode(string sig_name);
+string FormatEntryBrokerComment(int rule_no, string sig_code, int tier_idx, int total_tiers, ENUM_SL_MODE sl_mode, double sl_pips, ENUM_TP_MODE tp_mode, double tp_ratio, double tp_pips);
+string FormatEntryNotificationMsg(string ptype_str, string sym, ENUM_TIMEFRAMES tf, int rule_no, string sig_code, int tier_idx, int total_tiers, ulong tkt, double lot, double entry_p, double sl_p, double sl_pips, ENUM_SL_MODE sl_mode, double tp_p, double tp_pips, ENUM_TP_MODE tp_mode, double tp_ratio, datetime bar_time);
 void RegisterPositionTracking(ulong ticket, string sym, ENUM_TIMEFRAMES tf, double atr100, double open_p, double tp_p, double trail_dist, double atr_mult, double be_rem_dist_pct, double ext_rem_dist_pct, ENUM_TRAIL_BE_MODE be_mode = TRAIL_BE_PROXIMITY, double be_profit_mult = 1.5);
 ulong ResolvePositionTicket(ulong order_ticket, ulong deal_ticket, string sym);
 void AdoptOpenEAPositions();
@@ -1280,6 +1283,105 @@ string GetPositionTierTag(ulong ticket, string sym, ulong magic, ENUM_POSITION_T
    m_position.SelectByTicket(ticket);
    if(total_peers <= 1) return "";
    return StringFormat(" Tier %d/%d", my_tier, total_peers);
+}
+
+//+------------------------------------------------------------------+
+//| GetShortSignalCode: Singkatan ringkas sinyal untuk broker comment |
+//+------------------------------------------------------------------+
+string GetShortSignalCode(string sig_name)
+{
+   if(StringFind(sig_name, "COMBO") >= 0)
+   {
+      if(StringFind(sig_name, "ENG") >= 0) return "CB:ENG";
+      if(StringFind(sig_name, "HAMMER") >= 0) return "CB:HMR";
+      if(StringFind(sig_name, "SHOOTING") >= 0) return "CB:SS";
+      return "COMBO";
+   }
+   if(StringFind(sig_name, "Engulfing") >= 0) return "ENG";
+   if(StringFind(sig_name, "Hammer") >= 0) return "HMR";
+   if(StringFind(sig_name, "Shooting") >= 0) return "SS";
+   if(StringFind(sig_name, "Stochastic") >= 0) return "STOCH";
+   return "SIG";
+}
+
+//+------------------------------------------------------------------+
+//| FormatEntryBrokerComment: Format komentar broker MT5 (<= 31 char)|
+//+------------------------------------------------------------------+
+string FormatEntryBrokerComment(int rule_no, string sig_code, int tier_idx, int total_tiers, ENUM_SL_MODE sl_mode, double sl_pips, ENUM_TP_MODE tp_mode, double tp_ratio, double tp_pips)
+{
+   string prefix = StringFormat("R%d %s", rule_no, sig_code);
+   if(total_tiers > 1)
+      prefix += StringFormat(" T%d/%d", tier_idx, total_tiers);
+   
+   string sl_str = "";
+   if(sl_mode == SL_MODE_ATR_PCT)
+      sl_str = StringFormat("SL:ATR(%.0fp)", sl_pips);
+   else if(sl_mode == SL_MODE_RANGE)
+      sl_str = StringFormat("SL:%.0fp", sl_pips);
+   else
+      sl_str = StringFormat("SL:TGT(%.0fp)", sl_pips);
+      
+   string tp_str = "";
+   if(tp_pips <= 0)
+      tp_str = "NoTP";
+   else if(tp_mode == TP_MODE_RR)
+      tp_str = StringFormat("TP:%.1f(%.0fp)", tp_ratio, tp_pips);
+   else
+      tp_str = StringFormat("TP:TGT(%.0fp)", tp_pips);
+      
+   string res = StringFormat("%s %s %s", prefix, sl_str, tp_str);
+   if(StringLen(res) <= 31) return res;
+   
+   // Level 2: persingkat SL menjadi SL:Xp
+   sl_str = StringFormat("SL:%.0fp", sl_pips);
+   res = StringFormat("%s %s %s", prefix, sl_str, tp_str);
+   if(StringLen(res) <= 31) return res;
+   
+   // Level 3: persingkat TP menjadi TP:Xp
+   if(tp_pips > 0)
+      tp_str = StringFormat("TP:%.0fp", tp_pips);
+   res = StringFormat("%s %s %s", prefix, sl_str, tp_str);
+   if(StringLen(res) <= 31) return res;
+   
+   // Level 4: fallback ultra-ringkas (<= 31 char)
+   res = StringFormat("%s %.0fp/%.0fp", prefix, sl_pips, tp_pips);
+   if(StringLen(res) > 31)
+      res = StringSubstr(res, 0, 31);
+   return res;
+}
+
+//+------------------------------------------------------------------+
+//| FormatEntryNotificationMsg: Pesan entri terperinci multi-channel |
+//+------------------------------------------------------------------+
+string FormatEntryNotificationMsg(string ptype_str, string sym, ENUM_TIMEFRAMES tf, int rule_no, string sig_code, int tier_idx, int total_tiers, ulong tkt, double lot, double entry_p, double sl_p, double sl_pips, ENUM_SL_MODE sl_mode, double tp_p, double tp_pips, ENUM_TP_MODE tp_mode, double tp_ratio, datetime bar_time)
+{
+   string tf_str = StringSubstr(EnumToString(tf), 7);
+   string header = StringFormat("[%s] %s %s | R%d [%s]", ptype_str, sym, tf_str, rule_no, sig_code);
+   if(total_tiers > 1)
+      header += StringFormat(" (%s Tier %d/%d)", ptype_str, tier_idx, total_tiers);
+      
+   string line_entry = StringFormat("Entry: %.5f | Lot: %.2f | Ticket: #%s", entry_p, lot, (string)tkt);
+   
+   string sl_mode_name = (sl_mode == SL_MODE_ATR_PCT) ? "ATR" : (sl_mode == SL_MODE_RANGE ? "RANGE" : "TARGET");
+   string line_sl = StringFormat("SL: %s [%.5f / %.1f pips]", sl_mode_name, sl_p, sl_pips);
+   
+   string line_tp = "";
+   if(tp_p <= 0)
+   {
+      line_tp = "TP: Tanpa TP (Manual / Trailing BE Active)";
+   }
+   else if(tp_mode == TP_MODE_RR)
+   {
+      line_tp = StringFormat("TP: RR %.1f [%.5f / %.1f pips]", tp_ratio, tp_p, tp_pips);
+   }
+   else
+   {
+      line_tp = StringFormat("TP: TARGET [%.5f / %.1f pips]", tp_p, tp_pips);
+   }
+   
+   string line_bar = "Signal bar: " + TimeToString(bar_time);
+   
+   return StringFormat("%s\n%s\n%s\n%s\n%s", header, line_entry, line_sl, line_tp, line_bar);
 }
 
 void ProcessAutoTrailSLTP()
@@ -4387,17 +4489,26 @@ void OnTick()
                plan_cnt = 1;
             }
             
+            double pip_sz = GetSmartPipSize(sym);
+            if(pip_sz <= 0) pip_sz = _Point;
+            double sl_pips = (pip_sz > 0) ? MathAbs(ask - sl_price) / pip_sz : 0.0;
+            string sig_short = GetShortSignalCode(sig_name);
+            
             int opened = 0;
             int m_ord = 0;
             for(int p = 0; p < plan_cnt; p++)
             {
+               double cur_tp = plan_tp[p];
+               double tp_pips = (cur_tp > 0 && pip_sz > 0) ? MathAbs(cur_tp - ask) / pip_sz : 0.0;
+               double effective_rr = g_rules[r].risk_reward_ratio * (double)(p + 1);
+
                for(int e = 0; e < plan_ent[p]; e++)
                {
                   int m = m_ord;
                   m_ord++;
-                  double cur_tp = plan_tp[p];
                   double cur_lot = NormalizeLotSize(sym, plan_lot[p]);
-                  if(m_trade.Buy(cur_lot, sym, ask, sl_price, cur_tp, StringFormat("MultiRule Buy #%d (RR 1:%.1f)", m + 1, g_rules[r].risk_reward_ratio)))
+                  string order_comment = FormatEntryBrokerComment(r + 1, sig_short, p + 1, plan_cnt, g_rules[r].sl_mode, sl_pips, g_rules[r].tp_mode, effective_rr, tp_pips);
+                  if(m_trade.Buy(cur_lot, sym, ask, sl_price, cur_tp, order_comment))
                   {
                      ulong ord_tkt  = m_trade.ResultOrder();
                      ulong deal_tkt = m_trade.ResultDeal();
@@ -4408,12 +4519,8 @@ void OnTick()
                      if(g_rules[r].enable_trail)
                         RegisterPositionTracking(pos_tkt > 0 ? pos_tkt : ord_tkt, sym, tf, atr100, ask, cur_tp, g_rules[r].trail_max_dist, g_rules[r].atr_multiplier, g_rules[r].trail_be_rem_dist_pct, g_rules[r].trail_ext_rem_dist_pct, g_rules[r].be_mode, g_rules[r].trail_be_profit_mult);
                      
-                     string msg = StringFormat("[BUY] %s %s (%s)\nSignal: %s\nEntry: %.5f | SL: %.5f | TP: %.5f\nOrder: #%d (%d/%d) | Lot: %.2f | RR: 1:%.2f",
-                                               sym, EnumToString(sig_tf), sig_name,
-                                               sig_name,
-                                               ask, sl_price, cur_tp,
-                                               pos_tkt > 0 ? pos_tkt : ord_tkt, m + 1, plan_cnt, cur_lot, g_rules[r].risk_reward_ratio);
-                     msg += " | Signal bar: " + TimeToString(sig_bar_time);
+                     ulong final_tkt = (pos_tkt > 0 ? pos_tkt : ord_tkt);
+                     string msg = FormatEntryNotificationMsg("BUY", sym, sig_tf, r + 1, sig_short, p + 1, plan_cnt, final_tkt, cur_lot, ask, sl_price, sl_pips, g_rules[r].sl_mode, cur_tp, tp_pips, g_rules[r].tp_mode, effective_rr, sig_bar_time);
                      if(InpEnableSoundAlerts) Alert(msg);
                      if(InpEnablePushAlerts)  SendNotification(msg);
                      Print(msg);
@@ -4660,17 +4767,26 @@ void OnTick()
                plan_cnt = 1;
             }
             
+            double pip_sz = GetSmartPipSize(sym);
+            if(pip_sz <= 0) pip_sz = _Point;
+            double sl_pips = (pip_sz > 0) ? MathAbs(bid - sl_price) / pip_sz : 0.0;
+            string sig_short = GetShortSignalCode(sig_name);
+
             int opened = 0;
             int m_ord = 0;
             for(int p = 0; p < plan_cnt; p++)
             {
+               double cur_tp = plan_tp[p];
+               double tp_pips = (cur_tp > 0 && pip_sz > 0) ? MathAbs(bid - cur_tp) / pip_sz : 0.0;
+               double effective_rr = g_rules[r].risk_reward_ratio * (double)(p + 1);
+
                for(int e = 0; e < plan_ent[p]; e++)
                {
                   int m = m_ord;
                   m_ord++;
-                  double cur_tp = plan_tp[p];
                   double cur_lot = NormalizeLotSize(sym, plan_lot[p]);
-                  if(m_trade.Sell(cur_lot, sym, bid, sl_price, cur_tp, StringFormat("MultiRule Sell #%d (RR 1:%.1f)", m + 1, g_rules[r].risk_reward_ratio)))
+                  string order_comment = FormatEntryBrokerComment(r + 1, sig_short, p + 1, plan_cnt, g_rules[r].sl_mode, sl_pips, g_rules[r].tp_mode, effective_rr, tp_pips);
+                  if(m_trade.Sell(cur_lot, sym, bid, sl_price, cur_tp, order_comment))
                   {
                      ulong ord_tkt  = m_trade.ResultOrder();
                      ulong deal_tkt = m_trade.ResultDeal();
@@ -4681,12 +4797,8 @@ void OnTick()
                      if(g_rules[r].enable_trail)
                         RegisterPositionTracking(pos_tkt > 0 ? pos_tkt : ord_tkt, sym, tf, atr100, bid, cur_tp, g_rules[r].trail_max_dist, g_rules[r].atr_multiplier, g_rules[r].trail_be_rem_dist_pct, g_rules[r].trail_ext_rem_dist_pct, g_rules[r].be_mode, g_rules[r].trail_be_profit_mult);
                      
-                     string msg = StringFormat("[SELL] %s %s (%s)\nSignal: %s\nEntry: %.5f | SL: %.5f | TP: %.5f\nOrder: #%d (%d/%d) | Lot: %.2f | RR: 1:%.2f",
-                                               sym, EnumToString(sig_tf), sig_name,
-                                               sig_name,
-                                               bid, sl_price, cur_tp,
-                                               pos_tkt > 0 ? pos_tkt : ord_tkt, m + 1, plan_cnt, cur_lot, g_rules[r].risk_reward_ratio);
-                     msg += " | Signal bar: " + TimeToString(sig_bar_time);
+                     ulong final_tkt = (pos_tkt > 0 ? pos_tkt : ord_tkt);
+                     string msg = FormatEntryNotificationMsg("SELL", sym, sig_tf, r + 1, sig_short, p + 1, plan_cnt, final_tkt, cur_lot, bid, sl_price, sl_pips, g_rules[r].sl_mode, cur_tp, tp_pips, g_rules[r].tp_mode, effective_rr, sig_bar_time);
                      if(InpEnableSoundAlerts) Alert(msg);
                      if(InpEnablePushAlerts)  SendNotification(msg);
                      Print(msg);

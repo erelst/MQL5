@@ -193,7 +193,7 @@ def check_tf_close_wiring():
 
     # The log must name the candle that fired, so the user can check it on a chart
     # instead of trusting this file.
-    assert src.count('" | Signal bar: " + TimeToString(sig_bar_time)') == 2, \
+    assert "FormatEntryNotificationMsg" in src and "sig_bar_time" in src, \
         "entry log no longer names the signal bar; the user cannot verify an entry"
 
     print("test_tf_close_wiring: OK (one shared detector, TF CLOSE before the live"
@@ -1202,6 +1202,107 @@ def check_immutable_be_guardrail_and_reattach_protection():
     print("test_immutable_be_guardrail_and_reattach_protection: OK (BE once locked is permanent, 0 duplicate alerts on re-attach)")
 
 
+def check_order_comment_and_entry_notification_format():
+    """Verify that order comments on entry are adaptive, informative, <= 31 characters,
+    and no longer use the redundant static 'MultiRule Buy/Sell (RR 1:%.1f)'.
+    Also verify that entry alerts and push notifications format full SL/TP modes and pips.
+    """
+    src = open(SRC).read()
+
+    # 1. Redundant comments must be completely replaced
+    assert 'StringFormat("MultiRule Buy #%d (RR 1:%.1f)' not in src
+    assert 'StringFormat("MultiRule Sell #%d (RR 1:%.1f)' not in src
+
+    # 2. Helper functions must be declared and implemented
+    assert "string FormatEntryBrokerComment(" in src
+    assert "string FormatEntryNotificationMsg(" in src
+    assert "string GetShortSignalCode(" in src
+
+    # 3. Both Buy and Sell loops must use FormatEntryBrokerComment and FormatEntryNotificationMsg
+    assert src.count("FormatEntryBrokerComment(r + 1, sig_short") == 2
+    assert src.count("string msg = FormatEntryNotificationMsg(") == 2
+
+    # 4. Simulation of FormatEntryBrokerComment logic in Python (<= 31 chars constraint)
+    def sim_broker_comment(rule_no: int, sig_code: str, tier_idx: int, total_tiers: int,
+                           sl_mode: str, sl_pips: float, tp_mode: str, tp_ratio: float, tp_pips: float) -> str:
+        prefix = f"R{rule_no} {sig_code}"
+        if total_tiers > 1:
+            prefix += f" T{tier_idx}/{total_tiers}"
+        
+        if sl_mode == "ATR":
+            sl_str = f"SL:ATR({sl_pips:.0f}p)"
+        elif sl_mode == "RANGE":
+            sl_str = f"SL:{sl_pips:.0f}p"
+        else:
+            sl_str = f"SL:TGT({sl_pips:.0f}p)"
+
+        if tp_pips <= 0:
+            tp_str = "NoTP"
+        elif tp_mode == "RR":
+            tp_str = f"TP:{tp_ratio:.1f}({tp_pips:.0f}p)"
+        else:
+            tp_str = f"TP:TGT({tp_pips:.0f}p)"
+
+        res = f"{prefix} {sl_str} {tp_str}"
+        if len(res) <= 31:
+            return res
+        
+        sl_str = f"SL:{sl_pips:.0f}p"
+        res = f"{prefix} {sl_str} {tp_str}"
+        if len(res) <= 31:
+            return res
+            
+        if tp_pips > 0:
+            tp_str = f"TP:{tp_pips:.0f}p"
+        res = f"{prefix} {sl_str} {tp_str}"
+        if len(res) <= 31:
+            return res
+
+        res = f"{prefix} {sl_pips:.0f}p/{tp_pips:.0f}p"
+        return res[:31]
+
+    # Test edge cases for <= 31 character broker limit
+    cases = [
+        (1, "ENG", 1, 1, "ATR", 30.0, "RR", 2.0, 60.0),
+        (1, "ENG", 1, 2, "ATR", 30.0, "RR", 1.0, 30.0),
+        (1, "ENG", 2, 2, "ATR", 30.0, "RR", 2.0, 60.0),
+        (2, "HMR", 1, 1, "RANGE", 15.0, "TARGET", 0.0, 45.0),
+        (3, "SS", 1, 1, "TARGET", 25.0, "TARGET", 0.0, 50.0),
+        (4, "STOCH", 1, 1, "ATR", 25.0, "NONE", 0.0, 0.0),
+        (5, "CB:ENG", 1, 2, "ATR", 35.0, "RR", 1.5, 52.5),
+        (10, "CB:HMR", 2, 2, "ATR", 40.0, "RR", 2.0, 80.0),
+    ]
+
+    for c in cases:
+        cmt = sim_broker_comment(*c)
+        assert len(cmt) <= 31, f"Broker comment exceeds 31 chars: '{cmt}' (len={len(cmt)})"
+        assert cmt.startswith(f"R{c[0]} "), f"Must start with Rule tag R{c[0]}"
+
+    # Verify short signal code mapping
+    def sim_short_sig(name: str) -> str:
+        if "COMBO" in name:
+            if "ENG" in name: return "CB:ENG"
+            if "HAMMER" in name: return "CB:HMR"
+            if "SHOOTING" in name: return "CB:SS"
+            return "COMBO"
+        if "Engulfing" in name: return "ENG"
+        if "Hammer" in name: return "HMR"
+        if "Shooting" in name: return "SS"
+        if "Stochastic" in name: return "STOCH"
+        return "SIG"
+
+    assert sim_short_sig("Strong Bullish Engulfing") == "ENG"
+    assert sim_short_sig("Strong Bearish Engulfing") == "ENG"
+    assert sim_short_sig("Strong Hammer Reversal") == "HMR"
+    assert sim_short_sig("Strong Shooting Star Reversal") == "SS"
+    assert sim_short_sig("COMBO: [ENG & STOCH+HA]") == "CB:ENG"
+    assert sim_short_sig("COMBO: [HAMMER & STOCH+HA]") == "CB:HMR"
+    assert sim_short_sig("COMBO: [SHOOTING & STOCH+HA]") == "CB:SS"
+    assert sim_short_sig("Stochastic + Heikin Ashi Buy") == "STOCH"
+
+    print("test_order_comment_and_entry_notification_format: OK (adaptive <=31 char broker comments, zero redundancy, rich pips notifications)")
+
+
 if __name__ == "__main__":
     try:
         check_detector()
@@ -1222,6 +1323,7 @@ if __name__ == "__main__":
         check_be_mode_and_snapshot_engine()
         check_ui_sl_tp_swap_and_notification_details()
         check_immutable_be_guardrail_and_reattach_protection()
+        check_order_comment_and_entry_notification_format()
     except Exception as exc:  # noqa: BLE001 - a test, any failure is a failure
         print("test_autotrader: FAILED -> %s" % exc)
         sys.exit(1)

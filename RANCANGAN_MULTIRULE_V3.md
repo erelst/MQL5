@@ -792,7 +792,61 @@ Untuk meningkatkan *signal-to-noise ratio* dan mencegah kebingungan saat order M
      - Posisi re-attach tidak pernah memicu duplicate BE trigger.
      - Penarikan manual SL ke titik rugi mendisarm `be_applied` kembali ke `false` dan mencatat timestamp `manual_disarm_time`.
      - Masa jeda 15 detik memblokir re-lock prematur.
-   * Total 18 unit tests pada test suite terverifikasi **18/18 PASS (100%)**.
+   * Total 19 unit tests pada test suite terverifikasi **19/19 PASS (100%)**.
+
+---
+
+## XIII. REFAKTOR ORDER COMMENT BROKER (ADAPTIF <= 31 CHAR) & NOTIFIKASI ENTRI TERPERINCI
+
+### A. Masalah pada Format Komentar Lama
+1. **Redundansi Format Statis:**
+   * Sebelumnya order dikirim dengan komentar `StringFormat("MultiRule Buy #%d (RR 1:%.1f)", m + 1, g_rules[r].risk_reward_ratio)`.
+   * Kata `MultiRule Buy` (14 karakter) membuang kuota karakter terbatas padahal tipe order dan Magic Number sudah tercatat di sistem broker.
+   * Nilai `(RR 1:%.1f)` dicetak secara kaku bahkan ketika rule menggunakan `TP_MODE_TARGET` atau `TP = 0` (Tanpa TP), sehingga membingungkan trader.
+2. **Keterbatasan Fisik Server Broker MT5:**
+   * Di MetaTrader 5, protokol trade request membatasi field `comment` maksimal **31 karakter**. Format yang terlalu panjang akan dipotong paksa oleh server broker di tengah jalan.
+
+### B. Solusi Komentar Broker Adaptif (`FormatEntryBrokerComment`)
+1. **Hierarki Informasi Terpadu:**
+   * Menampilkan Rule ID (`R1`, `R2`), singkatan sinyal (`ENG`, `HMR`, `SS`, `STOCH`, `CB:ENG`, `CB:HMR`, `CB:SS`), Tier Multi-TP (`T1/2`, `T2/2`), mode SL dan pips, serta mode TP dan pips.
+2. **Contoh Format Output Komentar:**
+   * Mode Standard RR: `R1 ENG SL:ATR(30p) TP:2.0(60p)` (30 karakter)
+   * Multi-TP Tier 1/2: `R1 ENG T1/2 SL:30p TP:1.0(30p)` (30 karakter)
+   * Multi-TP Tier 2/2: `R1 ENG T2/2 SL:30p TP:2.0(60p)` (30 karakter)
+   * Mode TP Target: `R1 HMR SL:15p TP:TGT(45p)` (25 karakter)
+   * Mode Tanpa TP: `R1 STOCH SL:ATR(25p) NoTP` (25 karakter)
+3. **Mekanisme 4-Level Fallback Otomatis:**
+   * Jika panjang string melebihi 31 karakter, fungsi melakukan kondensasi bertingkat:
+     - Level 1: `R1 ENG T1/2 SL:ATR(30p) TP:2.0(60p)` (jika <= 31)
+     - Level 2: `R1 ENG T1/2 SL:30p TP:2.0(60p)` (persingkat SL)
+     - Level 3: `R1 ENG T1/2 SL:30p TP:60p` (persingkat TP)
+     - Level 4: `R1 ENG T1/2 30p/60p` (potong paksa <= 31 char)
+   * Menjamin komentar broker **100% tidak pernah melebihi 31 karakter**.
+
+### C. Notifikasi Entri Terperinci Multi-Channel (`FormatEntryNotificationMsg`)
+Format alert pop-up MT5, push notification smartphone, dan jurnal tab Experts disatukan dengan layout vertikal yang sangat bersih dan mudah dibaca:
+```text
+[BUY] EURUSD M5 | R1 [ENG] (BUY Tier 1/2)
+Entry: 1.05200 | Lot: 0.05 | Ticket: #12345678
+SL: ATR [1.04900 / 30.0 pips]
+TP: RR 2.0 [1.05800 / 60.0 pips]
+Signal bar: 2026.11.30 09:00
+```
+Jika order dibuka tanpa TP:
+```text
+TP: Tanpa TP (Manual / Trailing BE Active)
+```
+Jika order dibuka dengan mode Target Statis:
+```text
+TP: TARGET [1.05800 / 60.0 pips]
+```
+
+### D. Validasi Unit Testing (`test_autotrader.py`)
+* Fungsi uji `check_order_comment_and_entry_notification_format()` memverifikasi:
+  - Seluruh teks komentar statis lama telah tereliminasi.
+  - Simulasi kombinasi SL/TP mode dan tier selalu menghasilkan panjang $\le 31$ karakter.
+  - Pemetaan singkatan sinyal berjalan akurat untuk single maupun combo signal.
+* Total unit test meningkat menjadi **19/19 PASS (100%)**.
 
 
 

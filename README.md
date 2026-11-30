@@ -20,7 +20,7 @@ EA otomatis multi-aturan (*Multi-Rule List*) untuk eksekusi posisi berdasarkan p
   - **Mode Close Candle (`TF Close`)**: Sinyal divalidasi pada candle yang **baru saja tertutup** (bar index 1). Mode ini sengaja melewati pemeriksaan candle berjalan, karena candle yang belum tutup bisa berubah bentuk sampai detik terakhir. **Close yang dipakai mengikuti TF sinyalnya**: sinyal M1 divalidasi dengan close M1, sinyal M5 dengan close M5. Kolom `SEC:` disembunyikan di mode ini.
 - **Ergonomi UI & Box Preview Terkategori**: Tata letak form mengikuti prinsip *Risk First, Target Second* (Row C: Stop Loss di atas Row D: Take Profit) dengan terminal preview 4 kategori bold kontras tinggi.
 - **Auto Trail SL & TP Engine (EWMA True Range)**: Menggeser Stop Loss ke Break-Even (disesuaikan dengan spread), pemicu Proximity vs Profit, TP Extension berbasis Relative Volatility, penguncian SL Lock bertingkat, guardrail BE permanen pada re-attach ("sudah ya sudah"), serta penanganan pergeseran manual SL ke zona rugi dengan jeda 15 detik.
-- **Notifikasi Cerdas & Tier Tag**: Push notification mobile menyertakan alasan teknis spesifik (`Reason: ...`) dan identifikasi tier order (`(BUY Tier X/Y)`) untuk transaksi Multi-TP tanpa spam.
+- **Notifikasi Cerdas & Order Comment Adaptif**: Push notification mobile menyertakan alasan teknis spesifik (`Reason: ...`), identifikasi tier order (`(BUY Tier X/Y)`), serta komentar order broker yang ringkas adaptif (`<= 31 char`, cth: `R1 ENG SL:ATR(30p) TP:2.0(60p)`) bebas redundansi.
 - **Persistent State Storage**: Menyimpan seluruh konfigurasi rule ke file biner per akun secara aman.
 
 ---
@@ -45,7 +45,7 @@ README.md                          (file ini)
 DUAL_TIMEFRAME.md                  (dokumen lintas-EA: ATR base TF & duel M5/M1)
 RANCANGAN_MULTIRULE_V3.md          (arsitektur & spesifikasi teknis lengkap MultiRuleAutoTrader v3)
 RANCANGAN_RADAR_V2.md              (arsitektur & spesifikasi teknis lengkap TradeManagerReversalRadar v2)
-test_autotrader.py                 (unit test suite 18/18 validasi logika entry, trailing, dan UI)
+test_autotrader.py                 (unit test suite 19/19 validasi logika entry, trailing, dan UI)
 .gitignore
 MultiRuleAutoTrader/
    MultiRuleAutoTrader.mq5
