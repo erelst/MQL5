@@ -73,6 +73,7 @@ Menggantikan ATR lambat dengan rasio volatilitas *Relative Volatility* ($\text{R
 | **8. Persistensi State Antar-Reload** | Format biner dinaikkan ke v10 dengan kompatibilitas mundur penuh dari v9 ke bawah | `SaveStateToFile()` & `LoadStateFromFile()` v10 |
 | **9. Keterlambatan Lock saat Spike di TF Besar (H1/H4)** | Ditambahkan *Massive Gain Fast-Lock Override* (`gain >= 2x req_gain`) membypass syarat candle close | Kunci BE instan pada lonjakan masif $\ge 3\times$ TR |
 | **10. Duplikasi Notifikasi & Re-Attach / TF Switch ("Sudah Ya Sudah")** | Guardrail status live broker: jika SL posisi sudah di level BE atau profit (`SL >= Open` Buy, `SL <= Open` Sell), evaluasi BE otomatis di-bypass permanen | `RegisterPositionTracking` & `ProcessAutoTrailSLTP` |
+| **11. Pergeseran Manual SL ke Zona Rugi & Jeda 15 Detik** | Jika trader menarik manual SL kembali ke area rugi/non-profit, `be_applied` di-reset menjadi `false` dengan cooldown 15 detik agar EA tidak melawan tangan trader | `ProcessAutoTrailSLTP` (`manual_disarm_time`) |
 
 1. **Dua Tipe Trail BE (Pengamanan Modal Mandiri):**
    * **`TRAIL_BE_PROXIMITY` (`BE: PROX` - Default):** Mengunci SL ke Break-Even (`Open ± Spread`) saat sisa jarak menuju target TP $\le \text{BE\%}$ (default 20%) dan posisi sudah menempuh $\ge (100 - \text{BE})\%$ profit dari target awal.
@@ -90,7 +91,8 @@ Menggantikan ATR lambat dengan rasio volatilitas *Relative Volatility* ($\text{R
    * **Reset-on-Breach Lookback (Streak Reset):** Begitu harga mengalami retracement hingga candle ditutup di area impas (breakeven) atau rugi, rantai candle profit langsung terputus dan True Range di-reset ulang dari candle aktif (shift 0).
 5. **Multi TP Independen:** Setiap tiket posisi hasil pembagian Multi TP dipantau trailing-nya secara independen, difokuskan dari tingkat TP terdekat.
 6. **Toleransi Modifikasi Manual:** Jika SL atau TP digeser manual di chart:
-   - *SL Manual:* EA menerapkan proteksi satu arah (tidak akan memundurkan SL jika posisi SL manual sudah lebih baik/profit dari titik BE).
+   - *SL Manual ke Arah Profit:* EA menerapkan proteksi satu arah (tidak akan memundurkan SL jika posisi SL manual sudah lebih baik/profit dari titik BE).
+   - *SL Manual Ditarik ke Zona Rugi (Disarm & 15s Grace Period):* Jika trader sengaja menarik SL kembali ke area risiko/rugi (misal untuk memberikan ruang nafas saat volatilitas mendadak), engine mendeteksi transisi tersebut, me-reset `be_applied = false`, dan mengaktifkan masa jeda 15 detik (`manual_disarm_time`). Selama 15 detik ini EA tidak akan memodifikasi SL trader, dan setelah jeda berlalu engine siap mengunci kembali ke BE jika kondisi profit/proximity terpenuhi lagi.
    - *TP Manual:* Jarak proximity dan pemicu extend otomatis mengikuti level TP baru hasil modifikasi pengguna secara live.
 7. **Resolusi Tiket Posisi & Auto-Adopt Posisi EA:**
    - *Resolusi Tiket MT5:* Mengatasi perbedaan nomor Order Ticket vs Position Ticket di MT5 (Hedging/Market Execution) menggunakan resolver bertingkat (`order_ticket` -> `DEAL_POSITION_ID` -> active position scan) agar tiket posisi selalu valid dikawal.

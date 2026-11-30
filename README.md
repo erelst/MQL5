@@ -18,20 +18,23 @@ EA otomatis multi-aturan (*Multi-Rule List*) untuk eksekusi posisi berdasarkan p
 - **Entry Delay & Confirmation**: 
   - **Mode Detik (`Seconds`)**: Syarat harus bertahan terus-menerus tanpa terputus selama $N$ detik (default: 5 detik, 0 = instan). Jika terputus sekejap, timer direset dari awal. Kolom `SEC:` hanya muncul di mode ini.
   - **Mode Close Candle (`TF Close`)**: Sinyal divalidasi pada candle yang **baru saja tertutup** (bar index 1). Mode ini sengaja melewati pemeriksaan candle berjalan, karena candle yang belum tutup bisa berubah bentuk sampai detik terakhir. **Close yang dipakai mengikuti TF sinyalnya**: sinyal M1 divalidasi dengan close M1, sinyal M5 dengan close M5. Kolom `SEC:` disembunyikan di mode ini.
-- **Auto Trail SL & TP Engine**: Menggeser Stop Loss ke Break-Even (disesuaikan dengan spread) dan volatilitas ATR saat mendekati Take Profit.
+- **Ergonomi UI & Box Preview Terkategori**: Tata letak form mengikuti prinsip *Risk First, Target Second* (Row C: Stop Loss di atas Row D: Take Profit) dengan terminal preview 4 kategori bold kontras tinggi.
+- **Auto Trail SL & TP Engine (EWMA True Range)**: Menggeser Stop Loss ke Break-Even (disesuaikan dengan spread), pemicu Proximity vs Profit, TP Extension berbasis Relative Volatility, penguncian SL Lock bertingkat, guardrail BE permanen pada re-attach ("sudah ya sudah"), serta penanganan pergeseran manual SL ke zona rugi dengan jeda 15 detik.
+- **Notifikasi Cerdas & Tier Tag**: Push notification mobile menyertakan alasan teknis spesifik (`Reason: ...`) dan identifikasi tier order (`(BUY Tier X/Y)`) untuk transaksi Multi-TP tanpa spam.
 - **Persistent State Storage**: Menyimpan seluruh konfigurasi rule ke file biner per akun secara aman.
 
 ---
 
-## 2. Trade Manager & Engulfing Radar (`TradeManagerEngulfingRadar.mq5`)
+## 2. Trade Manager & Reversal Radar (`TradeManagerReversalRadar.mq5`)
 
 Dashboard manajemen posisi terbuka dan pemantau multi-symbol real-time.
 
 ### Fitur Utama:
-- **Order Manager Tab**: Pilih posisi/order secara selektif atau massal (`SELECT ALL`, `CLEAR`), atur SL/TP massal, dan Auto Break-Even (BE).
-- **Engulfing Radar Tab**: Pantau berbagai simbol dan timeframe secara simultan dengan deteksi *Strong Engulfing* real-time.
+- **Order Manager Tab**: Pilih posisi/order secara selektif atau massal (`SELECT ALL`, `CLEAR`), atur SL/TP massal, Auto Break-Even (BE), dan Auto Trail EWMA TR dengan proteksi anti-spam re-attach dan jeda pergeseran SL manual.
+- **Reversal Radar Tab**: Pantau berbagai simbol dan timeframe secara simultan dengan deteksi *Strong Engulfing*, *Strong Hammer & Shooting Star*, serta *Stochastic + Heikin Ashi* real-time.
+- **Mode Sinyal Fleksibel**: Mendukung `ANY (OR)` dan `COMBO (AND)` dengan toleransi filter delay (`% TF Progress` vs `TF Close`).
 - **Pagination Dinamis**: Navigasi halaman otomatis untuk daftar posisi dan watchlist radar.
-- **Persistensi State**: Menyimpan watchlist radar dan konfigurasi Auto-BE secara permanen.
+- **Persistensi State Tangguh**: Menyimpan watchlist radar, filter, dan konfigurasi Auto-BE secara permanen dalam format biner.
 
 ---
 
@@ -40,14 +43,16 @@ Dashboard manajemen posisi terbuka dan pemantau multi-symbol real-time.
 ```
 README.md                          (file ini)
 DUAL_TIMEFRAME.md                  (dokumen lintas-EA: ATR base TF & duel M5/M1)
-test_autotrader.py                 (self-check logika sinyal & entry AutoTrader)
+RANCANGAN_MULTIRULE_V3.md          (arsitektur & spesifikasi teknis lengkap MultiRuleAutoTrader v3)
+RANCANGAN_RADAR_V2.md              (arsitektur & spesifikasi teknis lengkap TradeManagerReversalRadar v2)
+test_autotrader.py                 (unit test suite 18/18 validasi logika entry, trailing, dan UI)
 .gitignore
 MultiRuleAutoTrader/
    MultiRuleAutoTrader.mq5
    README.md
    MultiRuleAutoTrader_preview.html
-TradeManagerEngulfingRadar/
-   TradeManagerEngulfingRadar.mq5
+TradeManagerReversalRadar/
+   TradeManagerReversalRadar.mq5
    README.md
    dashboard_preview.html
 ```

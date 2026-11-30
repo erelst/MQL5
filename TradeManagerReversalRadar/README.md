@@ -12,7 +12,10 @@ Tool Expert Advisor (EA) multi-simbol untuk MetaTrader 5 dengan dashboard intera
   - Posisi yang dibuka oleh `MultiRuleAutoTrader` (Magic `882201`) otomatis terdeteksi dengan badge neon cyan **`[AT TRAIL]`**.
   - Tombol aktivasi di OrderManager otomatis melewati (*skip*) posisi tersebut untuk melindungi posisi dari konflik modifikasi ganda antara kedua EA.
 - **Auto Trail Engine (EWMA True Range)**:
-  - **Trail BE**: Mengunci Stop Loss ke Break-Even (`Open + Spread` untuk Buy, `Open - Spread` untuk Sell) saat sisa jarak ke target TP awal $\le 30\%$ (`BE DIST %`).
+  - **Trail BE**: Mengunci Stop Loss ke Break-Even (`Open + Spread` untuk Buy, `Open - Spread` untuk Sell) saat sisa jarak ke target TP awal $\le 30\%$ (`BE DIST %`) atau mode profit terpenuhi.
+  - **Guardrail Re-Attach Mutlak ("Sudah Ya Sudah")**: Jika posisi yang diadopsi atau dipantau sudah memiliki SL di area BE/profit, sistem secara permanen menandai `be_applied = true` sehingga pergantian timeframe atau restart MT5 tidak pernah memicu notifikasi duplikat.
+  - **Penanganan SL Manual ke Zona Rugi & Jeda 15 Detik**: Jika trader menggeser manual SL kembali ke area rugi/non-profit, status `be_applied` otomatis di-reset menjadi `false` dengan masa jeda 15 detik agar EA tidak langsung menarik paksa SL trader kembali ke BE.
+  - **Notifikasi Push Ringkas Berisi Alasan & Tier Tag**: Mengirimkan alasan pemicu teknis secara transparan (`Reason: ...`) dan menyematkan tag tier posisi (cth: `(BUY Tier 1/2)`) tanpa spam.
   - **Trail TP Extension**: Memperpanjang TP secara dinamis jika harga mendekati target ($\le 1.10\text{TR}$) bersamaan dengan lonjakan volatilitas pasar ($\text{RelVol} \ge 1.60\times$).
   - **Trail SL Lock (Cycle 2+)**: Mengunci SL ke level TP sebelumnya saat harga mendekati target baru.
   - Form kontrol khusus di Action Deck bawah lengkap dengan input `BASE TF`, `MAX DIST TR`, `RELVOL THRESH`, dan `BE DIST %`.

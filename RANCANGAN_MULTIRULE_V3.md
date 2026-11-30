@@ -732,6 +732,69 @@ Untuk meningkatkan *signal-to-noise ratio* dan mencegah kebingungan saat order M
 3. **Sinkronisasi Penuh:**
    * Diterapkan serentak ke `MultiRuleAutoTrader.mq5`, `TradeManagerReversalRadar.mq5`, dan `MultiRuleAutoTrader_preview.html`.
 
+---
+
+## XII. GUARDRAIL MUTLAK BREAK-EVEN & PENANGANAN SL MANUAL (RE-ATTACH PROTECTION & DYNAMIC RE-ARMING)
+
+### A. Latar Belakang Masalah
+1. **Masalah Duplikasi Notifikasi saat Re-Attach / Timeframe Switch:**
+   * Ketika trader mengganti timeframe chart, mengkompilasi ulang kode, atau me-restart terminal MetaTrader 5, fungsi `OnInit()` memanggil `RegisterPositionTracking()` untuk mengadopsi posisi aktif di broker.
+   * Jika posisi tersebut sebelumnya telah berhasil dikunci ke level Break-Even (BE), inisialisasi state lokal yang mereset flag `be_applied = false` menyebabkan mesin trailing mengevaluasi kembali syarat BE pada tick berikutnya.
+   * Akibatnya, broker menerima permintaan modifikasi SL yang redundan, memicu bunyi alert dan notifikasi push berulang ("spam BE") meskipun harga SL tidak berubah sama sekali.
+2. **Masalah Perebutan Kontrol SL Manual Trader vs Otomatisasi EA:**
+   * Di sisi lain, jika flag `be_applied` dikunci mati secara permanen tanpa mekanisme re-arm, trader yang secara sengaja menarik SL kembali ke area rugi/non-profit (misal untuk memberikan ruang nafas posisi saat terjadi flash spike berita) akan kehilangan perlindungan otomatis trailing BE saat harga kembali bergerak menguntungkan.
+   * Sebaliknya, jika EA langsung mencoba mengunci kembali SL ke BE dalam milidetik yang sama, terjadi pertarungan (*fighting the trader's hand*) di mana EA terus menolak keputusan manual trader.
+
+### B. Guardrail Re-Attach Mutlak ("Sudah Ya Sudah")
+1. **Inspeksi Level SL Live Broker pada Tahap Adopsi:**
+   * Saat `RegisterPositionTracking()` dijalankan, EA langsung memeriksa posisi SL riil di broker:
+     ```mql5
+     bool is_already_be = false;
+     if(ptype == POSITION_TYPE_BUY  && cur_pos_sl >= (open_p - eps)) is_already_be = true;
+     if(ptype == POSITION_TYPE_SELL && cur_pos_sl > 0 && cur_pos_sl <= (open_p + eps)) is_already_be = true;
+     ```
+   * Jika SL posisi memang sudah berada di titik impas atau zona profit (`is_already_be = true`), slot tracking diinisialisasi langsung dengan `be_applied = true`.
+2. **Bypass Evaluasi Realtime:**
+   * Pada setiap siklus `ProcessAutoTrailSLTP()`, jika `cur_sl` posisi broker sudah berada di level BE atau profit, sistem mempertahankan status `be_applied = true` dan langsung melewati evaluasi pemicu BE.
+   * Prinsip: **"Sudah ya sudah"**. Tidak ada pengiriman order modifikasi duplikat ke server broker dan tidak ada alert berulang yang mengganggu.
+
+### C. Deteksi Pergeseran SL Manual ke Zona Rugi & Jeda 15 Detik (Grace Period)
+1. **Deteksi Transisi ke Non-Profit:**
+   * Jika sebuah posisi yang sebelumnya tercatat `be_applied == true` mengalami perubahan di mana `cur_sl` berpindah kembali ke zona rugi (`cur_sl < open_p - eps` untuk Buy, atau `cur_sl > open_p + eps` untuk Sell):
+     ```mql5
+     if(is_at_or_above_be)
+     {
+        g_tracking_list[i].be_applied = true;
+     }
+     else
+     {
+        if(g_tracking_list[i].be_applied)
+        {
+           g_tracking_list[i].manual_disarm_time = TimeCurrent();
+           g_tracking_list[i].be_applied = false;
+        }
+     }
+     ```
+2. **Grace Period 15 Detik Tanpa Gangguan:**
+   * Saat terdeteksi ditarik manual ke zona rugi, timestamp `manual_disarm_time` dicatat dan `be_applied` di-reset menjadi `false`.
+   * Selama kurun waktu 15 detik berikutnya (`TimeCurrent() - manual_disarm_time < 15`), mesin trailing dilarang menyentuh atau memodifikasi SL posisi tersebut.
+   * Hal ini menghormati keputusan manual trader sepenuhnya dan memberikan waktu bagi trader untuk menyesuaikan level risiko tanpa dilawan oleh EA.
+3. **Re-Arming Otomatis:**
+   * Begitu masa jeda 15 detik terlewati, status proteksi kembali aktif. Jika market berbalik menguntungkan dan kembali memenuhi ambang batas proximity ($\le 20\%$) atau gain profit ($\ge 1.5\times\text{TR}$), engine akan dengan aman mengunci kembali posisi tersebut ke Break-Even lengkap dengan notifikasi alasan spesifik.
+
+### D. Sinkronisasi Lintas-EA & Validasi Unit Test
+1. **Konsistensi Kode:**
+   * Struktur data `SPositionTracking` pada kedua EA (`MultiRuleAutoTrader.mq5` dan `TradeManagerReversalRadar.mq5`) kini memiliki field `manual_disarm_time`.
+   * Logika adopsi `RegisterPositionTracking()` dan evaluasi `ProcessAutoTrailSLTP()` identik dan konsisten 100%.
+2. **Cakupan Pengujian (`test_autotrader.py`):**
+   * Ditambahkan unit test `test_immutable_be_guardrail_and_reattach_protection()` yang menguji:
+     - Adopsi posisi dengan SL di zona BE/profit mengaktifkan flag `be_applied = true` secara permanen.
+     - Posisi re-attach tidak pernah memicu duplicate BE trigger.
+     - Penarikan manual SL ke titik rugi mendisarm `be_applied` kembali ke `false` dan mencatat timestamp `manual_disarm_time`.
+     - Masa jeda 15 detik memblokir re-lock prematur.
+   * Total 18 unit tests pada test suite terverifikasi **18/18 PASS (100%)**.
+
+
 
 
 
