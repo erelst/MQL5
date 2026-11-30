@@ -688,11 +688,50 @@ Berbeda dengan SL yang harus selalu memiliki batas aman broker untuk mencegah ke
 
 ---
 
-### E. Format Serialisasi Biner (State Version 9) & Unit Testing
-* Format file penyimpanan biner (`.bin`) dinaikkan menjadi **versi 9**:
-  * Menyimpan `tp_mode`, `tp_target_buy`, dan `tp_target_sell` per rule dan form state.
-  * Menjaga kompatibilitas mundur (*backward compatibility*) membaca format v8, v7, v6, v5, dan v4 lama.
-* Seluruh 15 fungsi uji pada `test_autotrader.py` berhasil diverifikasi dan lulus 100%.
+### E. Format Serialisasi Biner (State Version 10) & Unit Testing
+* Format file penyimpanan biner (`.bin`) dinaikkan menjadi **versi 10**:
+  * Menyimpan `be_mode` dan `trail_be_profit_mult` per rule dan form state.
+  * Menjaga kompatibilitas mundur (*backward compatibility*) membaca format v9, v8, v7, v6, v5, dan v4 lama.
+* Seluruh 17 fungsi uji pada `test_autotrader.py` berhasil diverifikasi dan lulus 100%.
+
+---
+
+## XI. REFAKTOR ERGONOMI UI, PREVIEW BOX TERKATEGORI, & NOTIFIKASI DETAIL
+
+### A. Penataan Ulang Form Input (Row C: Stop Loss & Row D: Take Profit)
+Berdasarkan kaidah psikologi trading dan manajemen risiko profesional (*Risk First, Target Second*), prioritas utama seorang trader adalah membatasi potensi risiko kerugian sebelum mengejar target profit. Oleh karena itu, posisi baris form input ditata ulang:
+1. **Row C (Atas - Proteksi Risiko Stop Loss):**
+   * Tombol Toggle: `[ SL: ATR% ]` / `[ SL: RANGE ]` / `[ SL: TARGET ]`
+   * Input Nilai: `% ATR:` / `PIPS:` / `BUY SL:` & `SELL SL:`
+   * Label Petunjuk: Menjelaskan mekanisme buffer volatilitas dinamis atau Smart Pip Engine universal.
+2. **Row D (Bawah - Target Take Profit & Pengaturan Eksekusi):**
+   * Tombol Toggle: `[ TP: RR ]` / `[ TP: TARGET ]`
+   * Input Nilai: Rasio `RR:` / `B TP:` & `S TP:`
+   * Kontrol Eksekusi: Pilihan Timeframe `TF:`, tombol fallback `[M1: ON]`, dan kuota `MAX:` order.
+
+### B. Refaktor Visual Box Preview (4 Kategori Terstruktur & Teks Bold)
+Ukuran fisik `CARD_SIM_BOX` tetap dipertahankan ramping dan presisi (~464px x 290px) tanpa memperbesar dimensi box, namun keterbacaan teks ditingkatkan drastis:
+1. **Tipografi Bold Penuh:** Seluruh teks pada terminal preview kini menggunakan atribut `bold = true` (8pt/7pt) dengan kontras warna neon tema visual MT5 (Cyan, Gold, Bull-Green, Bear-Red).
+2. **Kategorisasi 4 Blok Visual:**
+   * **`[1] TARGET & EKSEKUSI`:** Simbol, Timeframe (+M1 fallback), Arah transaksi, Tag Rule aktif, Ukuran Lot, Multi-TP, dan Mode Sinyal (`ANY` vs `COMBO`).
+   * **`[2] PROTEKSI SL & TP`:** Menampilkan baris `Stop Loss` di atas `Take Profit` (konsisten dengan urutan baris form input).
+   * **`[3] SINYAL & FILTER`:** Daftar sinyal aktif yang terpilih beserta status toleransi filter.
+   * **`[4] AUTO TRAIL ENGINE`:** Status aktif mesin, detail mode BE (`BE: PROX` vs `BE: PROF`), persentase perpanjangan TP Extend, dan proteksi kunci SL Lock ke Prev TP.
+
+### C. Notifikasi Push Ringkas Berisi Alasan & Tag Tier Multi-TP
+Untuk meningkatkan *signal-to-noise ratio* dan mencegah kebingungan saat order Multi-TP digeser bersamaan:
+1. **Alasan Spesifik Pemicu (`Reason: ...`):**
+   * *Trail BE (Proximity):* `Reason: Proximity (Sisa TP 18% <= 20%)` atau `Reason: TP=0 Fallback (Gain >= 80% SL Initial)`
+   * *Trail BE (Profit):* `Reason: Profit Filter (Gain 24.5p >= 22.0p | Leg: 2)`
+   * *Trail BE (Fast-Lock):* `Reason: Fast-Lock Surge (Gain 45.0p >= 2x Target)`
+   * *Trail TP Extend:* `Reason: Vol Spike (RelVol 1.85x >= 1.25x) | Sisa TP 15% <= 20%`
+   * *Trail SL Lock:* `Reason: In Zone (Cycle 1) -> SL Dikunci ke Prev TP (1.08900)`
+2. **Tag Tier Posisi (`Tier X/Y`):**
+   * Helper `GetPositionTierTag()` secara otomatis mendeteksi urutan target posisi Multi-TP dan menyematkan tag seperti `(BUY Tier 1/2)` dan `(BUY Tier 2/2)`.
+   * Pada order tunggal (tanpa Multi-TP), tag tier otomatis dihilangkan menjadi `(BUY)` biasa tanpa menambah noise.
+3. **Sinkronisasi Penuh:**
+   * Diterapkan serentak ke `MultiRuleAutoTrader.mq5`, `TradeManagerReversalRadar.mq5`, dan `MultiRuleAutoTrader_preview.html`.
+
 
 
 

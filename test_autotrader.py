@@ -582,7 +582,8 @@ def check_rr_and_relvol_precision_and_parsing():
     assert format_rr(2.0) == "1:2.0"
     
     # 3. Form input creation must use FormatFloatClean
-    assert 'CreateEdit("INP_RR", root_x + 200, row_c_y, 48, 20, FormatFloatClean(g_form_rr, 2)' in src
+    assert ('CreateEdit("INP_RR", root_x + 200, row_d_y, 48, 20, FormatFloatClean(g_form_rr, 2)' in src or
+            'CreateEdit("INP_RR", root_x + 200, row_c_y, 48, 20, FormatFloatClean(g_form_rr, 2)' in src)
     assert 'CreateEdit("INP_ATR_MULT"' in src and 'FormatFloatClean(g_form_atr_mult, 2)' in src
     
     # 4. Table list display: SL/TP column uses sltp_disp, TYPE column displays COMBO (AND) / ANY (OR)
@@ -592,10 +593,10 @@ def check_rr_and_relvol_precision_and_parsing():
     assert 'ANY (OR)' in src
     
     # 5. UI preview terminal deck decomposes Trail into explicit BE, EXT, D & RelVol lines
-    assert '• BE Trigger (Profit): Gain >= %.1fx TR -> Kunci BE' in src
-    assert '• BE Trigger (Proximity): Sisa Target <= %.0f%% -> Kunci BE' in src
-    assert '• TP Extend Dist (EXT%%): Sisa Target <= %.0f%%' in src
-    assert '• Max Dist TR (D): <= %.1f TR | RelVol: >= %sx' in src
+    assert 'BE Trigger (Profit): Gain >= %.1fx TR -> Kunci BE' in src
+    assert 'BE Trigger (Proximity): Sisa Target <= %.0f%% -> Kunci BE' in src
+    assert ('TP Extend : Sisa Target <= %.0f%% | RelVol >= %sx' in src or 'TP Extend Dist (EXT%%): Sisa Target <= %.0f%%' in src)
+    assert ('Max Dist  : <= %.1f TR | SL Lock: Prev TP (Cycle 2+)' in src or 'Max Dist TR (D): <= %.1f TR | RelVol: >= %sx' in src)
     
     # 6. Capture & Submit use ParseDoubleClean
     assert 'ParseDoubleClean(ObjectGetString(0, g_prefix + "INP_RR", OBJPROP_TEXT))' in src
@@ -638,9 +639,9 @@ def check_sl_multi_mode_and_smart_pip_engine():
     assert "state_ver >= 8" in src
 
     # 4. Preview Terminal Box dedicated Stop Loss line & live edit listener
-    assert 'Stop Loss: [ATR%%] Nilai: %.0f%% ATR' in src
-    assert 'Stop Loss: [RANGE] Jarak: %.1f Pips' in src
-    assert 'Stop Loss: [TARGET]' in src
+    assert ('Stop Loss: [ATR%%]' in src or 'SL: [ATR%%]' in src)
+    assert ('Stop Loss: [RANGE]' in src or 'SL: [RANGE]' in src)
+    assert ('Stop Loss: [TARGET]' in src or 'SL: [TARGET]' in src)
     assert 'CHARTEVENT_OBJECT_ENDEDIT' in src
 
     # 5. Signal triggers wired with ComputeStopLossPrice
@@ -809,8 +810,8 @@ def check_tp_target_mode_and_empty_fallback():
     assert "ComputeTakeProfitPrice(sym, sig_tf, POSITION_TYPE_SELL, bid, sl_price, spread, digits, g_rules[r].tp_mode, g_rules[r].risk_reward_ratio, g_rules[r].tp_target_buy, g_rules[r].tp_target_sell, r);" in src
 
     # 5. Preview Terminal Box TP line
-    assert "Take Profit: [RR] Rasio" in src
-    assert "Take Profit: [TARGET]" in src
+    assert ('Take Profit: [RR] Rasio' in src or 'TP: [RR] Rasio' in src)
+    assert ('Take Profit: [TARGET]' in src or 'TP: [TARGET]' in src)
 
     # -------------------------------------------------------------
     # Python Simulation & Verification of ComputeTakeProfitPrice
@@ -1030,6 +1031,92 @@ def check_be_mode_and_snapshot_engine():
     print("test_be_mode_and_snapshot_engine: OK (UI Row F toggle, dynamic label, EWMA TR snapshot, TP=0 fallback, v10 persistence)")
 
 
+def check_ui_sl_tp_swap_and_notification_details():
+    """Verify UI SL/TP Row Swap, Categorized Bold Preview, and Concise Notifications:
+    1. Form UI: Row C (y = upper_y + 72) renders SL MODE, Row D (y = upper_y + 96) renders TP MODE
+    2. HTML Preview has identical row order: row-sl on Row C, row-tp on Row D
+    3. Preview Terminal Box organized into 4 categorized visual sections ([1] TARGET, [2] PROTEKSI SL & TP, [3] SINYAL, [4] AUTO TRAIL ENGINE)
+    4. All preview terminal labels use bold = true
+    5. Push notifications include concise reasons ('Reason:') and Tier tags ('Tier %d/%d') for Trail BE, TP Extend, and SL Lock
+    6. TradeManagerReversalRadar synchronized with identical notifications and tier helper
+    """
+    src_at = open(SRC).read()
+    src_tm = open(os.path.join(os.path.dirname(os.path.dirname(SRC)), "TradeManagerReversalRadar", "TradeManagerReversalRadar.mq5")).read()
+    src_html = open(os.path.join(os.path.dirname(SRC), "MultiRuleAutoTrader_preview.html")).read()
+
+    # 1. Form UI Swap in AutoTrader MQ5
+    assert 'CreateLabel("LBL_SL_MODE", root_x + 22, row_c_y + 3, "SL MODE:", CLR_TEXT_PURE, 8, true);' in src_at
+    assert 'CreateButton("BTN_TOGGLE_SL_MODE", root_x + 85, row_c_y, 90, 20, sl_btn_lbl' in src_at
+    assert 'CreateLabel("LBL_TP_MODE", root_x + 22, row_d_y + 3, "TP MODE:", CLR_TEXT_PURE, 8, true);' in src_at
+    assert 'CreateButton("BTN_TOGGLE_TP_MODE", root_x + 85, row_d_y, 85, 20, tp_btn_lbl' in src_at
+
+    # 2. HTML Preview Row Order
+    idx_row_sl = src_html.find('id="row-sl"')
+    idx_row_tp = src_html.find('id="row-tp"')
+    assert idx_row_sl > 0 and idx_row_tp > 0, "Both row-sl and row-tp must exist in HTML"
+    assert idx_row_sl < idx_row_tp, "row-sl (Row C) must precede row-tp (Row D) in HTML"
+
+    # 3. Categorized Preview Terminal Sections
+    assert '[1] TARGET :' in src_at
+    assert '[2] PROTEKSI SL & TP :' in src_at
+    assert '[3] SINYAL :' in src_at
+    assert '[4] AUTO TRAIL ENGINE: AKTIF (ON)' in src_at
+    assert '[4] AUTO TRAIL ENGINE: OFF' in src_at
+
+    # 4. Bold font for preview terminal labels
+    assert 'CreateLabel("SIM_L1", prev_x + 10, line_y,       l1, CLR_TEXT_PURE, 8, true);' in src_at
+    assert 'CreateLabel("SIM_L2", prev_x + 10, line_y + 16,  l2, CLR_GOLD_NEON, 8, true);' in src_at
+    assert 'CreateLabel("SIM_L3", prev_x + 10, line_y + 34,  l3, CLR_CYAN_NEON, 8, true);' in src_at
+    assert 'CreateLabel("SIM_L4", prev_x + 10, line_y + 50,  l4, sl_clr, 8, true);' in src_at
+    assert 'CreateLabel("SIM_L5", prev_x + 10, line_y + 66,  l5, tp_clr, 8, true);' in src_at
+    assert 'CreateLabel("SIM_L6", prev_x + 10, line_y + 84,  l6, CLR_CYAN_NEON, 8, true);' in src_at
+    assert 'CreateLabel("SIM_L7",  prev_x + 10, line_y + 110, l7,  CLR_GOLD_NEON, 8, true);' in src_at
+
+    # 5. Position Tier Tag and Notification Reasons in AutoTrader MQ5
+    assert 'string GetPositionTierTag(ulong ticket, string sym, ulong magic, ENUM_POSITION_TYPE ptype, double cur_tp)' in src_at
+    assert '[TRAIL BE] %s #%d (BUY%s)\\nReason: %s\\nAction: Move SL to Break-Even' in src_at
+    assert '[TRAIL BE] %s #%d (SELL%s)\\nReason: %s\\nAction: Move SL to Break-Even' in src_at
+    assert '[TRAIL TP EXTEND] %s #%d (BUY%s)\\nReason: %s\\nAction: Extend TP (Cycle %d)' in src_at
+    assert '[TRAIL TP EXTEND] %s #%d (SELL%s)\\nReason: %s\\nAction: Extend TP (Cycle %d)' in src_at
+    assert '[TRAIL SL LOCK] %s #%d (BUY%s)\\nReason: %s\\nAction: Lock SL to Prev TP' in src_at
+    assert '[TRAIL SL LOCK] %s #%d (SELL%s)\\nReason: %s\\nAction: Lock SL to Prev TP' in src_at
+
+    # 6. TradeManager Notification Synchronization
+    assert 'string GetPositionTierTag(ulong ticket, string sym, ulong magic, ENUM_POSITION_TYPE ptype, double cur_tp)' in src_tm
+    assert '[TRAIL BE] %s #%d (BUY%s)\\nReason: %s\\nAction: Move SL to Break-Even' in src_tm
+    assert '[TRAIL BE] %s #%d (SELL%s)\\nReason: %s\\nAction: Move SL to Break-Even' in src_tm
+    assert '[TRAIL TP EXTEND] %s #%d (BUY%s)\\nReason: %s\\nAction: Extend TP (Cycle %d)' in src_tm
+    assert '[TRAIL TP EXTEND] %s #%d (SELL%s)\\nReason: %s\\nAction: Extend TP (Cycle %d)' in src_tm
+    assert '[TRAIL SL LOCK] %s #%d (BUY%s)\\nReason: %s\\nAction: Lock SL to Previous TP Level' in src_tm
+    assert '[TRAIL SL LOCK] %s #%d (SELL%s)\\nReason: %s\\nAction: Lock SL to Previous TP Level' in src_tm
+
+    # 7. Python simulation of GetPositionTierTag logic
+    positions = [
+        {"ticket": 101, "symbol": "EURUSD", "magic": 882201, "ptype": "BUY", "tp": 1.0850},
+        {"ticket": 102, "symbol": "EURUSD", "magic": 882201, "ptype": "BUY", "tp": 1.0900},
+    ]
+    def sim_get_tier_tag(tkt, sym, magic, ptype, cur_tp):
+        peers = [p for p in positions if p["symbol"] == sym and p["magic"] == magic and p["ptype"] == ptype]
+        if len(peers) <= 1:
+            return ""
+        tier = 1
+        for p in peers:
+            if cur_tp > 0 and p["tp"] > 0:
+                if ptype == "BUY" and p["tp"] < cur_tp:
+                    tier += 1
+                elif ptype == "SELL" and p["tp"] > cur_tp:
+                    tier += 1
+            elif p["ticket"] < tkt:
+                tier += 1
+        return f" Tier {tier}/{len(peers)}"
+
+    assert sim_get_tier_tag(101, "EURUSD", 882201, "BUY", 1.0850) == " Tier 1/2"
+    assert sim_get_tier_tag(102, "EURUSD", 882201, "BUY", 1.0900) == " Tier 2/2"
+    assert sim_get_tier_tag(101, "GBPUSD", 882201, "BUY", 1.2500) == ""
+
+    print("test_ui_sl_tp_swap_and_notification_details: OK (Row C/D swapped, bold 4-category preview, concise reasons & Tier tags)")
+
+
 if __name__ == "__main__":
     try:
         check_detector()
@@ -1048,6 +1135,7 @@ if __name__ == "__main__":
         check_sl_multi_mode_and_smart_pip_engine()
         check_tp_target_mode_and_empty_fallback()
         check_be_mode_and_snapshot_engine()
+        check_ui_sl_tp_swap_and_notification_details()
     except Exception as exc:  # noqa: BLE001 - a test, any failure is a failure
         print("test_autotrader: FAILED -> %s" % exc)
         sys.exit(1)

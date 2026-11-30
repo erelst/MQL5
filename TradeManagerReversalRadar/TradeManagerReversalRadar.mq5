@@ -1288,6 +1288,38 @@ void RegisterPositionTracking(ulong ticket, string sym, ENUM_TIMEFRAMES tf, doub
    g_tracking_list[size].active            = true;
 }
 
+//+------------------------------------------------------------------+
+//| POSITION TIER IDENTIFIER HELPER (FOR MULTI-TP NOTIFICATIONS)    |
+//+------------------------------------------------------------------+
+string GetPositionTierTag(ulong ticket, string sym, ulong magic, ENUM_POSITION_TYPE ptype, double cur_tp)
+{
+   int total_peers = 0;
+   int my_tier = 1;
+   for(int p = PositionsTotal() - 1; p >= 0; p--)
+   {
+      if(m_position.SelectByIndex(p))
+      {
+         if(m_position.Symbol() == sym && m_position.Magic() == magic && m_position.PositionType() == ptype)
+         {
+            total_peers++;
+            double other_tp = m_position.TakeProfit();
+            if(other_tp > 0 && cur_tp > 0)
+            {
+               if(ptype == POSITION_TYPE_BUY  && other_tp < cur_tp) my_tier++;
+               if(ptype == POSITION_TYPE_SELL && other_tp > cur_tp) my_tier++;
+            }
+            else if(m_position.Ticket() < ticket)
+            {
+               my_tier++;
+            }
+         }
+      }
+   }
+   m_position.SelectByTicket(ticket);
+   if(total_peers <= 1) return "";
+   return StringFormat(" Tier %d/%d", my_tier, total_peers);
+}
+
 void ProcessAutoTrailSLTP()
 {
    static datetime s_last_manual_adopt = 0;
@@ -1355,6 +1387,9 @@ void ProcessAutoTrailSLTP()
       {
          double base_target_dist = g_tracking_list[i].initial_tp_dist;
          if(base_target_dist <= 0 && cur_tp > 0) base_target_dist = MathAbs(cur_tp - open_p);
+         string be_reason = "";
+         double pip_sz = GetSmartPipSize(sym);
+         if(pip_sz <= 0) pip_sz = _Point;
 
          if(InpTrailBEMode == TRAIL_BE_PROFIT)
          {
@@ -1370,17 +1405,32 @@ void ProcessAutoTrailSLTP()
             if(ptype == POSITION_TYPE_BUY)
             {
                double cur_gain = bid - open_p;
-               if(cur_gain >= req_gain && (leg_bars >= 2 || cur_gain >= (2.0 * req_gain)) && bid > (open_p + spread)) trigger_be = true;
+               if(cur_gain >= req_gain && (leg_bars >= 2 || cur_gain >= (2.0 * req_gain)) && bid > (open_p + spread))
+               {
+                  trigger_be = true;
+                  if(cur_gain >= (2.0 * req_gain))
+                     be_reason = StringFormat("Fast-Lock Surge (Gain %.1fp >= 2x Target)", cur_gain / pip_sz);
+                  else
+                     be_reason = StringFormat("Profit Filter (Gain %.1fp >= %.1fp | Leg: %d)", cur_gain / pip_sz, req_gain / pip_sz, leg_bars);
+               }
             }
             else if(ptype == POSITION_TYPE_SELL)
             {
                double cur_gain = open_p - ask;
-               if(cur_gain >= req_gain && (leg_bars >= 2 || cur_gain >= (2.0 * req_gain)) && ask < (open_p - spread)) trigger_be = true;
+               if(cur_gain >= req_gain && (leg_bars >= 2 || cur_gain >= (2.0 * req_gain)) && ask < (open_p - spread))
+               {
+                  trigger_be = true;
+                  if(cur_gain >= (2.0 * req_gain))
+                     be_reason = StringFormat("Fast-Lock Surge (Gain %.1fp >= 2x Target)", cur_gain / pip_sz);
+                  else
+                     be_reason = StringFormat("Profit Filter (Gain %.1fp >= %.1fp | Leg: %d)", cur_gain / pip_sz, req_gain / pip_sz, leg_bars);
+               }
             }
          }
          else
          {
             // Fallback jika TP=0 (manual TP), gunakan initial_sl_dist atau 1.5x snapshot TR
+            bool is_tp_zero = (base_target_dist <= 0);
             if(base_target_dist <= 0)
             {
                if(g_tracking_list[i].initial_sl_dist > 0)
@@ -1403,7 +1453,13 @@ void ProcessAutoTrailSLTP()
                   double rem_dist = eval_tp - bid;
                   double cur_gain = bid - open_p;
                   if(rem_dist <= max_rem_allowed && cur_gain >= min_profit_req && bid > (open_p + spread))
+                  {
                      trigger_be = true;
+                     if(is_tp_zero)
+                        be_reason = StringFormat("TP=0 Fallback (Gain %.1fp >= %.1fp)", cur_gain / pip_sz, min_profit_req / pip_sz);
+                     else
+                        be_reason = StringFormat("Proximity (Sisa TP %.0f%% <= %.0f%%)", (rem_dist / base_target_dist) * 100.0, be_pct * 100.0);
+                  }
                }
                else if(ptype == POSITION_TYPE_SELL)
                {
@@ -1411,13 +1467,20 @@ void ProcessAutoTrailSLTP()
                   double rem_dist = ask - eval_tp;
                   double cur_gain = open_p - ask;
                   if(rem_dist <= max_rem_allowed && cur_gain >= min_profit_req && ask < (open_p - spread))
+                  {
                      trigger_be = true;
+                     if(is_tp_zero)
+                        be_reason = StringFormat("TP=0 Fallback (Gain %.1fp >= %.1fp)", cur_gain / pip_sz, min_profit_req / pip_sz);
+                     else
+                        be_reason = StringFormat("Proximity (Sisa TP %.0f%% <= %.0f%%)", (rem_dist / base_target_dist) * 100.0, be_pct * 100.0);
+                  }
                }
             }
          }
          
          if(trigger_be)
          {
+            string tier_tag = GetPositionTierTag(tkt, sym, cur_magic, ptype, cur_tp);
             double be_sl = 0.0;
             if(ptype == POSITION_TYPE_BUY)
             {
@@ -1427,7 +1490,7 @@ void ProcessAutoTrailSLTP()
                   if(m_trade.PositionModify(tkt, be_sl, cur_tp))
                   {
                      g_tracking_list[i].be_applied = true;
-                     string msg = StringFormat("[TRAIL BE] %s #%d (BUY)\nAction: Move SL to Break-Even\nNew SL: %.5f | Locked: +Spread", sym, tkt, be_sl);
+                     string msg = StringFormat("[TRAIL BE] %s #%d (BUY%s)\nReason: %s\nAction: Move SL to Break-Even\nNew SL: %.5f | Locked: +Spread", sym, tkt, tier_tag, be_reason, be_sl);
                      if(InpEnableSoundAlerts) Alert(msg);
                      if(InpEnablePushAlerts)  SendNotification(msg);
                   }
@@ -1442,7 +1505,7 @@ void ProcessAutoTrailSLTP()
                   if(m_trade.PositionModify(tkt, be_sl, cur_tp))
                   {
                      g_tracking_list[i].be_applied = true;
-                     string msg = StringFormat("[TRAIL BE] %s #%d (SELL)\nAction: Move SL to Break-Even\nNew SL: %.5f | Locked: -Spread", sym, tkt, be_sl);
+                     string msg = StringFormat("[TRAIL BE] %s #%d (SELL%s)\nReason: %s\nAction: Move SL to Break-Even\nNew SL: %.5f | Locked: -Spread", sym, tkt, tier_tag, be_reason, be_sl);
                      if(InpEnableSoundAlerts) Alert(msg);
                      if(InpEnablePushAlerts)  SendNotification(msg);
                   }
@@ -1572,8 +1635,14 @@ void ProcessAutoTrailSLTP()
                   g_tracking_list[i].prev_tp_level = cur_tp;
                   g_tracking_list[i].trail_cycle++;
                   g_tracking_list[i].be_applied = true;
-                  string msg = StringFormat("[TRAIL TP EXTEND] %s #%d (BUY)\nAction: Extend TP (Cycle %d)\nNew TP: %.5f (+%.5f) | RelVol: %.2f",
-                                            sym, tkt, g_tracking_list[i].trail_cycle, new_tp, extend_amount, rel_vol);
+                  string tier_tag = GetPositionTierTag(tkt, sym, cur_magic, ptype, cur_tp);
+                  double pip_sz = GetSmartPipSize(sym);
+                  if(pip_sz <= 0) pip_sz = _Point;
+                  string ext_reason = StringFormat("Vol Spike (RelVol %.2fx >= %.2fx) | Sisa TP %.0f%% <= %.0f%%",
+                                                   rel_vol, relvol_threshold,
+                                                   (ext_rem_dist / base_target_dist) * 100.0, ext_pct * 100.0);
+                  string msg = StringFormat("[TRAIL TP EXTEND] %s #%d (BUY%s)\nReason: %s\nAction: Extend TP (Cycle %d)\nNew TP: %.5f (+%.1fp)",
+                                            sym, tkt, tier_tag, ext_reason, g_tracking_list[i].trail_cycle, new_tp, extend_amount / pip_sz);
                   if(InpEnableSoundAlerts) Alert(msg);
                   if(InpEnablePushAlerts)  SendNotification(msg);
                }
@@ -1600,8 +1669,14 @@ void ProcessAutoTrailSLTP()
                   g_tracking_list[i].prev_tp_level = cur_tp;
                   g_tracking_list[i].trail_cycle++;
                   g_tracking_list[i].be_applied = true;
-                  string msg = StringFormat("[TRAIL TP EXTEND] %s #%d (SELL)\nAction: Extend TP (Cycle %d)\nNew TP: %.5f (-%.5f) | RelVol: %.2f",
-                                            sym, tkt, g_tracking_list[i].trail_cycle, new_tp, extend_amount, rel_vol);
+                  string tier_tag = GetPositionTierTag(tkt, sym, cur_magic, ptype, cur_tp);
+                  double pip_sz = GetSmartPipSize(sym);
+                  if(pip_sz <= 0) pip_sz = _Point;
+                  string ext_reason = StringFormat("Vol Spike (RelVol %.2fx >= %.2fx) | Sisa TP %.0f%% <= %.0f%%",
+                                                   rel_vol, relvol_threshold,
+                                                   (ext_rem_dist / base_target_dist) * 100.0, ext_pct * 100.0);
+                  string msg = StringFormat("[TRAIL TP EXTEND] %s #%d (SELL%s)\nReason: %s\nAction: Extend TP (Cycle %d)\nNew TP: %.5f (-%.1fp)",
+                                            sym, tkt, tier_tag, ext_reason, g_tracking_list[i].trail_cycle, new_tp, extend_amount / pip_sz);
                   if(InpEnableSoundAlerts) Alert(msg);
                   if(InpEnablePushAlerts)  SendNotification(msg);
                }
@@ -1615,6 +1690,8 @@ void ProcessAutoTrailSLTP()
          double prev_tp = g_tracking_list[i].prev_tp_level;
          if(prev_tp > 0)
          {
+            string tier_tag = GetPositionTierTag(tkt, sym, cur_magic, ptype, cur_tp);
+            string lock_reason = StringFormat("In Zone (Cycle %d) -> SL Dikunci ke Prev TP (%.5f)", g_tracking_list[i].trail_cycle, prev_tp);
             if(ptype == POSITION_TYPE_BUY)
             {
                double dist_to_new_tp = MathAbs(cur_tp - bid) / ewma_tr;
@@ -1625,8 +1702,8 @@ void ProcessAutoTrailSLTP()
                   {
                      if(m_trade.PositionModify(tkt, norm_prev_tp, cur_tp))
                      {
-                        string msg = StringFormat("[TRAIL SL LOCK] %s #%d (BUY)\nAction: Lock SL to Previous TP Level\nNew SL: %.5f | Cycle: %d",
-                                                  sym, tkt, norm_prev_tp, g_tracking_list[i].trail_cycle);
+                        string msg = StringFormat("[TRAIL SL LOCK] %s #%d (BUY%s)\nReason: %s\nAction: Lock SL to Previous TP Level\nNew SL: %.5f | Cycle: %d",
+                                                  sym, tkt, tier_tag, lock_reason, norm_prev_tp, g_tracking_list[i].trail_cycle);
                         if(InpEnableSoundAlerts) Alert(msg);
                         if(InpEnablePushAlerts)  SendNotification(msg);
                      }
@@ -1643,8 +1720,8 @@ void ProcessAutoTrailSLTP()
                   {
                      if(m_trade.PositionModify(tkt, norm_prev_tp, cur_tp))
                      {
-                        string msg = StringFormat("[TRAIL SL LOCK] %s #%d (SELL)\nAction: Lock SL to Previous TP Level\nNew SL: %.5f | Cycle: %d",
-                                                  sym, tkt, norm_prev_tp, g_tracking_list[i].trail_cycle);
+                        string msg = StringFormat("[TRAIL SL LOCK] %s #%d (SELL%s)\nReason: %s\nAction: Lock SL to Previous TP Level\nNew SL: %.5f | Cycle: %d",
+                                                  sym, tkt, tier_tag, lock_reason, norm_prev_tp, g_tracking_list[i].trail_cycle);
                         if(InpEnableSoundAlerts) Alert(msg);
                         if(InpEnablePushAlerts)  SendNotification(msg);
                      }

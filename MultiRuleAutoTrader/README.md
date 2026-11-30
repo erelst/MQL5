@@ -106,6 +106,32 @@ Menggantikan ATR lambat dengan rasio volatilitas *Relative Volatility* ($\text{R
 
 ---
 
+### 7. Tata Letak Form UI, Box Preview Terkategori, & Notifikasi Terperinci
+
+1. **Ergonomi UI Form (Row C: Stop Loss & Row D: Take Profit):**
+   - Mengikuti kaidah manajemen risiko profesional (*Risk First, Target Second*): batasi proteksi risiko Stop Loss terlebih dahulu di baris atas, baru tentukan proyeksi target Take Profit di baris bawahnya.
+   - **Row C (Atas):** Kontrol `SL MODE` (`SL: ATR%`, `SL: RANGE`, `SL: TARGET`), field input dinamis, dan label petunjuk engine.
+   - **Row D (Bawah):** Kontrol `TP MODE` (`TP: RR` atau `TP: TARGET`), field input RR/Target, pilihan Timeframe (`TF`), tombol fallback `[M1: ON]`, serta batas maksimal order (`MAX:`).
+
+2. **Refaktor Visual Preview Terminal Box (4 Blok Terstruktur & Teks Bold):**
+   - Ukuran fisik box tetap proporsional dan presisi tanpa membebani canvas chart (~464px x 290px).
+   - Seluruh label teks ditingkatkan menjadi **Bold (8pt)** dengan palet warna neon kontras tinggi (Cyan, Gold, Bull-Green, Bear-Red).
+   - Disusun ke dalam 4 blok informasi yang terpisah secara tegas:
+     - `[1] TARGET & EKSEKUSI`: Simbol, TF, Arah transaksi, Rule ID, Lot mode, Multi-TP, Entry Multiplier, dan Mode Sinyal.
+     - `[2] PROTEKSI SL & TP`: Stop Loss ditampilkan di atas Take Profit (konsisten dengan baris form).
+     - `[3] SINYAL & FILTER`: Daftar sinyal aktif yang terpilih beserta status filter.
+     - `[4] AUTO TRAIL ENGINE`: Status aktif mesin, detail pemicu BE (Proximity / Profit), ambang TP Extend, dan penguncian SL Lock.
+
+3. **Notifikasi Push Cerdas & Label Tier Posisi (Anti-Spam Multi-TP):**
+   - **Alasan Spesifik Pemicu (`Reason: ...`):** Setiap alert dan push notification smartphone kini memuat penyebab teknis tindakan eksekusi:
+     - *Trail BE (Proximity):* `Reason: Proximity (Sisa TP 18% <= 20%)` atau `Reason: TP=0 Fallback`
+     - *Trail BE (Profit):* `Reason: Profit Filter (Gain 24.5p >= 22.0p | Leg: 2)` atau `Reason: Fast-Lock Surge`
+     - *Trail TP Extend:* `Reason: Vol Spike (RelVol 1.85x >= 1.25x) | Sisa TP 15% <= 20%`
+     - *Trail SL Lock:* `Reason: In Zone (Cycle 1) -> SL Dikunci ke Prev TP (1.08900)`
+   - **Identifikasi Tier Order (`Tier X/Y`):** Untuk transaksi Multi-TP (misal 2 atau 3 split target), notifikasi menyertakan label urutan target seperti `(BUY Tier 1/2)` dan `(BUY Tier 2/2)`, sehingga trader langsung mengetahui posisi mana yang tergeser tanpa membingungkan.
+
+---
+
 ## Parameter Input Dasar
 
 | Parameter | Default | Keterangan |

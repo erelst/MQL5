@@ -390,21 +390,21 @@
             <button class="btn-toggle active-both" id="btn-sig-mode" onclick="toggleSigMode()" style="width: 140px;">MODE: ANY (OR)</button>
           </div>
 
-          <!-- Row C: Take Profit Mode, Ratio / Target, Timeframe & Max Order -->
-          <div class="form-row" id="row-tp">
-            <span class="form-label">TP MODE:</span>
-            <button class="btn-toggle active-both" id="btn-tpmode" onclick="toggleTPMode()" style="width: 85px; flex-shrink:0;">TP: RR</button>
-            <div id="tp-adaptive-container" style="display:flex; align-items:center; gap:6px; flex-grow:1;">
-              <!-- Rendered adaptively by updateTPFormInputs() -->
-            </div>
-          </div>
-
-          <!-- Row D: Stop Loss Mode & Adaptive Inputs -->
+          <!-- Row C: Stop Loss Mode & Adaptive Inputs -->
           <div class="form-row" id="row-sl">
             <span class="form-label">SL MODE:</span>
             <button class="btn-toggle active-both" id="btn-slmode" onclick="toggleSLMode()" style="width: 95px; flex-shrink:0;">SL: ATR%</button>
             <div id="sl-adaptive-container" style="display:flex; align-items:center; gap:6px; flex-grow:1;">
               <!-- Rendered adaptively by updateSLFormInputs() -->
+            </div>
+          </div>
+
+          <!-- Row D: Take Profit Mode, Ratio / Target, Timeframe & Max Order -->
+          <div class="form-row" id="row-tp">
+            <span class="form-label">TP MODE:</span>
+            <button class="btn-toggle active-both" id="btn-tpmode" onclick="toggleTPMode()" style="width: 85px; flex-shrink:0;">TP: RR</button>
+            <div id="tp-adaptive-container" style="display:flex; align-items:center; gap:6px; flex-grow:1;">
+              <!-- Rendered adaptively by updateTPFormInputs() -->
             </div>
           </div>
 
@@ -743,41 +743,54 @@
       const simTerminal = document.getElementById('sim-terminal');
       if (r.trailOn) {
         simTerminal.innerHTML = `
-          <div>
-            Target: <span class="hl-cyan">${r.symbol}</span> (<span class="hl-gold">${r.tf}</span>) | Mode: <span class="hl-cyan">${dirStr}</span><br>
-            🎯 <strong class="hl-cyan">Take Profit:</strong> ${tpHtml}<br>
-            🛡️ <strong class="hl-gold">Stop Loss:</strong> ${slHtml}<br>
-            Mode Lot: <span class="hl-cyan">${lotStr}</span> | Multi TP: <span class="hl-gold">${r.multiTp}x</span> | Entry: <span class="hl-gold">${r.mult}x</span> | Mode: <span class="hl-cyan">${smStr}</span><br>
-            Sinyal Aktif: <span class="hl-cyan">${sigStr}</span>
+          <div style="font-size: 11px; line-height: 1.5; font-weight: 700;">
+            <div>
+              <span class="hl-cyan">[1] TARGET :</span> <strong style="color:var(--text-bright);">${r.symbol}</strong> (<strong class="hl-gold">${r.tf}</strong>) | <strong class="hl-cyan">${dirStr}</strong><br>
+              <span style="display:inline-block; width:14px;"></span> Lot: <strong class="hl-gold">${lotStr}</strong> | Multi TP: <strong class="hl-gold">${r.multiTp}x</strong> | Entry: <strong class="hl-gold">${r.mult}x</strong> | Mode: <strong class="hl-cyan">${smStr}</strong>
+            </div>
+            <div style="margin-top: 4px;">
+              <span class="hl-cyan">[2] PROTEKSI SL & TP :</span><br>
+              <span style="display:inline-block; width:14px;"></span> 🛡️ <strong class="hl-gold">Stop Loss :</strong> ${slHtml}<br>
+              <span style="display:inline-block; width:14px;"></span> 🎯 <strong class="hl-cyan">Take Profit:</strong> ${tpHtml}
+            </div>
+            <div style="margin-top: 4px;">
+              <span class="hl-cyan">[3] SINYAL :</span> <strong class="hl-cyan">${sigStr}</strong>
+            </div>
           </div>
-          <div style="border-top: 1px dashed var(--border-soft); padding-top: 4px; margin-top: 4px;">
-            🛡️ <strong class="hl-gold">Auto Trail EWMA Engine</strong>: AKTIF (ON)<br>
+          <div style="border-top: 1px dashed var(--border-soft); padding-top: 6px; margin-top: 6px; font-size: 11px; line-height: 1.5; font-weight: 700;">
+            <strong class="hl-gold">[4] AUTO TRAIL ENGINE: AKTIF (ON)</strong><br>
             ${(r.beMode === 'PROFIT') ? 
-              `• <strong class="hl-cyan">BE Trigger (Profit)</strong>: Gain &ge; <span class="hl-cyan">${r.beProfitMult || '1.5'}x TR</span> &rarr; Kunci BE<br>` :
-              `• <strong class="hl-cyan">BE Trigger (Proximity)</strong>: Sisa Target &le; <span class="hl-cyan">${bePctStr}%</span> &rarr; Kunci BE<br>`
+              `<span style="display:inline-block; width:14px;"></span> • <strong class="hl-cyan">BE Trigger (Profit)</strong>: Gain &ge; <span class="hl-cyan">${r.beProfitMult || '1.5'}x TR</span> &rarr; Kunci BE<br>` :
+              `<span style="display:inline-block; width:14px;"></span> • <strong class="hl-cyan">BE Trigger (Proximity)</strong>: Sisa Target &le; <span class="hl-cyan">${bePctStr}%</span> &rarr; Kunci BE<br>`
             }
-            • <strong class="hl-bull">TP Extend Dist (EXT%)</strong>: Sisa Target &le; <span class="hl-cyan">${extPctStr}%</span><br>
-            • <strong class="hl-gold">Max Dist TR (D)</strong>: &le; ${r.trailDist || '1.10'}TR | <strong class="hl-gold">RelVol</strong>: &ge; <span class="hl-gold">${r.atrMult}x</span><br>
-            • <strong class="hl-text">Trail SL Lock (Cycle 2+)</strong>: Kunci ke Prev TP
+            <span style="display:inline-block; width:14px;"></span> • <strong class="hl-bull">TP Extend</strong>: Sisa Target &le; <span class="hl-cyan">${extPctStr}%</span> | RelVol &ge; <span class="hl-gold">${r.atrMult}x</span><br>
+            <span style="display:inline-block; width:14px;"></span> • <strong class="hl-text">Max Dist</strong>: &le; ${r.trailDist || '1.10'}TR | SL Lock: Prev TP (Cycle 2+)
           </div>
-          <div style="color:var(--text-med); font-size:8px; margin-top: 4px;">
+          <div style="color:var(--text-med); font-size:9px; font-weight:700; margin-top: 6px;">
             *Multi TP dipantau independen dari TP terdekat | Klik baris rule untuk mengganti preview
           </div>
         `;
       } else {
         simTerminal.innerHTML = `
-          <div>
-            Target: <span class="hl-cyan">${r.symbol}</span> (<span class="hl-gold">${r.tf}</span>) | Mode: <span class="hl-cyan">${dirStr}</span><br>
-            🎯 <strong class="hl-cyan">Take Profit:</strong> ${tpHtml}<br>
-            🛡️ <strong class="hl-gold">Stop Loss:</strong> ${slHtml}<br>
-            Mode Lot: <span class="hl-cyan">${lotStr}</span> | Multi TP: <span class="hl-gold">${r.multiTp}x</span> | Entry: <span class="hl-gold">${r.mult}x</span> | Mode: <span class="hl-cyan">${smStr}</span><br>
-            Sinyal Aktif: <span class="hl-cyan">${sigStr}</span>
+          <div style="font-size: 11px; line-height: 1.5; font-weight: 700;">
+            <div>
+              <span class="hl-cyan">[1] TARGET :</span> <strong style="color:var(--text-bright);">${r.symbol}</strong> (<strong class="hl-gold">${r.tf}</strong>) | <strong class="hl-cyan">${dirStr}</strong><br>
+              <span style="display:inline-block; width:14px;"></span> Lot: <strong class="hl-gold">${lotStr}</strong> | Multi TP: <strong class="hl-gold">${r.multiTp}x</strong> | Entry: <strong class="hl-gold">${r.mult}x</strong> | Mode: <strong class="hl-cyan">${smStr}</strong>
+            </div>
+            <div style="margin-top: 4px;">
+              <span class="hl-cyan">[2] PROTEKSI SL & TP :</span><br>
+              <span style="display:inline-block; width:14px;"></span> 🛡️ <strong class="hl-gold">Stop Loss :</strong> ${slHtml}<br>
+              <span style="display:inline-block; width:14px;"></span> 🎯 <strong class="hl-cyan">Take Profit:</strong> ${tpHtml}
+            </div>
+            <div style="margin-top: 4px;">
+              <span class="hl-cyan">[3] SINYAL :</span> <strong class="hl-cyan">${sigStr}</strong>
+            </div>
           </div>
-          <div style="border-top: 1px dashed var(--border-soft); padding-top: 4px; margin-top: 4px;">
-            🛑 <strong class="hl-bear">Auto Trail Engine: OFF</strong><br>
-            Take Profit & Stop Loss tetap di level awal tanpa pergeseran trailing.
+          <div style="border-top: 1px dashed var(--border-soft); padding-top: 6px; margin-top: 6px; font-size: 11px; line-height: 1.5; font-weight: 700;">
+            🛑 <strong class="hl-bear">[4] AUTO TRAIL ENGINE: OFF</strong><br>
+            <span style="display:inline-block; width:14px;"></span> Take Profit & Stop Loss tetap di level awal tanpa trailing.
           </div>
-          <div style="color:var(--text-med); font-size:8px; margin-top: 4px;">
+          <div style="color:var(--text-med); font-size:9px; font-weight:700; margin-top: 6px;">
             *Klik baris tabel di bawah untuk mengganti simulasi setting
           </div>
         `;
