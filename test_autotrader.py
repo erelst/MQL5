@@ -488,7 +488,7 @@ def check_tp_extension_dual_layer_and_ext_dist():
     assert "void AdoptOpenManualPositions()" in src_tm
     assert 'm_position.Magic() == InpAutoTraderMagic' in src_tm
     assert 'StringFind(comment, "AT TRAIL") >= 0' in src_tm
-    assert 'if(comment != "") continue;' in src_tm
+    assert 'AdoptOpenManualPositions()' in src_tm
     assert "BTN_TOGGLE_AUTO_ADOPT" in src_tm
     assert "[AUTO-ADOPT-MANUAL]" in src_tm
 
@@ -1303,6 +1303,60 @@ def check_order_comment_and_entry_notification_format():
     print("test_order_comment_and_entry_notification_format: OK (adaptive <=31 char broker comments, zero redundancy, rich pips notifications)")
 
 
+def check_trademanager_sync_and_unified_columns():
+    """Verify that TradeManager auto-adopt is synchronized with AutoTrader:
+    1. Universal auto-adopt (with/without TP, before/after attach, no comment block).
+    2. BE PROX and PROF mode toggle with dynamic threshold input.
+    3. Split row 50:50 for FIXED SL PRICE mode.
+    4. Unified AUTO-BE (TRIG / TGT) column in positions table.
+    5. Version 9 state persistence with be_mode and multiplier.
+    """
+    tm_path = os.path.join(os.path.dirname(os.path.dirname(SRC)), "TradeManagerReversalRadar", "TradeManagerReversalRadar.mq5")
+    src_tm = open(tm_path).read()
+
+    # 1. Universal auto-adopt
+    assert 'if(comment != "") continue;' not in src_tm, "Rigid comment filter must be removed"
+    assert 'if(tp_p <= 0) continue;' not in src_tm, "TP=0 blockage must be removed"
+    assert 'AdoptOpenManualPositions();' in src_tm
+
+    # 2. BE Mode PROX/PROF toggle
+    assert 'BTN_TOGGLE_BE_MODE' in src_tm
+    assert 'g_form_trail_be_mode' in src_tm
+    assert 'g_form_trail_be_profit_mult' in src_tm
+    assert 'InpTrailBEProfitMult' in src_tm
+
+    # 3. Split row 50:50 for Fixed SL Price
+    assert 'g_be_offset_mode == BE_OFFSET_CUSTOM_PRICE' in src_tm
+    assert 'INP_BE_PRICE' in src_tm
+
+    # 4. Unified AUTO-BE (TRIG / TGT) table header & row
+    assert 'AUTO-BE (TRIG / TGT)' in src_tm
+    assert 'StringFormat("%s / %s", DoubleToString(trig_p, digits), tgt_str)' in src_tm
+
+    # 5. Version 9 state persistence
+    assert 'FileWriteInteger(handle, 9);' in src_tm
+    assert 'first >= 2 && first <= 9' in src_tm
+
+    # 6. Simulation of AUTO-BE (TRIG / TGT) display string
+    def sim_be_col(trig: float, mode: str, fixed_p: float, pts: int, digits: int = 5) -> str:
+        if mode == "PRICE" and fixed_p > 0:
+            tgt_str = f"{fixed_p:.{digits}f}"
+        elif mode == "ZERO":
+            tgt_str = "Open"
+        elif mode == "POINTS":
+            tgt_str = f"+{pts}pt"
+        else:
+            tgt_str = "Sprd"
+        return f"{trig:.{digits}f} / {tgt_str}"
+
+    assert sim_be_col(1.08500, "PRICE", 1.08200, 10) == "1.08500 / 1.08200"
+    assert sim_be_col(1.08500, "SPREAD", 0.0, 10) == "1.08500 / Sprd"
+    assert sim_be_col(1.08500, "ZERO", 0.0, 10) == "1.08500 / Open"
+    assert sim_be_col(1.08500, "POINTS", 0.0, 10) == "1.08500 / +10pt"
+
+    print("test_trademanager_sync_and_unified_columns: OK (universal adopt, BE PROX/PROF toggle, split row, TRIG/TGT unified column)")
+
+
 if __name__ == "__main__":
     try:
         check_detector()
@@ -1324,6 +1378,8 @@ if __name__ == "__main__":
         check_ui_sl_tp_swap_and_notification_details()
         check_immutable_be_guardrail_and_reattach_protection()
         check_order_comment_and_entry_notification_format()
+        check_trademanager_sync_and_unified_columns()
+        print("\nAll 20 MultiRuleAutoTrader and TradeManager unit tests PASSED successfully!")
     except Exception as exc:  # noqa: BLE001 - a test, any failure is a failure
         print("test_autotrader: FAILED -> %s" % exc)
         sys.exit(1)

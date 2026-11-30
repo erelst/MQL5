@@ -1,103 +1,94 @@
 # Trade Manager & Reversal Radar (MQL5)
 
-Tool Expert Advisor (EA) multi-simbol untuk MetaTrader 5 dengan dashboard interaktif on-chart. Didesain untuk mempermudah Anda mengelola banyak posisi trading sekaligus (*bulk order manager*), mengamankan profit secara instan atau otomatis (*Break-Even engine*), serta memantau pola **Multi-Signal Reversal** secara real-time tick-by-tick di berbagai pasangan mata uang.
+TradeManagerReversalRadar adalah solusi Expert Advisor terpadu untuk MetaTrader 5 yang menggabungkan manajemen transaksi multi-simbol secara menyeluruh dengan radar pemindai pembalikan arah pasar (*multi-signal reversal radar*) berbasis tick real-time. Dirancang dengan filosofi kehati-hatian *Risk First, Target Second*, perangkat ini memberikan kendali penuh kepada trader untuk mengelola risiko posisi aktif secara massal, mengamankan profit mengambang secara adaptif, serta memantau peluang reversal berkualitas tinggi di seluruh pasar forex, komoditas, maupun indeks tanpa membebani kinerja terminal.
 
 ---
 
-## Fitur Utama
+## 1. Arsitektur Multi-Symbol Order Manager
 
-### 1. Multi-Symbol Order Manager (Tab 1)
-- **Tabel Posisi & Pending Order**: Menampilkan semua transaksi aktif di akun Anda lengkap dengan informasi Simbol, Tipe Order, Volume (Lots), Open Price, SL, TP, status Auto-BE, dan status Auto Trail.
-- **Deteksi Posisi AutoTrader (`[AT TRAIL]`)**:
-  - Posisi yang dibuka oleh `MultiRuleAutoTrader` (Magic `882201`) otomatis terdeteksi dengan badge neon cyan **`[AT TRAIL]`**.
-  - Tombol aktivasi di OrderManager otomatis melewati (*skip*) posisi tersebut untuk melindungi posisi dari konflik modifikasi ganda antara kedua EA.
-- **Auto Trail Engine (EWMA True Range)**:
-  - **Trail BE**: Mengunci Stop Loss ke Break-Even (`Open + Spread` untuk Buy, `Open - Spread` untuk Sell) saat sisa jarak ke target TP awal $\le 30\%$ (`BE DIST %`) atau mode profit terpenuhi.
-  - **Guardrail Re-Attach Mutlak ("Sudah Ya Sudah")**: Jika posisi yang diadopsi atau dipantau sudah memiliki SL di area BE/profit, sistem secara permanen menandai `be_applied = true` sehingga pergantian timeframe atau restart MT5 tidak pernah memicu notifikasi duplikat.
-  - **Penanganan SL Manual ke Zona Rugi & Jeda 15 Detik**: Jika trader menggeser manual SL kembali ke area rugi/non-profit, status `be_applied` otomatis di-reset menjadi `false` dengan masa jeda 15 detik agar EA tidak langsung menarik paksa SL trader kembali ke BE.
-  - **Notifikasi Push Ringkas Berisi Alasan & Tier Tag**: Mengirimkan alasan pemicu teknis secara transparan (`Reason: ...`) dan menyematkan tag tier posisi (cth: `(BUY Tier 1/2)`) tanpa spam.
-  - **Trail TP Extension**: Memperpanjang TP secara dinamis jika harga mendekati target ($\le 1.10\text{TR}$) bersamaan dengan lonjakan volatilitas pasar ($\text{RelVol} \ge 1.60\times$).
-  - **Trail SL Lock & Batu Loncatan 50% (Halfway Stepping Stone)**: Menerapkan pengamanan bertingkat logis di mana saat TP Extend terjadi, SL langsung mengunci batu loncatan 50% dari target sebelumnya agar posisi mengantongi setengah profit tanpa diletakkan mendahului harga pasar. Begitu target lama berhasil ditembus dan harga mendekati target baru, SL dipindahkan mengunci penuh 100% di level target lama.
-  - Form kontrol khusus di Action Deck bawah lengkap dengan input `BASE TF`, `MAX DIST TR`, `RELVOL THRESH`, dan `BE DIST %`.
-- **Checkbox Seleksi Fleksibel**: Anda bebas memilih order mana saja yang ingin diubah menggunakan tombol `[X]` per baris atau tombol cepat `SELECT ALL` / `CLEAR`.
-- **Bulk SL & TP Price**: Masukkan nominal harga Stop Loss atau Take Profit yang Anda inginkan, lalu klik `SET SL` atau `SET TP` untuk menerapkan ke semua order yang ditandai sekaligus.
-- **Break-Even (BE) Engine**:
-  - **`SET BE SPREAD` (Instan)**: Langsung menggeser SL order terpilih ke titik impas (Harga Open + Spread untuk Buy, atau Harga Open - Spread untuk Sell) saat itu juga.
-  - **`ACTIVATE BE TRIGGER` (Otomatis)**: Menyetel harga pemicu (*trigger price*). Begitu harga market menyentuh level tersebut, EA akan otomatis menggeser SL ke titik Break-Even.
+Order Manager pada tab utama bertindak sebagai pusat komando portofolio yang membaca seluruh posisi terbuka dan pending order di akun trading Anda. Setiap posisi dipetakan secara terperinci mencakup simbol instrumen, jenis transaksi, volume lot, harga pembukaan, level Stop Loss, level Take Profit, serta status pengamanan risiko terkini.
 
-#### Mode BE Offset (Tombol `BE OFFSET MODE`)
+### Universal Manual Adoption (Auto-Adopt Universal)
 
-Klik tombol `BE OFFSET MODE` untuk berpindah mode secara berurutan (siklus 4 mode):
+Sistem mengusung arsitektur adopsi universal di mana seluruh posisi manual yang dibuka oleh trader akan langsung dikenali dan dimasukkan ke dalam daftar pemantauan trailing secara otomatis. Adopsi ini bersifat inklusif tanpa syarat diskriminatif: posisi yang dipasang dengan Take Profit maupun posisi tanpa Take Profit (dibiarkan terbuka bebas), posisi yang dieksekusi sebelum EA dipasang ke chart maupun setelah EA berjalan, serta transaksi yang dimasukkan dari aplikasi mobile MetaTrader dengan komentar bawaan broker tetap diadopsi dengan sempurna.
 
-| Mode | Tampilan | SL setelah trigger tercapai |
-|---|---|---|
-| **Auto Spread** | `AUTO SPREAD (+/- Spread)` | Buy: `Open + Spread` / Sell: `Open - Spread` |
-| **Exact Open** | `EXACT OPEN (+0 pts)` | Buy & Sell: tepat di `Open` |
-| **Custom Lock** | `CUSTOM LOCK (+10 pts)` | Buy: `Open + 10 pts` / Sell: `Open - 10 pts` |
-| **Fixed SL Price** | `FIXED SL PRICE (> 0)` | Buy & Sell: tepat di harga pada kolom `SL TARGET PRICE` |
+Satu-satunya pengecualian yang diberlakukan secara ketat adalah posisi yang memiliki Magic Number milik `MultiRuleAutoTrader` (882201) atau membawa label komentar `AT TRAIL`. Pengecualian protektif ini memastikan bahwa transaksi otomatis yang sedang dikawal oleh rule algoritmik independen tidak akan mengalami benturan modifikasi ganda (*cross-EA race condition*) dengan TradeManager.
 
----
+### Dual Engine Break-Even: Proximity (`BE: PROX`) vs Profit Multiplier (`BE: PROF`)
 
-### 2. Multi-Signal Reversal Radar & Mobile Push Alert (Tab 2)
-- **Multi-Signal Detection**: Mendukung 3 sinyal pembalikan arah utama yang identik dengan `MultiRuleAutoTrader`:
-  - **Strong Engulfing Reversal (`[ENG]`)**: Lilin menelan candle sebelumnya dengan rasio body valid.
-  - **Strong Hammer & Strong Shooting Star (`[HMR/SS]`)**: Penolakan harga ekstrem dengan panjang shadow $\ge 3\times$ body dan shadow berlawanan $\le 0.8\times$ body.
-  - **Stochastic (14,1,3) + Heikin Ashi (`[STOCH+HA]`)**: Konfirmasi momentum oversold/overbought dan perubahan ukuran/warna candle Heikin Ashi.
-- **Mode Sinyal ANY (OR) vs COMBO (AND)**:
-  - **ANY (OR)**: Memicu alert jika salah satu dari sinyal aktif terpenuhi.
-  - **COMBO (AND)**: Memicu alert jika semua sinyal aktif terpenuhi secara serempak. Eksklusi mutual berlaku antara Engulfing dan Hammer/Shooting Star.
-- **Tombol Active / Pause per Baris Watchlist**:
-  - Setiap simbol pada daftar radar memiliki tombol saklar status `[ACTIVE]` (hijau neon) dan `[PAUSED]` (merah).
-  - Anda dapat menghentikan sementara pemantauan simbol tertentu tanpa menghapusnya dari radar.
-- **Kompensasi Spread Broker Otomatis pada Alert SELL**:
-  - Suggested SL untuk Sell otomatis memperhitungkan selisih spread broker: `High + 50% ATR + Spread` sehingga akurat terhadap eksekusi riil.
-- **Standarisasi Delay (% TF Progress & TF Close)**:
-  - **% TF Progress Delay**: Menunggu lilin berjalan mencapai umur tertentu (misal 30% dari durasi candle) sebelum alert terkirim.
-  - **TF Close Mode**: Alert hanya dikirim saat candle yang dipantau telah resmi ditutup.
-- **Dual-Timeframe (M5 + M1)**: Untuk pantauan **M5**, radar juga memantau **M1** secara paralel.
-- **Aturan Harga Fleksibel (Price Bounds)**:
-  - Mendukung operator pembanding (`<`, `>`, `<=`, `>=`), rentang harga (`Min-Max`), serta kata kunci `ALL` untuk deteksi di segala level harga.
-- **Tombol `TEST ALERT`**: Menguji koneksi notifikasi push ke MetaTrader Mobile di HP Anda secara instan.
+Untuk memberikan fleksibilitas taktis dalam mengunci titik impas, sistem menyediakan dua mode evaluasi Break-Even yang dapat diganti secara instan melalui tombol saklar dinamis di panel Action Deck:
+
+Dalam mode Proximity (`BE: PROX`), evaluasi didasarkan pada sisa jarak harga menuju target Take Profit. Begitu harga bergerak maju hingga sisa jarak menuju TP berada di bawah ambang batas yang ditentukan (misalnya tersisa 30% atau 20% dari jarak target awal), Stop Loss akan langsung dimajukan ke level impas. Mode ini ideal untuk transaksi yang memiliki target Take Profit terukur.
+
+Dalam mode Profit Multiplier (`BE: PROF`), evaluasi beralih mengukur perolehan laba berjalan terhadap volatilitas pasar riil menggunakan kelipatan EWMA True Range (misalnya keuntungan berjalan telah melampaui 1.5x TR atau 2.0x TR). Mode ini memberikan perlindungan optimal bagi posisi yang tidak memasang Take Profit sejak awal, di mana ambang target impas ditentukan secara obyektif berdasarkan dinamika volatilitas instrumen yang bersangkutan.
+
+Untuk menjaga stabilitas evaluasi trailing pada transaksi tanpa TP, sistem mengambil snapshot volatilitas instrumen (`initial_ewma_tr`) saat posisi pertama kali diadopsi. Dengan demikian, fluktuasi volatilitas sesaat di tengah pergerakan tren tidak akan mengaburkan tolok ukur penguncian keuntungan awal.
+
+Kotak input nilai pada Action Deck dirancang adaptif secara otomatis: saat mode `BE: PROX` aktif, label input berubah menjadi `BE%:` dengan nilai persentase jarak, sedangkan saat mode `BE: PROF` aktif, label input berubah menjadi `xTR:` dengan nilai pengali volatilitas.
+
+### Desain Antarmuka Adaptif Split Row 50:50 pada Offset Mode
+
+Pada panel sebelah kiri (*Box A*), trader dapat menentukan bagaimana Stop Loss diletakkan saat pemicu tercapai. Tersedia empat pilihan offset: Auto Spread (harga open disesuaikan spread terkini), Exact Open (tepat pada harga open), Custom Lock (open ditambah sejumlah poin pengunci), dan Fixed SL Price (harga nominal kustom).
+
+Ketika mode `FIXED SL PRICE` dipilih, tombol mode secara dinamis menyusut menjadi 50% lebar kolom sebelah kiri, sementara kotak input harga `INP_BE_PRICE` langsung ditampilkan berdampingan di 50% kolom sebelah kanan. Penataan proporsional ini menjaga estetika antarmuka tetap rapi, menghindari penumpukan kontrol visual, serta menghemat ruang vertikal chart trading Anda.
+
+### Kolom Terpadu Posisi `AUTO-BE (TRIG / TGT)` & Status Trailing
+
+Tabel posisi menyajikan informasi status pengamanan risiko secara terpadu melalui kolom `AUTO-BE (TRIG / TGT)`. Kolom ini menampilkan tingkat harga pemicu aktivasi beserta target pergeseran Stop Loss dalam satu tampilan ringkas, seperti `1.08500 / 1.08200` untuk mode harga tetap, `1.08500 / Sprd` untuk mode spread broker, `1.08500 / Open` untuk mode harga impas tepat, atau `1.08500 / +10pt` untuk penguncian poin ekstra.
+
+Sementara itu, kolom `AUTO TRAIL` memberikan informasi transparan terkait mesin pengawal posisi. Posisi bawaan AutoTrader diberi penanda khusus `[AT TRAIL]`, posisi manual yang sedang dikawal mode Proximity berstatus `[ON (PROX)]`, posisi dalam mode Profit Multiplier berstatus `[ON (PROF)]`, dan transaksi yang telah berhasil menembus perpanjangan target pertama ditandai dengan badge siklus lanjutan seperti `[C1 (PROX)]`.
 
 ---
 
-### 3. State Persistence (Pengaturan Tidak Hilang)
-Sistem penyimpanan persisten otomatis (`.bin`) menjaga data Anda tetap utuh:
-- Disimpan dalam file binary format v7: `TMRR_State_<login>.bin` (dengan fallback otomatis ke `TMER_State_<login>.bin` dan dukungan migrasi mundur dari file format v6).
-- Seluruh daftar simbol pantauan, status `active` / `paused`, checkbox sinyal aktif, mode sinyal ANY/COMBO, mode delay, form input Auto Trail, serta daftar posisi yang sedang di-trail tersimpan permanen.
+## 2. Mekanisme Pengamanan Bertingkat Halfway Stepping Stone (Batu Loncatan 50%)
+
+Filosofi utama dari sistem trailing terpadu ini berakar pada prinsip bahwa Stop Loss tidak boleh dipindahkan ke suatu level harga yang belum pernah dilalui oleh pergerakan pasar.
+
+Ketika target Take Profit awal berhasil diperpanjang (*TP Extension*) akibat adanya dorongan momentum yang kuat dan lonjakan volatilitas pasar, harga saat itu baru berada di zona mendekati target lama dan belum pernah menembus target tersebut. Apabila Stop Loss dipaksakan langsung mengunci di level target lama, maka Stop Loss justru akan berada di atas atau mendahului harga pasar riil, yang berisiko memicu penutupan prematur seketika atau penolakan order oleh broker.
+
+Untuk memecahkan tantangan tersebut, sistem menerapkan mekanisme *Halfway Stepping Stone* (Batu Loncatan 50%). Pada siklus perpanjangan target pertama, Stop Loss dinaikkan ke titik tengah (50%) di antara harga pembukaan posisi dan target Take Profit sebelumnya. Langkah taktis ini mengamankan setengah dari potensi keuntungan yang telah dicapai sekaligus memberikan ruang bernapas sebesar 30% dari volatilitas pasar agar tren dapat terus berkembang secara alami.
+
+Penguncian penuh ke level target lama (100% SL Lock) baru dieksekusi setelah harga pasar secara sah menembus level target lama dan mendekati target Take Profit baru pada siklus perpanjangan berikutnya. Mekanisme batu loncatan ini bekerja secara berkesinambungan dan bertahap di sepanjang tren panjang, memastikan modal dan profit mengambang selalu terlindungi secara matematis tanpa pernah mencekik pergerakan harga yang sehat.
 
 ---
 
-## Panduan Pemasangan
+## 3. Guardrail Re-Attach Mutlak & Perlindungan Intervensi Trader
 
-1. **Salin File EA**:
-   - Buka MetaTrader 5 di PC Anda.
-   - Klik menu **File -> Open Data Folder**.
-   - Masuk ke folder **MQL5 -> Experts**.
-   - Salin file `TradeManagerReversalRadar.mq5` ke dalam folder tersebut.
-2. **Kompilasi**:
-   - Buka **MetaEditor** (tekan `F4` di MT5).
-   - Buka file `TradeManagerReversalRadar.mq5`, lalu tekan **Compile** (`F7`).
-3. **Pasang ke Chart**:
-   - Di jendela Navigator MT5, cari **Expert Advisors -> TradeManagerReversalRadar**.
-   - Drag & drop EA ke chart simbol apa saja (EA ini bersifat global akun).
-   - Pastikan opsi **Allow Algo Trading** (Auto Trading) sudah dicentang.
+Dalam operasional sehari-hari, seorang trader kerap mengganti timeframe chart, memuat ulang template, atau merestart terminal MetaTrader. Untuk mencegah timbulnya notifikasi berulang yang mengganggu atau pergeseran parameter yang tidak diinginkan, sistem dilengkapi dengan guardrail re-attach berprinsip "Sudah Ya Sudah".
+
+Apabila sebuah posisi yang diadopsi atau dipantau telah memiliki Stop Loss di area impas atau profit, sistem secara permanen menandai status Break-Even telah terpenuhi (`be_applied = true`). Re-attach EA ke chart atau pergantian timeframe dijamin tidak akan mengirimkan ulang alert yang sama.
+
+Di sisi lain, sistem tetap memberikan kedaulatan penuh kepada trader manusia. Jika trader secara sadar menggeser Stop Loss manual kembali ke area risiko atau zona rugi, sistem membaca aksi tersebut sebagai intervensi manual yang sah. Status `be_applied` otomatis dinonaktifkan kembali dan sistem memberlakukan jeda penguncian selama 15 detik sebelum evaluasi otomatis diperkenankan bekerja lagi. Dengan demikian, EA tidak akan membatalkan keputusan trader secara agresif.
 
 ---
 
-## Menghubungkan Notifikasi ke HP (MetaQuotes ID)
+## 4. Multi-Signal Reversal Radar (Tab 2)
 
-1. Buka aplikasi MetaTrader 5 di smartphone Anda.
-2. Masuk ke menu **Pengaturan (Settings) -> Pesan / MetaQuotes ID**.
-3. Di MT5 PC, buka menu **Tools -> Options -> Notifications** (atau tekan `Ctrl + O`).
-4. Centang **Enable Push Notifications** dan masukkan **MetaQuotes ID** dari HP Anda.
-5. Klik tombol **TEST ALERT** pada panel radar di chart untuk memastikan notifikasi sudah masuk ke HP Anda.
+Tab kedua berfungsi sebagai pemindai pasar otomatis yang memantau peluang pembalikan arah harga secara real-time tick-by-tick di berbagai instrumen dan timeframe. Tiga sinyal teknikal utama disematkan dengan logika yang identik dengan mesin AutoTrader:
+
+1. **Strong Engulfing Reversal (`[ENG]`):** Mendeteksi pola pembalikan lilin di mana badan candle berjalan menelan penuh badan candle sebelumnya dengan rasio yang valid serta penembusan titik ekstrem acuan.
+2. **Strong Hammer & Strong Shooting Star (`[HMR/SS]`):** Mendeteksi aksi penolakan harga ekstrem dengan syarat panjang ekor penolakan minimal 3x ukuran badan lilin, ekor penyeimbang tidak melebihi 0.8x badan lilin, serta adanya sapuan likuiditas (*liquidity sweep*) menembus harga terendah atau tertinggi sebelumnya.
+3. **Stochastic (14,1,3) + Heikin Ashi (`[STOCH+HA]`):** Mengidentifikasi titik jenuh pasar melalui pembalikan garis %K dari area ekstrem (oversold di bawah 20 untuk Buy, overbought di atas 80 untuk Sell) yang dikonfirmasi oleh perubahan momentum lilin Heikin Ashi. Pada timeframe M5 ke atas, sistem secara paralel mewajibkan kondisi ekstrem pada timeframe M1 guna menyaring sinyal palsu.
+
+Radar mendukung dua mode eksekusi: mode `ANY (OR)` yang memicu sinyal jika salah satu indikator terpenuhi, serta mode `COMBO (AND)` yang mensyaratkan konvergensi beberapa sinyal sekaligus dengan aturan saling bebas (*mutual exclusion*) antara pola lilin Engulfing dan Hammer.
+
+Setiap baris pantauan dilengkapi tombol status mandiri `[ACTIVE]` (hijau neon) dan `[PAUSED]` (merah), memungkinkan trader menghentikan sementara pemantauan simbol tertentu tanpa perlu menghapus konfigurasinya dari daftar.
+
+Rekomendasi Stop Loss untuk sinyal Sell secara otomatis memperhitungkan selisih spread broker (`High + 50% ATR + Spread`), menjamin keakuratan perhitungan risiko riil saat transaksi dieksekusi.
 
 ---
 
-## Tampilan Visual (Cyberpunk Neon High-Contrast)
-Tampilan UI EA dirancang dengan tema gelap kontras tinggi (*pitch black background*) agar sangat jelas terbaca di chart Anda tanpa mengganggu analisa teknikal:
-- 🟢 **Neon Mint (`#00E676`)**: Indikator Buy / Bullish Break.
-- 🔴 **Laser Scarlet (`#FF2E4D`)**: Indikator Sell / Bearish Break / Stop Loss.
-- 🟡 **Luminous Gold (`#FFB300`)**: Status Auto-BE dan Suggested SL.
-- 🔵 **Vibrant Cyan (`#00E5FF`)**: Navigasi, judul, dan data ATR.
+## 5. Penyimpanan State Persisten Biner Versi 9
+
+Seluruh konfigurasi kerja, daftar simbol pemantauan radar, mode sinyal, batas rentang harga, status aktif baris, form input Auto Trail, hingga daftar posisi yang sedang dikawal disimpan secara otomatis ke dalam file penyimpanan biner `TMRR_State_<login>.bin` versi 9.
+
+Arsitektur penyimpanan ini menjamin bahwa seluruh penyesuaian parameter, termasuk pemilihan mode `BE: PROX` atau `BE: PROF` serta nilai profit multiplier, tidak akan hilang saat terminal MetaTrader ditutup atau saat koneksi internet terputus. Sistem juga dilengkapi dengan logika kompatibilitas mundur penuh yang mampu membaca dan memigrasikan data dari format biner versi sebelumnya (v2 hingga v8) secara transparan.
+
+---
+
+## 6. Panduan Instalasi & Pengoperasian
+
+1. Salin file `TradeManagerReversalRadar.mq5` ke dalam folder data MetaTrader 5 Anda di direktori `MQL5/Experts/TradeManagerReversalRadar/`.
+2. Buka MetaEditor melalui terminal atau tekan tombol shortcut `F4`, kemudian lakukan kompilasi pada file tersebut (`F7`) hingga menghasilkan output tanpa error.
+3. Pasang EA ke salah satu chart aktif di terminal MetaTrader 5 Anda. Pastikan tombol **Algo Trading** pada toolbar utama terminal dalam keadaan aktif dan opsi **Allow Algo Trading** pada jendela pengaturan EA telah dicentang.
+4. Untuk menerima notifikasi instan langsung ke smartphone Anda, masukkan **MetaQuotes ID** pada menu **Tools -> Options -> Notifications** di MetaTrader 5 PC, lalu klik tombol **TEST ALERT** pada panel radar untuk memverifikasi sambungan notifikasi.

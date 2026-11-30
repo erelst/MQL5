@@ -53,6 +53,8 @@ struct SPositionTracking
    double   initial_sl_dist;       // Snapshot jarak SL awal untuk fallback jika TP=0
    bool     be_applied;            // Track if BE has already been locked
    datetime manual_disarm_time;    // Cooldown timestamp jika trader menggeser manual SL kembali ke area rugi
+   ENUM_TRAIL_BE_MODE be_mode;     // Trail BE Mode (Proximity vs Profit)
+   double   trail_be_profit_mult;  // Multiplier EWMA TR untuk BE Profit (default 1.5)
    bool     active;
 };
 
@@ -114,6 +116,7 @@ input group "=== AUTO TRAIL SL & TP (EWMA TR ENGINE) ==="
 input bool                 InpEnableTrail      = true;               // Default Enable Trail SL & TP
 input bool                 InpAutoAdoptManual  = true;               // Auto-Adopt Manual Trades (Comment == "" & Non-AT)
 input ENUM_TRAIL_BE_MODE   InpTrailBEMode      = TRAIL_BE_PROXIMITY; // Default Trail BE Mode
+input double               InpTrailBEProfitMult= 1.5;                // Default Trail BE Profit Multiplier (x TR)
 input double               InpTrailBERemDistPct= 0.20;               // Default Trail BE Remaining TP Distance (0.20 = 20%)
 input double               InpTrailExtRemDistPct= 0.20;              // Default TP Extension Remaining TP Distance (0.20 = 20%)
 input double               InpMaxDistATR       = 1.10;               // Default Max Proximity to TP (in EWMA TR units)
@@ -169,12 +172,14 @@ ENUM_BE_OFFSET_MODE g_be_offset_mode = BE_OFFSET_AUTO_SPREAD; // Selected Offset
 double            g_be_fixed_price = 0.0; // Fixed SL price for BE_OFFSET_CUSTOM_PRICE (0 = off)
 
 // Persistent Auto Trail Form Inputs (Order Manager)
-double            g_form_trail_max_dist   = 1.10; // Max Dist TR
-double            g_form_trail_atr_mult   = 1.25; // RelVol Thresh
-double            g_form_trail_be_rem_pct = 20.0; // BE Dist % (default 20%)
-double            g_form_trail_ext_rem_pct= 20.0; // EXT Dist % (default 20%)
-string            g_form_trail_tf         = "5";  // TF acuan (default M5)
-bool              g_auto_adopt_manual     = true; // Auto-Adopt manual trades runtime toggle
+ENUM_TRAIL_BE_MODE g_form_trail_be_mode        = TRAIL_BE_PROXIMITY; // BE Mode (Proximity vs Profit)
+double            g_form_trail_be_profit_mult = 1.5;                // Multiplier EWMA TR untuk BE Profit
+double            g_form_trail_max_dist       = 1.10; // Max Dist TR
+double            g_form_trail_atr_mult       = 1.25; // RelVol Thresh
+double            g_form_trail_be_rem_pct     = 20.0; // BE Dist % (default 20%)
+double            g_form_trail_ext_rem_pct    = 20.0; // EXT Dist % (default 20%)
+string            g_form_trail_tf             = "5";  // TF acuan (default M5)
+bool              g_auto_adopt_manual         = true; // Auto-Adopt manual trades runtime toggle
 
 const int         MAX_ROWS_PER_PAGE = 8;
 string            g_prefix = "TMRR_";
@@ -262,6 +267,7 @@ bool IsOrderSelected(ulong ticket);
 void SetOrderSelected(ulong ticket, bool sel);
 void SelectAllOrders(bool sel);
 void AdoptOpenManualPositions();
+void RegisterPositionTracking(ulong ticket, string sym, ENUM_TIMEFRAMES tf, double atr100, double open_p, double tp_p, double trail_dist, double atr_mult, double be_rem_dist_pct, double ext_rem_dist_pct, ENUM_TRAIL_BE_MODE be_mode = TRAIL_BE_PROXIMITY, double be_profit_mult = 1.5);
 void SaveStateToFile();
 void LoadStateFromFile();
 ENUM_TIMEFRAMES AtrBaseTF(const ENUM_TIMEFRAMES tf);
@@ -433,6 +439,10 @@ void OnDeinit(const int reason)
 //+------------------------------------------------------------------+
 void OnTick()
 {
+   // Continuous Auto-Adopt check for manual positions (before & after EA attach)
+   if(g_auto_adopt_manual)
+      AdoptOpenManualPositions();
+
    // Real-time Auto-BE check on every tick
    CheckAutoBETriggers();
    
@@ -462,6 +472,9 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,
 //+------------------------------------------------------------------+
 void OnTimer()
 {
+   if(g_auto_adopt_manual)
+      AdoptOpenManualPositions();
+
    // Background check for non-current chart symbol ticks
    CheckAutoBETriggers();
    ProcessAutoTrailSLTP();
@@ -522,7 +535,18 @@ void CaptureOrdersFormInputs()
    if(ObjectFind(0, g_prefix + "INP_TRAIL_BE") >= 0)
    {
       double b = ParseDoubleClean(ObjectGetString(0, g_prefix + "INP_TRAIL_BE", OBJPROP_TEXT));
-      if(b >= 0 && b <= 100) g_form_trail_be_rem_pct = b;
+      if(b > 0)
+      {
+         if(g_form_trail_be_mode == TRAIL_BE_PROFIT)
+            g_form_trail_be_profit_mult = b;
+         else if(b <= 100)
+            g_form_trail_be_rem_pct = b;
+      }
+   }
+   if(ObjectFind(0, g_prefix + "INP_BE_PRICE") >= 0)
+   {
+      double px = ParseDoubleClean(ObjectGetString(0, g_prefix + "INP_BE_PRICE", OBJPROP_TEXT));
+      if(px > 0) g_be_fixed_price = px;
    }
    if(ObjectFind(0, g_prefix + "INP_TRAIL_EXT") >= 0)
    {
@@ -677,6 +701,15 @@ void OnChartEvent(const int id,
             CaptureOrdersFormInputs();
             AdoptOpenManualPositions();
          }
+         SaveStateToFile();
+         CreateDashboardUI();
+         UpdateDashboardUI();
+         return;
+      }
+      else if(sparam == g_prefix + "BTN_TOGGLE_BE_MODE")
+      {
+         CaptureOrdersFormInputs();
+         g_form_trail_be_mode = (g_form_trail_be_mode == TRAIL_BE_PROXIMITY) ? TRAIL_BE_PROFIT : TRAIL_BE_PROXIMITY;
          SaveStateToFile();
          CreateDashboardUI();
          UpdateDashboardUI();
@@ -1293,7 +1326,7 @@ double GetEWMA_TR(const string sym, const ENUM_TIMEFRAMES tf, int barsToUse = 30
 //+------------------------------------------------------------------+
 //| POSITION TRACKING MANAGEMENT (AUTO TRAIL SL & TRAIL TP)          |
 //+------------------------------------------------------------------+
-void RegisterPositionTracking(ulong ticket, string sym, ENUM_TIMEFRAMES tf, double atr100, double open_p, double tp_p, double trail_dist, double atr_mult, double be_rem_dist_pct, double ext_rem_dist_pct)
+void RegisterPositionTracking(ulong ticket, string sym, ENUM_TIMEFRAMES tf, double atr100, double open_p, double tp_p, double trail_dist, double atr_mult, double be_rem_dist_pct, double ext_rem_dist_pct, ENUM_TRAIL_BE_MODE be_mode = TRAIL_BE_PROXIMITY, double be_profit_mult = 1.5)
 {
    double rem_pct = (be_rem_dist_pct > 0) ? (be_rem_dist_pct > 1.0 ? be_rem_dist_pct / 100.0 : be_rem_dist_pct) : InpTrailBERemDistPct;
    double ext_pct = (ext_rem_dist_pct > 0) ? (ext_rem_dist_pct > 1.0 ? ext_rem_dist_pct / 100.0 : ext_rem_dist_pct) : InpTrailExtRemDistPct;
@@ -1332,6 +1365,8 @@ void RegisterPositionTracking(ulong ticket, string sym, ENUM_TIMEFRAMES tf, doub
          g_tracking_list[i].atr_multiplier    = (atr_mult > 0)   ? atr_mult   : InpRelVolThreshold;
          g_tracking_list[i].trail_be_rem_dist_pct  = rem_pct;
          g_tracking_list[i].trail_ext_rem_dist_pct = ext_pct;
+         g_tracking_list[i].be_mode           = be_mode;
+         g_tracking_list[i].trail_be_profit_mult = (be_profit_mult > 0) ? be_profit_mult : 1.5;
          g_tracking_list[i].initial_ewma_tr   = init_ewma;
          if(init_sl_dist > 0) g_tracking_list[i].initial_sl_dist = init_sl_dist;
          g_tracking_list[i].be_applied        = is_already_be;
@@ -1353,6 +1388,8 @@ void RegisterPositionTracking(ulong ticket, string sym, ENUM_TIMEFRAMES tf, doub
    g_tracking_list[size].atr_multiplier    = (atr_mult > 0)   ? atr_mult   : InpRelVolThreshold;
    g_tracking_list[size].trail_be_rem_dist_pct  = rem_pct;
    g_tracking_list[size].trail_ext_rem_dist_pct = ext_pct;
+   g_tracking_list[size].be_mode           = be_mode;
+   g_tracking_list[size].trail_be_profit_mult = (be_profit_mult > 0) ? be_profit_mult : 1.5;
    g_tracking_list[size].initial_ewma_tr   = init_ewma;
    g_tracking_list[size].initial_sl_dist   = init_sl_dist;
    g_tracking_list[size].be_applied        = is_already_be;
@@ -1494,12 +1531,14 @@ void ProcessAutoTrailSLTP()
          double pip_sz = GetSmartPipSize(sym);
          if(pip_sz <= 0) pip_sz = _Point;
 
-         if(InpTrailBEMode == TRAIL_BE_PROFIT)
+         ENUM_TRAIL_BE_MODE be_mode = g_tracking_list[i].be_mode;
+         if(be_mode == TRAIL_BE_PROFIT)
          {
             double snap_tr = (g_tracking_list[i].initial_ewma_tr > 0) ? g_tracking_list[i].initial_ewma_tr : ewma_tr;
             // ponytail: MathMax(snap_tr, curr_tr) scales up gain requirement if market breaks into high volatility
             double be_tr = MathMax(snap_tr, curr_tr);
-            double req_gain = 1.5 * be_tr;
+            double mult  = (g_tracking_list[i].trail_be_profit_mult > 0) ? g_tracking_list[i].trail_be_profit_mult : InpTrailBEProfitMult;
+            double req_gain = mult * be_tr;
             if(base_target_dist > 0 && req_gain > (base_target_dist * 0.75))
                req_gain = base_target_dist * 0.75;
                
@@ -1862,6 +1901,8 @@ void AdoptOpenManualPositions()
    double relvol_th   = (g_form_trail_atr_mult > 0)    ? g_form_trail_atr_mult    : InpRelVolThreshold;
    double be_rem_pct  = (g_form_trail_be_rem_pct > 0)  ? g_form_trail_be_rem_pct  : (InpTrailBERemDistPct * 100.0);
    double ext_rem_pct = (g_form_trail_ext_rem_pct > 0) ? g_form_trail_ext_rem_pct : (InpTrailExtRemDistPct * 100.0);
+   ENUM_TRAIL_BE_MODE be_mode = g_form_trail_be_mode;
+   double be_profit_mult = (g_form_trail_be_profit_mult > 0) ? g_form_trail_be_profit_mult : 1.5;
 
    for(int i = 0; i < total_pos; i++)
    {
@@ -1873,16 +1914,12 @@ void AdoptOpenManualPositions()
       // 1. Jangan sentuh posisi milik AutoTrader (InpAutoTraderMagic)
       if(m_position.Magic() == InpAutoTraderMagic) continue;
       
-      // 2. Bukan AT TRAIL dan komentar WAJIB KOSONG (karena sudah pasti entry manual)
+      // 2. Jangan sentuh jika bertag [AT TRAIL]
       string comment = m_position.Comment();
-      StringTrimLeft(comment);
-      StringTrimRight(comment);
       if(StringFind(comment, "AT TRAIL") >= 0) continue;
-      if(comment != "") continue; // Jika ada comment, bukan entry manual murni!
       
       double open_p = m_position.PriceOpen();
-      double tp_p   = m_position.TakeProfit();
-      if(tp_p <= 0) continue; // Wajib ada TP awal untuk evaluasi persentase sisa target
+      double tp_p   = m_position.TakeProfit(); // TP boleh 0.0 (Smart Fallback akan mengawal)
       
       // Cek apakah tiket posisi ini sudah aktif dalam tracking list
       bool already_tracked = false;
@@ -1899,10 +1936,10 @@ void AdoptOpenManualPositions()
       
       string sym = m_position.Symbol();
       double atr100 = CalculateATR100(sym, AtrBaseTF(tf), InpDefaultATRPeriod);
-      RegisterPositionTracking(tkt, sym, tf, atr100, open_p, tp_p, max_dist, relvol_th, be_rem_pct, ext_rem_pct);
+      RegisterPositionTracking(tkt, sym, tf, atr100, open_p, tp_p, max_dist, relvol_th, be_rem_pct, ext_rem_pct, be_mode, be_profit_mult);
       
-      PrintFormat("[AUTO-ADOPT-MANUAL] Position #%I64u on %s adopted by TradeManager Auto Trail (TF: %s | BE Rem: %.0f%% | EXT Rem: %.0f%% | D: %.1f | RV: %.2f)",
-                  tkt, sym, EnumToString(tf), be_rem_pct, ext_rem_pct, max_dist, relvol_th);
+      PrintFormat("[AUTO-ADOPT-MANUAL] Position #%I64u on %s adopted by TradeManager Auto Trail (TF: %s | Mode: %s | BE: %.0f%% | EXT: %.0f%% | D: %.1f | RV: %.2f)",
+                  tkt, sym, EnumToString(tf), (be_mode == TRAIL_BE_PROFIT ? "PROFIT" : "PROXIMITY"), be_rem_pct, ext_rem_pct, max_dist, relvol_th);
    }
 }
 
@@ -1910,6 +1947,8 @@ void ActivateBulkAutoTrail(double max_dist, double relvol_th, double be_rem_pct,
 {
    int activated = 0;
    int skipped_autotrader = 0;
+   ENUM_TRAIL_BE_MODE be_mode = g_form_trail_be_mode;
+   double be_profit_mult = (g_form_trail_be_profit_mult > 0) ? g_form_trail_be_profit_mult : 1.5;
    
    for(int i = PositionsTotal() - 1; i >= 0; i--)
    {
@@ -1929,10 +1968,8 @@ void ActivateBulkAutoTrail(double max_dist, double relvol_th, double be_rem_pct,
             double open_p = m_position.PriceOpen();
             double tp_p   = m_position.TakeProfit();
             
-            if(tp_p <= 0) continue; // Butuh target TP awal
-            
             double atr100 = CalculateATR100(sym, AtrBaseTF(tf), InpDefaultATRPeriod);
-            RegisterPositionTracking(tkt, sym, tf, atr100, open_p, tp_p, max_dist, relvol_th, be_rem_pct, ext_rem_pct);
+            RegisterPositionTracking(tkt, sym, tf, atr100, open_p, tp_p, max_dist, relvol_th, be_rem_pct, ext_rem_pct, be_mode, be_profit_mult);
             activated++;
          }
       }
@@ -2839,12 +2876,12 @@ void CreateDashboardUI()
       CreateLabel("TH_TKT", root_x + 72, th_y + 4, "TICKET", CLR_TEXT_MED, 8, true);
       CreateLabel("TH_SYM", root_x + 155, th_y + 4, "SYMBOL", CLR_TEXT_MED, 8, true);
       CreateLabel("TH_TYP", root_x + 235, th_y + 4, "TYPE", CLR_TEXT_MED, 8, true);
-      CreateLabel("TH_VOL", root_x + 355, th_y + 4, "LOTS", CLR_TEXT_MED, 8, true);
-      CreateLabel("TH_OPN", root_x + 430, th_y + 4, "OPEN", CLR_TEXT_MED, 8, true);
-      CreateLabel("TH_SL",  root_x + 515, th_y + 4, "SL", CLR_TEXT_MED, 8, true);
-      CreateLabel("TH_TP",  root_x + 600, th_y + 4, "TP", CLR_TEXT_MED, 8, true);
-      CreateLabel("TH_BE",  root_x + 695, th_y + 4, "AUTO-BE", CLR_TEXT_MED, 8, true);
-      CreateLabel("TH_TR",  root_x + 810, th_y + 4, "AUTO TRAIL", CLR_TEXT_MED, 8, true);
+      CreateLabel("TH_VOL", root_x + 310, th_y + 4, "LOTS", CLR_TEXT_MED, 8, true);
+      CreateLabel("TH_OPN", root_x + 375, th_y + 4, "OPEN", CLR_TEXT_MED, 8, true);
+      CreateLabel("TH_SL",  root_x + 455, th_y + 4, "SL", CLR_TEXT_MED, 8, true);
+      CreateLabel("TH_TP",  root_x + 535, th_y + 4, "TP", CLR_TEXT_MED, 8, true);
+      CreateLabel("TH_BE",  root_x + 625, th_y + 4, "AUTO-BE (TRIG / TGT)", CLR_TEXT_MED, 8, true);
+      CreateLabel("TH_TR",  root_x + 805, th_y + 4, "AUTO TRAIL", CLR_TEXT_MED, 8, true);
       
       // Action Deck (Left: SL/TP & BE, Right: Auto Trail Engine)
       int deck_y = table_y + 270;
@@ -2884,15 +2921,36 @@ void CreateDashboardUI()
       }
       else if(g_be_offset_mode == BE_OFFSET_CUSTOM_PRICE)
       {
-         mode_str = "FIXED SL PRICE (> 0)";
+         mode_str = "FIXED SL PRICE";
          mode_clr = CLR_BULL_NEON;
       }
-      CreateButton("BTN_BE_MODE", root_x + 120, deck_y + 118, 310, 22, mode_str, CLR_CANVAS_BG, mode_clr, CLR_BORDER_HARD);
 
-      CreateLabel("LBL_BE_PRICE", root_x + 28, deck_y + 150, "SL TARGET PX:", CLR_TEXT_PURE, 8, true);
-      string px_default = (g_be_fixed_price > 0) ? DoubleToString(g_be_fixed_price, _Digits) : "";
-      CreateEdit("INP_BE_PRICE", root_x + 120, deck_y + 146, 310, 22, px_default,
-                 CLR_CANVAS_BG, g_be_offset_mode == BE_OFFSET_CUSTOM_PRICE ? CLR_BULL_NEON : CLR_TEXT_MED);
+      if(g_be_offset_mode == BE_OFFSET_CUSTOM_PRICE)
+      {
+         // Split Row 50:50: Left 50% for button toggle, Right 50% for target price input
+         CreateButton("BTN_BE_MODE", root_x + 120, deck_y + 118, 145, 22, mode_str, CLR_CANVAS_BG, mode_clr, CLR_BORDER_HARD);
+         string px_default = (g_be_fixed_price > 0) ? DoubleToString(g_be_fixed_price, _Digits) : "";
+         CreateEdit("INP_BE_PRICE", root_x + 272, deck_y + 118, 158, 22, px_default, CLR_CANVAS_BG, CLR_BULL_NEON);
+         CreateLabel("LBL_BE_HINT", root_x + 28, deck_y + 150, "*SL dikunci ke harga target spesifik di samping mode.", CLR_BULL_NEON, 7, false);
+      }
+      else
+      {
+         // Full width button
+         CreateButton("BTN_BE_MODE", root_x + 120, deck_y + 118, 310, 22, mode_str, CLR_CANVAS_BG, mode_clr, CLR_BORDER_HARD);
+         string hint_txt = "*SL otomatis dikunci ke Open + Spread (Buy) atau Open - Spread (Sell).";
+         color  hint_clr = CLR_CYAN_NEON;
+         if(g_be_offset_mode == BE_OFFSET_ZERO)
+         {
+            hint_txt = "*SL dikunci tepat di level harga Open tanpa spread buffer.";
+            hint_clr = CLR_TEXT_MED;
+         }
+         else if(g_be_offset_mode == BE_OFFSET_CUSTOM_POINTS)
+         {
+            hint_txt = "*SL dikunci dengan buffer aman +10 points dari harga Open.";
+            hint_clr = CLR_GOLD_NEON;
+         }
+         CreateLabel("LBL_BE_HINT", root_x + 28, deck_y + 150, hint_txt, hint_clr, 7, false);
+      }
 
       CreateButton("BTN_APPLY_BE", root_x + 28, deck_y + 184, 250, 26, "ACTIVATE BE TRIGGER", CLR_TAB_ACTIVE_BG, CLR_CYAN_NEON, CLR_CYAN_NEON);
       CreateButton("BTN_CANCEL_BE", root_x + 288, deck_y + 184, 142, 26, "DEACTIVATE", CLR_PANEL_BG, CLR_TEXT_MED, CLR_BORDER_HARD);
@@ -2908,26 +2966,39 @@ void CreateDashboardUI()
       CreateButton("BTN_TOGGLE_AUTO_ADOPT", box_b_x + box_w - 145, deck_y + 6, 130, 20, adopt_lbl, adopt_bg, adopt_clr, adopt_clr);
       
       CreateLabel("LBL_TR_TF", box_b_x + 12, deck_y + 34, "BASE TF (MIN):", CLR_TEXT_MED, 8, true);
-      CreateEdit("INP_TRAIL_TF", box_b_x + 140, deck_y + 30, 100, 22, g_form_trail_tf, CLR_CANVAS_BG, CLR_TEXT_PURE);
-      CreateLabel("LBL_TR_TF_HINT", box_b_x + 250, deck_y + 34, "(1, 5, 15, 60m...)", CLR_TEXT_MED, 7, false);
+      CreateEdit("INP_TRAIL_TF", box_b_x + 135, deck_y + 30, 100, 22, g_form_trail_tf, CLR_CANVAS_BG, CLR_TEXT_PURE);
+      CreateLabel("LBL_TR_TF_HINT", box_b_x + 245, deck_y + 34, "(1, 5, 15, 60m...)", CLR_TEXT_MED, 7, false);
       
       CreateLabel("LBL_TR_DIST", box_b_x + 12, deck_y + 60, "MAX DIST TR:", CLR_TEXT_MED, 8, true);
-      CreateEdit("INP_TRAIL_DIST", box_b_x + 140, deck_y + 56, 100, 22, DoubleToString(g_form_trail_max_dist, 2), CLR_CANVAS_BG, CLR_TEXT_PURE);
-      CreateLabel("LBL_TR_DIST_HINT", box_b_x + 250, deck_y + 60, "Proximity ke TP (1.10x)", CLR_TEXT_MED, 7, false);
+      CreateEdit("INP_TRAIL_DIST", box_b_x + 135, deck_y + 56, 100, 22, DoubleToString(g_form_trail_max_dist, 2), CLR_CANVAS_BG, CLR_TEXT_PURE);
+      CreateLabel("LBL_TR_DIST_HINT", box_b_x + 245, deck_y + 60, "Proximity ke TP (1.10x)", CLR_TEXT_MED, 7, false);
       
       CreateLabel("LBL_TR_MULT", box_b_x + 12, deck_y + 86, "RELVOL THRESH:", CLR_TEXT_MED, 8, true);
-      CreateEdit("INP_TRAIL_MULT", box_b_x + 140, deck_y + 82, 100, 22, DoubleToString(g_form_trail_atr_mult, 2), CLR_CANVAS_BG, CLR_TEXT_PURE);
-      CreateLabel("LBL_TR_MULT_HINT", box_b_x + 250, deck_y + 86, "Lonjakan vol (>=1.25x)", CLR_TEXT_MED, 7, false);
+      CreateEdit("INP_TRAIL_MULT", box_b_x + 135, deck_y + 82, 100, 22, DoubleToString(g_form_trail_atr_mult, 2), CLR_CANVAS_BG, CLR_TEXT_PURE);
+      CreateLabel("LBL_TR_MULT_HINT", box_b_x + 245, deck_y + 86, "Lonjakan vol (>=1.25x)", CLR_TEXT_MED, 7, false);
       
-      CreateLabel("LBL_TR_BE", box_b_x + 12, deck_y + 112, "BE DIST %:", CLR_TEXT_MED, 8, true);
-      CreateEdit("INP_TRAIL_BE", box_b_x + 140, deck_y + 108, 100, 22, DoubleToString(g_form_trail_be_rem_pct, 0), CLR_CANVAS_BG, CLR_GOLD_NEON);
-      CreateLabel("LBL_TR_BE_HINT", box_b_x + 250, deck_y + 112, "Sisa target lock BE (20%)", CLR_TEXT_MED, 7, false);
+      string be_mode_btn = (g_form_trail_be_mode == TRAIL_BE_PROFIT) ? "BE: PROF" : "BE: PROX";
+      color  be_mode_clr = (g_form_trail_be_mode == TRAIL_BE_PROFIT) ? CLR_GOLD_NEON : CLR_CYAN_NEON;
+      CreateButton("BTN_TOGGLE_BE_MODE", box_b_x + 12, deck_y + 108, 115, 22, be_mode_btn, CLR_CANVAS_BG, be_mode_clr, CLR_BORDER_HARD);
+
+      if(g_form_trail_be_mode == TRAIL_BE_PROFIT)
+      {
+         string mult_val = StringFormat("%.1fx", g_form_trail_be_profit_mult);
+         CreateEdit("INP_TRAIL_BE", box_b_x + 135, deck_y + 108, 100, 22, mult_val, CLR_CANVAS_BG, CLR_GOLD_NEON);
+         CreateLabel("LBL_TR_BE_HINT", box_b_x + 245, deck_y + 112, "Gain >= mult * TR", CLR_TEXT_MED, 7, false);
+      }
+      else
+      {
+         string pct_val = StringFormat("%.0f%%", g_form_trail_be_rem_pct);
+         CreateEdit("INP_TRAIL_BE", box_b_x + 135, deck_y + 108, 100, 22, pct_val, CLR_CANVAS_BG, CLR_CYAN_NEON);
+         CreateLabel("LBL_TR_BE_HINT", box_b_x + 245, deck_y + 112, "Sisa target TP (20%)", CLR_TEXT_MED, 7, false);
+      }
       
       CreateLabel("LBL_TR_EXT", box_b_x + 12, deck_y + 138, "EXT DIST %:", CLR_TEXT_MED, 8, true);
-      CreateEdit("INP_TRAIL_EXT", box_b_x + 140, deck_y + 134, 100, 22, DoubleToString(g_form_trail_ext_rem_pct, 0), CLR_CANVAS_BG, CLR_GOLD_NEON);
-      CreateLabel("LBL_TR_EXT_HINT", box_b_x + 250, deck_y + 138, "Sisa target extend TP (20%)", CLR_TEXT_MED, 7, false);
+      CreateEdit("INP_TRAIL_EXT", box_b_x + 135, deck_y + 134, 100, 22, DoubleToString(g_form_trail_ext_rem_pct, 0) + "%", CLR_CANVAS_BG, CLR_GOLD_NEON);
+      CreateLabel("LBL_TR_EXT_HINT", box_b_x + 245, deck_y + 138, "Sisa target extend TP (20%)", CLR_TEXT_MED, 7, false);
 
-      CreateLabel("LBL_TR_INFO", box_b_x + 12, deck_y + 166, "*Auto-Adopt aktif untuk entry manual (tanpa comment). [AT TRAIL] dilindungi.", CLR_CYAN_NEON, 7, false);
+      CreateLabel("LBL_TR_INFO", box_b_x + 12, deck_y + 166, "*Auto-Adopt aktif (semua entry manual). [AT TRAIL] dilindungi.", CLR_CYAN_NEON, 7, false);
       
       CreateButton("BTN_APPLY_TRAIL", box_b_x + 12, deck_y + 196, 250, 26, "ACTIVATE AUTO TRAIL", CLR_TAB_ACTIVE_BG, CLR_CYAN_NEON, CLR_CYAN_NEON);
       CreateButton("BTN_CANCEL_TRAIL", box_b_x + 270, deck_y + 196, 160, 26, "STOP TRAIL", CLR_PANEL_BG, CLR_BEAR_NEON, CLR_BORDER_HARD);
@@ -3075,14 +3146,23 @@ void UpdateDashboardUI()
          
          bool is_sel = IsOrderSelected(ticket);
          
-         // Auto-BE status for this ticket
+         // Auto-BE status for this ticket (Trigger / Target)
          string be_status = "OFF";
          color  be_color  = CLR_TEXT_MED;
          for(int b = 0; b < ArraySize(g_auto_be_list); b++)
          {
             if(g_auto_be_list[b].ticket == ticket && g_auto_be_list[b].active)
             {
-               be_status = "ON " + DoubleToString(g_auto_be_list[b].trigger_price, digits);
+               double trig_p = g_auto_be_list[b].trigger_price;
+               string tgt_str = "Sprd";
+               if(g_auto_be_list[b].offset_mode == BE_OFFSET_CUSTOM_PRICE && g_auto_be_list[b].fixed_price > 0)
+                  tgt_str = DoubleToString(g_auto_be_list[b].fixed_price, digits);
+               else if(g_auto_be_list[b].offset_mode == BE_OFFSET_ZERO)
+                  tgt_str = "Open";
+               else if(g_auto_be_list[b].offset_mode == BE_OFFSET_CUSTOM_POINTS)
+                  tgt_str = StringFormat("+%dpt", g_auto_be_list[b].custom_points);
+               
+               be_status = StringFormat("%s / %s", DoubleToString(trig_p, digits), tgt_str);
                be_color  = CLR_GOLD_NEON;
                break;
             }
@@ -3102,7 +3182,11 @@ void UpdateDashboardUI()
             {
                if(g_tracking_list[t].ticket == ticket && g_tracking_list[t].active)
                {
-                  tr_status = (g_tracking_list[t].trail_cycle > 0) ? StringFormat("ON (C%d)", g_tracking_list[t].trail_cycle) : "ON";
+                  string mode_tag = (g_tracking_list[t].be_mode == TRAIL_BE_PROFIT) ? "PROF" : "PROX";
+                  if(g_tracking_list[t].trail_cycle > 0)
+                     tr_status = StringFormat("C%d (%s)", g_tracking_list[t].trail_cycle, mode_tag);
+                  else
+                     tr_status = StringFormat("ON (%s)", mode_tag);
                   tr_color  = CLR_GOLD_NEON;
                   break;
                }
@@ -3126,12 +3210,12 @@ void UpdateDashboardUI()
          else
             CreateLabel(r_pfx + "TYP", root_x + 235, cur_y + 3, "SELL", CLR_BEAR_NEON, 8, true);
             
-         CreateLabel(r_pfx + "VOL", root_x + 355, cur_y + 3, DoubleToString(vol, 2), CLR_TEXT_PURE, 8, false);
-         CreateLabel(r_pfx + "OPN", root_x + 430, cur_y + 3, DoubleToString(open_p, digits), CLR_TEXT_PURE, 8, false);
-         CreateLabel(r_pfx + "SL",  root_x + 515, cur_y + 3, sl > 0 ? DoubleToString(sl, digits) : "-", CLR_BEAR_NEON, 8, false);
-         CreateLabel(r_pfx + "TP",  root_x + 600, cur_y + 3, tp > 0 ? DoubleToString(tp, digits) : "-", CLR_BULL_NEON, 8, false);
-         CreateLabel(r_pfx + "BE",  root_x + 695, cur_y + 3, be_status, be_color, 8, true);
-         CreateLabel(r_pfx + "TR",  root_x + 810, cur_y + 3, tr_status, tr_color, 8, true);
+         CreateLabel(r_pfx + "VOL", root_x + 310, cur_y + 3, DoubleToString(vol, 2), CLR_TEXT_PURE, 8, false);
+         CreateLabel(r_pfx + "OPN", root_x + 375, cur_y + 3, DoubleToString(open_p, digits), CLR_TEXT_PURE, 8, false);
+         CreateLabel(r_pfx + "SL",  root_x + 455, cur_y + 3, sl > 0 ? DoubleToString(sl, digits) : "-", CLR_BEAR_NEON, 8, false);
+         CreateLabel(r_pfx + "TP",  root_x + 535, cur_y + 3, tp > 0 ? DoubleToString(tp, digits) : "-", CLR_BULL_NEON, 8, false);
+         CreateLabel(r_pfx + "BE",  root_x + 625, cur_y + 3, be_status, be_color, 8, true);
+         CreateLabel(r_pfx + "TR",  root_x + 805, cur_y + 3, tr_status, tr_color, 8, true);
          
          row_idx++;
       }
@@ -3173,12 +3257,12 @@ void UpdateDashboardUI()
          else str_type = EnumToString(type);
          
          CreateLabel(r_pfx + "TYP", root_x + 235, cur_y + 3, str_type, CLR_GOLD_NEON, 8, false);
-         CreateLabel(r_pfx + "VOL", root_x + 355, cur_y + 3, DoubleToString(vol, 2), CLR_TEXT_PURE, 8, false);
-         CreateLabel(r_pfx + "OPN", root_x + 430, cur_y + 3, DoubleToString(open_p, digits), CLR_TEXT_PURE, 8, false);
-         CreateLabel(r_pfx + "SL",  root_x + 515, cur_y + 3, sl > 0 ? DoubleToString(sl, digits) : "-", CLR_BEAR_NEON, 8, false);
-         CreateLabel(r_pfx + "TP",  root_x + 600, cur_y + 3, tp > 0 ? DoubleToString(tp, digits) : "-", CLR_BULL_NEON, 8, false);
-         CreateLabel(r_pfx + "BE",  root_x + 695, cur_y + 3, "-", CLR_TEXT_MED, 8, false);
-         CreateLabel(r_pfx + "TR",  root_x + 810, cur_y + 3, "-", CLR_TEXT_MED, 8, false);
+         CreateLabel(r_pfx + "VOL", root_x + 310, cur_y + 3, DoubleToString(vol, 2), CLR_TEXT_PURE, 8, false);
+         CreateLabel(r_pfx + "OPN", root_x + 375, cur_y + 3, DoubleToString(open_p, digits), CLR_TEXT_PURE, 8, false);
+         CreateLabel(r_pfx + "SL",  root_x + 455, cur_y + 3, sl > 0 ? DoubleToString(sl, digits) : "-", CLR_BEAR_NEON, 8, false);
+         CreateLabel(r_pfx + "TP",  root_x + 535, cur_y + 3, tp > 0 ? DoubleToString(tp, digits) : "-", CLR_BULL_NEON, 8, false);
+         CreateLabel(r_pfx + "BE",  root_x + 625, cur_y + 3, "-", CLR_TEXT_MED, 8, false);
+         CreateLabel(r_pfx + "TR",  root_x + 805, cur_y + 3, "-", CLR_TEXT_MED, 8, false);
          
          row_idx++;
       }
@@ -3280,8 +3364,8 @@ void SaveStateToFile()
    int handle = FileOpen(filename, FILE_WRITE|FILE_BIN);
    if(handle != INVALID_HANDLE)
    {
-      // Version header (8 = v8 with Auto Adopt manual toggle and EXT persistence)
-      FileWriteInteger(handle, 8);
+      // Version header (9 = v9 with BE PROX/PROF mode & multiplier persistence)
+      FileWriteInteger(handle, 9);
 
       // 0. Save UI Active Tab & Offset Mode
       FileWriteInteger(handle, g_active_tab);
@@ -3385,6 +3469,8 @@ void SaveStateToFile()
          FileWriteDouble(handle, g_tracking_list[i].atr_multiplier);
          FileWriteDouble(handle, g_tracking_list[i].trail_be_rem_dist_pct);
          FileWriteDouble(handle, g_tracking_list[i].trail_ext_rem_dist_pct);
+         FileWriteInteger(handle, (int)g_tracking_list[i].be_mode);
+         FileWriteDouble(handle, g_tracking_list[i].trail_be_profit_mult);
          FileWriteInteger(handle, g_tracking_list[i].be_applied ? 1 : 0);
          FileWriteInteger(handle, g_tracking_list[i].active ? 1 : 0);
       }
@@ -3394,6 +3480,8 @@ void SaveStateToFile()
       FileWriteDouble(handle, g_form_trail_atr_mult);
       FileWriteDouble(handle, g_form_trail_be_rem_pct);
       FileWriteDouble(handle, g_form_trail_ext_rem_pct);
+      FileWriteInteger(handle, (int)g_form_trail_be_mode);
+      FileWriteDouble(handle, g_form_trail_be_profit_mult);
       int trail_tf_len = StringLen(g_form_trail_tf);
       FileWriteInteger(handle, trail_tf_len);
       if(trail_tf_len > 0) FileWriteString(handle, g_form_trail_tf, trail_tf_len);
@@ -3418,7 +3506,7 @@ void LoadStateFromFile()
    {
       int first = FileReadInteger(handle);
       int version;
-      if(first >= 2 && first <= 8)
+      if(first >= 2 && first <= 9)
       {
          version = first;
          g_active_tab = FileReadInteger(handle);
@@ -3600,6 +3688,16 @@ void LoadStateFromFile()
                g_tracking_list[i].trail_ext_rem_dist_pct = FileReadDouble(handle);
             else
                g_tracking_list[i].trail_ext_rem_dist_pct = InpTrailExtRemDistPct;
+            if(version >= 9)
+            {
+               g_tracking_list[i].be_mode = (ENUM_TRAIL_BE_MODE)FileReadInteger(handle);
+               g_tracking_list[i].trail_be_profit_mult = FileReadDouble(handle);
+            }
+            else
+            {
+               g_tracking_list[i].be_mode = TRAIL_BE_PROXIMITY;
+               g_tracking_list[i].trail_be_profit_mult = 1.5;
+            }
             g_tracking_list[i].be_applied = (FileReadInteger(handle) == 1);
             g_tracking_list[i].active = (FileReadInteger(handle) == 1);
          }
@@ -3613,6 +3711,17 @@ void LoadStateFromFile()
                g_form_trail_ext_rem_pct = FileReadDouble(handle);
             else
                g_form_trail_ext_rem_pct = 20.0;
+
+            if(version >= 9 && FileIsEnding(handle) == false)
+            {
+               g_form_trail_be_mode = (ENUM_TRAIL_BE_MODE)FileReadInteger(handle);
+               g_form_trail_be_profit_mult = FileReadDouble(handle);
+            }
+            else
+            {
+               g_form_trail_be_mode = TRAIL_BE_PROXIMITY;
+               g_form_trail_be_profit_mult = 1.5;
+            }
 
             int trail_tf_len = FileReadInteger(handle);
             if(trail_tf_len > 0) g_form_trail_tf = FileReadString(handle, trail_tf_len);

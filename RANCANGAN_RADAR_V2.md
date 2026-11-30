@@ -115,14 +115,40 @@ struct SRadarSymbol
 
 ## 6. Auto Trail Engine SL & TP (EWMA True Range) di Order Manager
 
-- **Arsitektur Trailing Terintegrasi:**
-  - `TradeManagerReversalRadar` kini menyematkan mesin EWMA True Range ($\lambda = 0.90$, 30 bar acuan) yang identik dengan `MultiRuleAutoTrader`.
-  - **Trail BE (Break-Even):** Bergerak saat sisa jarak ke target TP awal $\le 20\%$ (`InpTrailBERemDistPct = 0.20`, default baru). Mengunci SL ke `Open + Spread` (Buy) atau `Open - Spread` (Sell).
-  - **Trail TP Extension & Proteksi Multi-TP Runner:** Perpanjangan TP dinamis saat proximity ke TP $\le 1.10\text{TR}$ dan lonjakan volatilitas relatif $\text{RelVol} \ge 1.60\times$. Pada posisi Multi-TP ($\ge 2$), **TP1 tidak di-extend** agar profit terdekat pasti terkunci; hanya TP runner paling ekstrem yang di-extend.
-  - **Trail SL Lock ke Previous TP:** Mengunci SL ke level TP sebelumnya pada siklus perpanjangan ke-2 dan seterusnya.
-- **Deteksi Posisi & Proteksi Konflik AutoTrader:**
-  - Membaca Magic Number posisi: jika `POSITION_MAGIC == InpAutoTraderMagic (882201)`, status di kolom tabel otomatis menampilkan label **`[AT TRAIL]`** (neon cyan).
-  - Posisi manual/lain yang di-trail melalui Radar menampilkan label **`[ON]`** / **`[ON (C1)]`** (neon gold).
-  - Tombol **`[ACTIVATE AUTO TRAIL]`** secara otomatis mendeteksi dan melewati (*skip*) posisi `[AT TRAIL]` untuk mencegah modifikasi ganda antara kedua EA.
-- **Persistensi Binary State Format v7:**
-  - Menyimpan status tabel posisi aktif (`SPositionTracking`), form input Auto Trail (`MAX DIST TR`, `RELVOL`, `BE DIST %`, `BASE TF`), dan watchlist radar ke dalam `TMRR_State_<login>.bin` v7 dengan kompatibilitas mundur penuh dari file state v6.
+### 6.1 Arsitektur Universal Auto-Adopt & Pencegahan Konflik
+
+Sistem pengawalan transaksi di TradeManager mengadopsi seluruh posisi manual secara universal. Evaluasi berjalan secara periodik pada fungsi OnTick dan OnTimer, mencakup transaksi dengan Take Profit maupun tanpa Take Profit, transaksi yang dibuka sebelum maupun sesudah EA dipasang, serta pesanan yang dieksekusi dari aplikasi mobile MetaTrader tanpa terhalang komentar bawaan broker.
+
+Untuk menjaga integritas operasional, posisi yang memiliki Magic Number milik MultiRuleAutoTrader (882201) atau membawa label komentar AT TRAIL dikecualikan secara otomatis. Langkah isolasi ini mencegah perebutan hak modifikasi ganda antara TradeManager dan AutoTrader, sehingga setiap EA mengawal portofolio tugasnya masing-masing secara tertib.
+
+### 6.2 Dual Mode Evaluasi Break-Even: Proximity vs Profit Multiplier
+
+Penguncian titik impas dirancang adaptif melalui dua pendekatan evaluasi:
+
+Mode Proximity (`BE: PROX`) mengevaluasi sisa jarak harga menuju Take Profit. Saat sisa jarak berada di bawah ambang batas yang ditentukan (misalnya sisa 30% atau 20% dari jarak target pembukaan), Stop Loss segera dimajukan ke level impas. Mode ini sangat tepat digunakan pada transaksi yang memiliki target TP pasti.
+
+Mode Profit Multiplier (`BE: PROF`) mengevaluasi pencapaian keuntungan berjalan terhadap volatilitas pasar riil menggunakan kelipatan EWMA True Range (contohnya perolehan laba melampaui 1.5x TR atau 2.0x TR). Mode ini memberikan solusi definitif bagi transaksi tanpa Take Profit awal, di mana tolok ukur penguncian impas bersandar pada snapshot volatilitas awal (`initial_ewma_tr`) yang direkam saat posisi pertama kali diadopsi.
+
+Pada antarmuka pengguna, tombol saklar mode di Action Deck secara dinamis mengubah input threshold yang relevan, berpindah antara persentase sisa jarak (`BE%:`) dan kelipatan volatilitas (`xTR:`).
+
+### 6.3 Mekanisme Pengamanan Bertingkat Halfway Stepping Stone (Batu Loncatan 50%)
+
+Filosofi trailing bertingkat ini berpegang pada prinsip kehati-hatian bahwa Stop Loss dilarang diposisikan pada tingkat harga yang belum pernah dilewati oleh pasar.
+
+Saat perpanjangan Take Profit pertama kali terpicu oleh momentum kuat dan lonjakan volatilitas, harga pasar baru berada di dekat target Take Profit lama dan belum menembusnya. Jika Stop Loss dipaksa mengunci di level TP lama saat itu juga, Stop Loss akan mendahului harga pasar riil dan berisiko memicu penutupan paksa yang tidak perlu.
+
+Sebagai gantinya, sistem menerapkan mekanisme Halfway Stepping Stone di mana Stop Loss dinaikkan ke titik tengah (50%) di antara harga pembukaan posisi dan target TP lama. Posisi berhasil mengamankan separuh keuntungan yang telah dicapai sekaligus memberikan ruang bernapas sebesar 30% dari volatilitas agar tren dapat terus melaju. Penguncian penuh 100% ke level target lama baru dilakukan setelah harga resmi menembus target lama dan mendekati target baru pada siklus perpanjangan berikutnya, berulang secara rekursif pada tren panjang.
+
+### 6.4 Desain Antarmuka Split Row 50:50 & Kolom Terpadu AUTO-BE (TRIG / TGT)
+
+Untuk mengoptimalkan pemanfaatan ruang layar pada chart trading, antarmuka Action Deck mengadopsi tata letak responsif. Pada baris pemilihan offset mode, jika pengguna memilih mode FIXED SL PRICE, tombol mode secara otomatis menyusut menjadi 50% lebar kolom kiri, dan kotak input harga `INP_BE_PRICE` langsung muncul di 50% kolom kanan.
+
+Pada tabel posisi terbuka, kolom `AUTO-BE (TRIG / TGT)` menyajikan informasi gabungan level harga pemicu dan target Stop Loss dalam format ringkas (misalnya `1.08500 / 1.08200`, `1.08500 / Sprd`, `1.08500 / Open`, atau `1.08500 / +10pt`). Kolom status Auto Trail secara transparan membedakan posisi bawaan AutoTrader (`[AT TRAIL]`), posisi dalam pengawalan mode proximity (`[ON (PROX)]`), mode profit multiplier (`[ON (PROF)]`), serta posisi yang telah mengalami siklus perpanjangan target lanjutan (`[C1 (PROX)]`).
+
+---
+
+## 7. Persistensi State Biner Format Versi 9
+
+Seluruh parameter operasional disimpan secara otomatis ke dalam file biner `TMRR_State_<login>.bin` versi 9. Format baru ini menyimpan konfigurasi lengkap mencakup mode Break-Even aktif (`g_form_trail_be_mode`), nilai pengali profit multiplier (`g_form_trail_be_profit_mult`), seluruh input form Auto Trail, status watchlist radar, hingga riwayat posisi yang sedang dikawal.
+
+Sistem dilengkapi dengan parser toleran yang mendukung migrasi mundur dari format versi sebelumnya (v2 hingga v8). Apabila trader memperbarui EA atau memuat file state terdahulu, parameter lama akan terbaca dengan aman dan otomatis ditingkatkan ke struktur versi 9 tanpa menghilangkan konfigurasi yang telah ada sebelumnya.
