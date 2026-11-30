@@ -138,6 +138,7 @@ struct SPositionTracking
    double   initial_ewma_tr;       // Snapshot EWMA TR saat order dibuka / tracking dimulai
    double   initial_sl_dist;       // Snapshot jarak SL awal untuk fallback jika TP=0
    bool     be_applied;       // Track if BE has already been locked
+   datetime manual_disarm_time; // Cooldown timestamp jika trader menggeser manual SL kembali ke area rugi
    bool     active;
 };
 
@@ -1187,10 +1188,19 @@ void RegisterPositionTracking(ulong ticket, string sym, ENUM_TIMEFRAMES tf, doub
    if(init_ewma <= 0) init_ewma = SymbolInfoDouble(sym, SYMBOL_POINT) * 10;
    
    double init_sl_dist = 0.0;
+   bool is_already_be = false;
    if(m_position.SelectByTicket(ticket))
    {
       double cur_pos_sl = m_position.StopLoss();
+      ENUM_POSITION_TYPE ptype = m_position.PositionType();
       if(cur_pos_sl > 0) init_sl_dist = MathAbs(open_p - cur_pos_sl);
+      
+      double pt = SymbolInfoDouble(sym, SYMBOL_POINT);
+      if(pt <= 0) pt = _Point;
+      if(pt <= 0) pt = 0.00001;
+      double eps = pt * 0.5;
+      if(ptype == POSITION_TYPE_BUY  && cur_pos_sl >= (open_p - eps)) is_already_be = true;
+      if(ptype == POSITION_TYPE_SELL && cur_pos_sl > 0 && cur_pos_sl <= (open_p + eps)) is_already_be = true;
    }
 
    int size = ArraySize(g_tracking_list);
@@ -1212,7 +1222,8 @@ void RegisterPositionTracking(ulong ticket, string sym, ENUM_TIMEFRAMES tf, doub
          g_tracking_list[i].trail_be_profit_mult = (be_profit_mult > 0) ? be_profit_mult : 1.5;
          g_tracking_list[i].initial_ewma_tr   = init_ewma;
          if(init_sl_dist > 0) g_tracking_list[i].initial_sl_dist = init_sl_dist;
-         g_tracking_list[i].be_applied        = false;
+         g_tracking_list[i].be_applied        = is_already_be;
+         g_tracking_list[i].manual_disarm_time= 0;
          g_tracking_list[i].active            = true;
          return;
       }
@@ -1234,7 +1245,8 @@ void RegisterPositionTracking(ulong ticket, string sym, ENUM_TIMEFRAMES tf, doub
    g_tracking_list[size].trail_be_profit_mult = (be_profit_mult > 0) ? be_profit_mult : 1.5;
    g_tracking_list[size].initial_ewma_tr   = init_ewma;
    g_tracking_list[size].initial_sl_dist   = init_sl_dist;
-   g_tracking_list[size].be_applied        = false;
+   g_tracking_list[size].be_applied        = is_already_be;
+   g_tracking_list[size].manual_disarm_time= 0;
    g_tracking_list[size].active            = true;
 }
 
@@ -1326,9 +1338,40 @@ void ProcessAutoTrailSLTP()
       // ===================================================================
       // 1. TRAIL BE (BREAK-EVEN): BERBASIS PROXIMITY ATAU PROFIT (DENGAN SNAPSHOT)
       // ===================================================================
+      double pt = SymbolInfoDouble(sym, SYMBOL_POINT);
+      if(pt <= 0) pt = _Point;
+      if(pt <= 0) pt = 0.00001;
+      double eps = pt * 0.5;
+
+      // Guardrail mutlak: Jika SL posisi di broker SUDAH berada di level BE atau profit ("sudah ya sudah"):
+      // Tandai be_applied = true secara permanen dan lewati evaluasi BE agar tidak pernah trigger atau spam notifikasi ulang.
+      // Namun jika SL digeser MANUAL oleh trader kembali ke area rugi (non-profit), re-arm be_applied = false dengan jeda 15s.
+      bool is_at_or_above_be = false;
+      if(ptype == POSITION_TYPE_BUY  && cur_sl >= (open_p - eps)) is_at_or_above_be = true;
+      if(ptype == POSITION_TYPE_SELL && cur_sl > 0 && cur_sl <= (open_p + eps)) is_at_or_above_be = true;
+
+      if(is_at_or_above_be)
+      {
+         g_tracking_list[i].be_applied = true;
+      }
+      else
+      {
+         if(g_tracking_list[i].be_applied)
+         {
+            g_tracking_list[i].manual_disarm_time = TimeCurrent();
+            g_tracking_list[i].be_applied = false;
+         }
+      }
+
       bool trigger_be = false;
       if(!g_tracking_list[i].be_applied && g_tracking_list[i].trail_cycle == 0)
       {
+         if(g_tracking_list[i].manual_disarm_time > 0 && (TimeCurrent() - g_tracking_list[i].manual_disarm_time) < 15)
+         {
+            // Masa jeda 15 detik setelah ditarik manual ke titik rugi: jangan ganggu SL trader
+         }
+         else
+         {
          ENUM_TRAIL_BE_MODE be_mode = g_tracking_list[i].be_mode;
          double base_target_dist = g_tracking_list[i].initial_tp_dist;
          if(base_target_dist <= 0 && cur_tp > 0) base_target_dist = MathAbs(cur_tp - open_p);
@@ -1426,6 +1469,7 @@ void ProcessAutoTrailSLTP()
                   }
                }
             }
+         }
          }
          
          if(trigger_be)

@@ -72,6 +72,7 @@ Menggantikan ATR lambat dengan rasio volatilitas *Relative Volatility* ($\text{R
 | **7. Guardrail TP=0 & Proximity Tanpa TP** | Pemindahan filter `cur_tp <= 0` dari kepala loop trailing ke tahap TP Extend, ditambah Smart Fallback otomatis ke `initial_sl_dist` atau $1.5\times$ snapshot TR | Trail BE kini 100% aktif mengawal posisi tanpa TP |
 | **8. Persistensi State Antar-Reload** | Format biner dinaikkan ke v10 dengan kompatibilitas mundur penuh dari v9 ke bawah | `SaveStateToFile()` & `LoadStateFromFile()` v10 |
 | **9. Keterlambatan Lock saat Spike di TF Besar (H1/H4)** | Ditambahkan *Massive Gain Fast-Lock Override* (`gain >= 2x req_gain`) membypass syarat candle close | Kunci BE instan pada lonjakan masif $\ge 3\times$ TR |
+| **10. Duplikasi Notifikasi & Re-Attach / TF Switch ("Sudah Ya Sudah")** | Guardrail status live broker: jika SL posisi sudah di level BE atau profit (`SL >= Open` Buy, `SL <= Open` Sell), evaluasi BE otomatis di-bypass permanen | `RegisterPositionTracking` & `ProcessAutoTrailSLTP` |
 
 1. **Dua Tipe Trail BE (Pengamanan Modal Mandiri):**
    * **`TRAIL_BE_PROXIMITY` (`BE: PROX` - Default):** Mengunci SL ke Break-Even (`Open ± Spread`) saat sisa jarak menuju target TP $\le \text{BE\%}$ (default 20%) dan posisi sudah menempuh $\ge (100 - \text{BE})\%$ profit dari target awal.

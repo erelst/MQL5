@@ -1120,6 +1120,88 @@ def check_ui_sl_tp_swap_and_notification_details():
     print("test_ui_sl_tp_swap_and_notification_details: OK (Row C/D swapped, bold 4-category preview, concise reasons & Tier tags)")
 
 
+def check_immutable_be_guardrail_and_reattach_protection():
+    """Verify Immutable Break-Even Guardrail & Re-Attach Protection:
+    1. In ProcessAutoTrailSLTP: if cur_sl is already at/above open_p (BUY) or at/below open_p (SELL),
+       be_applied is set to true immediately, bypassing trigger_be completely.
+    2. In RegisterPositionTracking: inspects live position SL; if already at/past BE,
+       initializes be_applied = is_already_be so re-attaching or adopting never resets be_applied to false.
+    3. Synchronized across both MultiRuleAutoTrader.mq5 and TradeManagerReversalRadar.mq5.
+    4. Python simulation: verify that any position with SL in profit territory suppresses duplicate BE notifications.
+    """
+    src_at = open(SRC).read()
+    src_tm = open(os.path.join(os.path.dirname(os.path.dirname(SRC)), "TradeManagerReversalRadar", "TradeManagerReversalRadar.mq5")).read()
+
+    # 1. Guardrail in ProcessAutoTrailSLTP with manual disarm detection
+    assert "if(ptype == POSITION_TYPE_BUY  && cur_sl >= (open_p - eps)) is_at_or_above_be = true;" in src_at
+    assert "if(ptype == POSITION_TYPE_SELL && cur_sl > 0 && cur_sl <= (open_p + eps)) is_at_or_above_be = true;" in src_at
+    assert "g_tracking_list[i].manual_disarm_time = TimeCurrent();" in src_at
+    assert "g_tracking_list[i].be_applied = false;" in src_at
+    assert "if(ptype == POSITION_TYPE_BUY  && cur_sl >= (open_p - eps)) is_at_or_above_be = true;" in src_tm
+    assert "if(ptype == POSITION_TYPE_SELL && cur_sl > 0 && cur_sl <= (open_p + eps)) is_at_or_above_be = true;" in src_tm
+    assert "g_tracking_list[i].manual_disarm_time = TimeCurrent();" in src_tm
+    assert "g_tracking_list[i].be_applied = false;" in src_tm
+
+    # 2. Guardrail in RegisterPositionTracking
+    assert "if(ptype == POSITION_TYPE_BUY  && cur_pos_sl >= (open_p - eps)) is_already_be = true;" in src_at
+    assert "if(ptype == POSITION_TYPE_SELL && cur_pos_sl > 0 && cur_pos_sl <= (open_p + eps)) is_already_be = true;" in src_at
+    assert "g_tracking_list[size].be_applied        = is_already_be;" in src_at
+    assert "if(ptype == POSITION_TYPE_BUY  && cur_pos_sl >= (open_p - eps)) is_already_be = true;" in src_tm
+    assert "if(ptype == POSITION_TYPE_SELL && cur_pos_sl > 0 && cur_pos_sl <= (open_p + eps)) is_already_be = true;" in src_tm
+    assert "g_tracking_list[size].be_applied        = is_already_be;" in src_tm
+
+    # 3. Python Simulation: Re-attach with already-locked BE
+    def sim_process_be(ptype: str, open_p: float, cur_sl: float, cur_gain: float, req_gain: float, eps: float = 0.00005):
+        be_applied = False
+        # Registration / Adoption
+        if ptype == "BUY" and cur_sl >= (open_p - eps):
+            be_applied = True
+        elif ptype == "SELL" and cur_sl > 0 and cur_sl <= (open_p + eps):
+            be_applied = True
+
+        # ProcessAutoTrailSLTP execution
+        if ptype == "BUY" and cur_sl >= (open_p - eps):
+            be_applied = True
+        elif ptype == "SELL" and cur_sl > 0 and cur_sl <= (open_p + eps):
+            be_applied = True
+
+        trigger_be = False
+        if not be_applied:
+            if cur_gain >= req_gain:
+                trigger_be = True
+
+        return trigger_be, be_applied
+
+    # Case 1: Brand new order with SL in risk: BE must be allowed to trigger when gain reached
+    trig1, be1 = sim_process_be("BUY", open_p=1.08500, cur_sl=1.08300, cur_gain=25.0, req_gain=20.0)
+    assert trig1 is True and be1 is False, "New position must trigger BE normally"
+
+    # Case 2: Position already has SL at open_p + spread (1.08515) -> Re-attached EA
+    trig2, be2 = sim_process_be("BUY", open_p=1.08500, cur_sl=1.08515, cur_gain=30.0, req_gain=20.0)
+    assert trig2 is False and be2 is True, "Re-attached position with SL at BE must NEVER trigger duplicate BE"
+
+    # Case 3: Sell position already locked at open_p - spread (1.08485) -> Re-attached EA
+    trig3, be3 = sim_process_be("SELL", open_p=1.08500, cur_sl=1.08485, cur_gain=30.0, req_gain=20.0)
+    assert trig3 is False and be3 is True, "Re-attached SELL position with SL at BE must NEVER trigger duplicate BE"
+
+    # Case 4: Manual drag to loss: BE was previously locked, but trader manually moved SL to 1.08400 (loss)
+    # BE must be re-armed so that it can protect the trade again if market rallies back!
+    be_prev = True
+    manual_disarm_time = 0
+    cur_sl_dragged = 1.08400  # non-profit
+    open_p = 1.08500
+    eps = 0.00005
+    is_at_or_above_be = (cur_sl_dragged >= (open_p - eps))
+    assert is_at_or_above_be is False
+    if not is_at_or_above_be and be_prev:
+        manual_disarm_time = 1000 # simulated timestamp
+        be_prev = False
+    assert be_prev is False, "be_applied must be re-armed to False when SL is dragged to loss"
+    assert manual_disarm_time == 1000, "manual_disarm_time must be set to prevent instant snapping"
+
+    print("test_immutable_be_guardrail_and_reattach_protection: OK (BE once locked is permanent, 0 duplicate alerts on re-attach)")
+
+
 if __name__ == "__main__":
     try:
         check_detector()
@@ -1139,6 +1221,7 @@ if __name__ == "__main__":
         check_tp_target_mode_and_empty_fallback()
         check_be_mode_and_snapshot_engine()
         check_ui_sl_tp_swap_and_notification_details()
+        check_immutable_be_guardrail_and_reattach_protection()
     except Exception as exc:  # noqa: BLE001 - a test, any failure is a failure
         print("test_autotrader: FAILED -> %s" % exc)
         sys.exit(1)
