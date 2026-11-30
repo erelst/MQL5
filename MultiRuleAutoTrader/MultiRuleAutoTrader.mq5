@@ -2537,9 +2537,9 @@ void UpdatePreviewTerminalBox()
    string l2 = StringFormat("    Lot: %s | Multi TP: %dx | Entry: %dx | Mode: %s", prev_lot, prev_mtp, prev_mult, prev_sm);
    
    // [2] PROTEKSI SL & TP (SL First, TP Second)
-   string l3 = StringFormat("[2] PROTEKSI SL & TP :");
-   string l4 = StringFormat("    🛡️ %s", sl_desc);
-   string l5 = StringFormat("    🎯 %s", tp_desc);
+   string l3 = "[2] PROTEKSI SL & TP :";
+   string l4 = StringFormat("    • %s", sl_desc);
+   string l5 = StringFormat("    • %s", tp_desc);
    
    // [3] SINYAL & FILTER
    string l6 = StringFormat("[3] SINYAL : %s", sig_list);

@@ -1081,8 +1081,11 @@ def check_ui_sl_tp_swap_and_notification_details():
     assert '[TRAIL SL LOCK] %s #%d (BUY%s)\\nReason: %s\\nAction: Lock SL to Prev TP' in src_at
     assert '[TRAIL SL LOCK] %s #%d (SELL%s)\\nReason: %s\\nAction: Lock SL to Prev TP' in src_at
 
-    # 6. TradeManager Notification Synchronization
+    # 6. TradeManager Notification Synchronization & Smart Pip Engine
+    assert 'double GetSmartPipSize(const string sym)' in src_tm
+    assert 'double GetSmartPipSize(const string sym)' in src_at
     assert 'string GetPositionTierTag(ulong ticket, string sym, ulong magic, ENUM_POSITION_TYPE ptype, double cur_tp)' in src_tm
+    assert 'string l3 = "[2] PROTEKSI SL & TP :";' in src_at
     assert '[TRAIL BE] %s #%d (BUY%s)\\nReason: %s\\nAction: Move SL to Break-Even' in src_tm
     assert '[TRAIL BE] %s #%d (SELL%s)\\nReason: %s\\nAction: Move SL to Break-Even' in src_tm
     assert '[TRAIL TP EXTEND] %s #%d (BUY%s)\\nReason: %s\\nAction: Extend TP (Cycle %d)' in src_tm

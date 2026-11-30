@@ -265,6 +265,66 @@ void SaveStateToFile();
 void LoadStateFromFile();
 ENUM_TIMEFRAMES AtrBaseTF(const ENUM_TIMEFRAMES tf);
 double CalculateATR50(const string sym, const ENUM_TIMEFRAMES tf, int period);
+double GetSmartPipSize(const string sym);
+
+//+------------------------------------------------------------------+
+//| UNIVERSAL SMART PIP ENGINE                                       |
+//| Mengenali ukuran 1 pip pada Forex, Gold, Indeks, Crypto, dll.    |
+//+------------------------------------------------------------------+
+double GetSmartPipSize(const string sym)
+{
+   int digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
+   double pt = SymbolInfoDouble(sym, SYMBOL_POINT);
+   if(pt <= 0) pt = 0.00001;
+   
+   string s_upper = sym;
+   StringToUpper(s_upper);
+   
+   // 1. Gold & Precious Metals (XAU, GOLD, XAG)
+   // Standar pasar emas dunia: 1 pip = $0.10 (10 cents)
+   if(StringFind(s_upper, "XAU") >= 0 || StringFind(s_upper, "GOLD") >= 0)
+   {
+      return 0.10;
+   }
+   if(StringFind(s_upper, "XAG") >= 0 || StringFind(s_upper, "SILVER") >= 0)
+   {
+      return 0.01;
+   }
+   
+   // 2. Indices & Commodities (US30, NAS100, SPX, GER40, DAX, OIL, dll.)
+   // 1 pip = 1.0 index point
+   if(StringFind(s_upper, "US30") >= 0 || StringFind(s_upper, "NAS") >= 0 || 
+      StringFind(s_upper, "SPX") >= 0  || StringFind(s_upper, "GER") >= 0 || 
+      StringFind(s_upper, "DAX") >= 0  || StringFind(s_upper, "DOW") >= 0 ||
+      StringFind(s_upper, "OIL") >= 0  || StringFind(s_upper, "WTI") >= 0 ||
+      StringFind(s_upper, "BRENT") >= 0)
+   {
+      if(digits <= 2) return 1.0;
+      return (digits == 0) ? 1.0 : (pt * 100.0);
+   }
+   
+   // 3. Crypto (BTC, ETH, dll.)
+   if(StringFind(s_upper, "BTC") >= 0 || StringFind(s_upper, "ETH") >= 0)
+   {
+      if(digits <= 2) return 1.0;
+      return pt * 100.0;
+   }
+   
+   // 4. Standard Forex Currency Pairs
+   // 5 digit (cth: EURUSD 1.08520) atau 3 digit JPY (cth: USDJPY 152.345): 1 Pip = 10 * Point
+   if(digits == 3 || digits == 5)
+   {
+      return pt * 10.0;
+   }
+   // 4 digit atau 2 digit broker lama: 1 Pip = 1 * Point
+   if(digits == 4 || digits == 2)
+   {
+      return pt * 1.0;
+   }
+   
+   if(digits >= 4) return pt * 10.0;
+   return pt;
+}
 
 //+------------------------------------------------------------------+
 //| FLEXIBLE PRICE FILTER EVALUATION (<, >, <=, >=, RANGE, ALL)       |
