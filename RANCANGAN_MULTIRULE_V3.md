@@ -872,6 +872,30 @@ Pendekatan ini dirancang secara rekursif sehingga dapat diterapkan berulang kali
 
 Dengan perpaduan tangga pengaman ini, Break Even murni tetap bertugas melindungi modal di awal transaksi jika tidak terjadi lonjakan volatilitas, sementara saat tren besar meledak, Stop Loss secara matematis dan sistematis mengawal profit langkah demi langkah tanpa pernah mendahului harga pasar yang belum terbentuk.
 
+---
+
+## XV. POST-EXTEND TRIPLE DEFENSE: GUARANTEED FLOOR, DECAYING TARGET, & REJECTION KILL-SWITCH
+
+### A. Dilema Psikologis dan Masalah Pembalikan Arah Pasca-Ekstensi
+Dalam pengujian dan evaluasi riil di pasar bergejolak, ditemukan sebuah fenomena yang menimbulkan kekhawatiran psikologis bagi trader. Pada momentum tertentu, Take Profit berhasil di-extend berulang kali karena dorongan volatilitas awal yang masif. Namun setelah perpanjangan terjadi, dorongan tren tiba-tiba kehabisan tenaga di dekat area pembalikan institusional, lalu harga berbalik arah secara tajam menembus ke bawah hingga akhirnya hanya tersentuh di titik Break-Even. 
+
+Kondisi tersebut sangat disayangkan karena apabila Take Profit dibiarkan statis pada target awal, transaksi tersebut sudah pasti berakhir dengan kemenangan penuh. Membiarkan posisi yang telah melampaui target awal jatuh kembali ke Break-Even adalah inefisiensi pengelolaan risiko yang harus dihentikan. Oleh sebab itu, dirancang arsitektur pertahanan tiga dimensi pasca-ekstensi yang mengawal posisi secara komprehensif dari sisi struktur harga, batas waktu, dan aksi penolakan pasar.
+
+### B. Pilar 1: Guaranteed Floor (Penguncian Responsif Level Target Lama)
+Pilar pertama bertugas mengunci lantai keuntungan dasar agar posisi yang telah diperpanjang mustahil kembali ke titik impas atau merugi. Pada implementasi terdahulu, Stop Loss baru dipindahkan ke level Take Profit lama jika harga sudah berada sangat dekat dengan Take Profit baru pada siklus lanjutan. Keterlambatan ini menciptakan celah bahaya di mana harga dapat melintasi Take Profit lama sejauh belasan pips, lalu berbalik arah di tengah jalan dan menyapu Stop Loss yang masih tertinggal di batu loncatan 50%.
+
+Melalui mekanisme Guaranteed Floor yang responsif, sistem membagi penguncian lantai menjadi dua tahap perlindungan yang aman dari batas StopLevel broker. Tahap pertama adalah Sub-Floor Lock: begitu harga pasar resmi menyentuh level Take Profit lama, Stop Loss seketika dinaikkan mendekati level target lama dengan menyisakan sedikit bantalan spread (misalnya target lama dikurangi dua kali spread atau seperempat True Range) agar fluktuasi sesaat tidak mematikan posisi. Tahap kedua adalah Full 100% Floor Lock: begitu harga menembus bersih melampaui batas penetrasi aman, Stop Loss dikunci penuh tepat di harga Take Profit lama. Dengan hadirnya jaring pengaman ini, hasil transaksi dijamin minimal setara dengan perolehan Take Profit awal atau bahkan lebih besar.
+
+### C. Pilar 2: Decaying Target (Target Menjemput Bola Saat Momentum Stagnan)
+Pilar kedua mengatasi kematian tren secara perlahan ketika pasar mulai bergerak mendatar dan kehilangan daya dorong. Garis Take Profit baru hasil perpanjangan yang diletakkan di kejauhan sering kali tidak pernah tersentuh apabila likuiditas pasar mengering, sehingga keuntungan mengambang perlahan terkikis habis oleh konsolidasi.
+
+Untuk mengatasinya, sistem menyematkan fitur Decaying Target dengan hitung mundur jumlah lilin (dapat diatur melalui parameter `InpExtendDecayBars`, default 4 lilin). Apabila setelah 4 lilin pasca-ekstensi harga pasar belum juga menyentuh Take Profit baru dan pergerakan mulai melambat, garis Take Profit secara otomatis meluruh turun mendekati harga pasar aktif dengan pemotongan sepertiga dari sisa jarak setiap pembukaan lilin baru. Peluruhan ini dipagari oleh batas bawah mutlak (decay floor) setinggi level Take Profit lama ditambah spread broker, memastikan target baru tidak akan pernah turun di bawah target awal. Hasilnya, transaksi dapat tertutup dengan memanen keuntungan ekstra di atas target awal tanpa harus menunggu harga berbalik arah. Apabila di tengah hitung mundur muncul ledakan volume baru yang sehat, penghitung lilin otomatis di-reset ke nol dan target didorong lebih jauh.
+
+### D. Pilar 3: Rejection Kill-Switch (Eksekusi Tutup Instan Saat Muncul Ekor Penolakan)
+Pilar ketiga dirancang sebagai pemutus darurat terhadap pembalikan arah tajam (*flash reversal*) yang sering kali terjadi akibat aksi sapuan likuiditas institusional di area resisten atau support kunci. Reversal tajam pasca-ekstensi hampir selalu meninggalkan jejak berupa lilin dengan ekor penolakan (*rejection wick*) yang sangat panjang berlawanan dengan arah transaksi.
+
+Rejection Kill-Switch memantau lilin yang baru saja selesai ditutup (Bar index 1) untuk mengeliminasi gangguan sinyal palsu di tengah lilin berjalan. Untuk posisi Buy, jika Bar 1 membentuk ekor atas dominan dengan panjang minimal 0.5x True Range dan berukuran dua kali lipat ukuran badan lilin (atau terjadi lilin bearish ekstrem yang menelan pergerakan), sistem langsung mendeteksi adanya kegagalan momentum. Selama posisi masih berada dalam kondisi profit di atas harga pembukaan, EA seketika mengeksekusi penutupan order di harga pasar (*market close*). Demikian pula sebaliknya untuk posisi Sell yang terancam oleh ekor bawah penolakan yang panjang. Melalui eksekusi darurat ini, posisi langsung diamankan di puncak tren dengan profit maksimal sebelum harga jatuh menyentuh level Stop Loss di bawahnya.
+
 
 
 

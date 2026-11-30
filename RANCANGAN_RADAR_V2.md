@@ -131,13 +131,17 @@ Mode Profit Multiplier (`BE: PROF`) mengevaluasi pencapaian keuntungan berjalan 
 
 Pada antarmuka pengguna, tombol saklar mode di Action Deck secara dinamis mengubah input threshold yang relevan, berpindah antara persentase sisa jarak (`BE%:`) dan kelipatan volatilitas (`xTR:`).
 
-### 6.3 Mekanisme Pengamanan Bertingkat Halfway Stepping Stone (Batu Loncatan 50%)
+### 6.3 Mekanisme Pengamanan Bertingkat Halfway Stepping Stone & Post-Extend Triple Defense
 
 Filosofi trailing bertingkat ini berpegang pada prinsip kehati-hatian bahwa Stop Loss dilarang diposisikan pada tingkat harga yang belum pernah dilewati oleh pasar.
 
-Saat perpanjangan Take Profit pertama kali terpicu oleh momentum kuat dan lonjakan volatilitas, harga pasar baru berada di dekat target Take Profit lama dan belum menembusnya. Jika Stop Loss dipaksa mengunci di level TP lama saat itu juga, Stop Loss akan mendahului harga pasar riil dan berisiko memicu penutupan paksa yang tidak perlu.
+Saat perpanjangan Take Profit pertama kali terpicu oleh momentum kuat dan lonjakan volatilitas, harga pasar baru berada di dekat target Take Profit lama dan belum menembusnya. Jika Stop Loss dipaksa mengunci di level TP lama saat itu juga, Stop Loss akan mendahului harga pasar riil dan berisiko memicu penutupan paksa yang tidak perlu. Sebagai gantinya, sistem menerapkan mekanisme Halfway Stepping Stone di mana Stop Loss dinaikkan ke titik tengah (50%) di antara harga pembukaan posisi dan target TP lama. Posisi berhasil mengamankan separuh keuntungan yang telah dicapai sekaligus memberikan ruang bernapas sebesar 30% dari volatilitas agar tren dapat terus melaju.
 
-Sebagai gantinya, sistem menerapkan mekanisme Halfway Stepping Stone di mana Stop Loss dinaikkan ke titik tengah (50%) di antara harga pembukaan posisi dan target TP lama. Posisi berhasil mengamankan separuh keuntungan yang telah dicapai sekaligus memberikan ruang bernapas sebesar 30% dari volatilitas agar tren dapat terus melaju. Penguncian penuh 100% ke level target lama baru dilakukan setelah harga resmi menembus target lama dan mendekati target baru pada siklus perpanjangan berikutnya, berulang secara rekursif pada tren panjang.
+Untuk menjawab kekhawatiran harga berbalik arah setelah TP diperpanjang hingga hanya menyentuh Break-Even, TradeManager menyematkan sistem pertahanan tiga pilar pasca-ekstensi yang identik dengan AutoTrader:
+
+1. **Guaranteed Floor (Penguncian Responsif Level Target Lama):** Begitu harga pasar menyentuh garis Take Profit lama, Stop Loss segera dinaikkan ke level Sub-Floor dengan menyisakan sedikit jarak spread. Begitu harga menembus batas penetrasi aman, Stop Loss dikunci penuh 100% tepat di level Take Profit lama, menjamin keuntungan minimal setara target awal telah terkunci permanen.
+2. **Decaying Target (Target Menjemput Bola):** Jika harga tertahan selama batas toleransi lilin (`InpExtendDecayBars`, default 4 lilin) tanpa mampu menyentuh target baru, garis Take Profit secara dinamis meluruh turun menjemput harga pasar aktif dengan batas bawah mutlak setinggi target lama ditambah spread broker.
+3. **Rejection Kill-Switch (Eksekusi Tutup Instan Ekor Penolakan):** Jika pada lilin yang baru ditutup (Bar 1) terdeteksi ekor penolakan dominan yang melawan posisi (panjang ekor minimal 0.5x True Range dan dua kali lipat ukuran badan lilin), sistem langsung mengeksekusi penutupan order di harga pasar untuk mengamankan keuntungan di puncak sebelum penurunan menyentuh Stop Loss.
 
 ### 6.4 Desain Antarmuka Split Row 50:50 & Kolom Terpadu AUTO-BE (TRIG / TGT)
 

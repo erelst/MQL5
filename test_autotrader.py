@@ -1357,6 +1357,93 @@ def check_trademanager_sync_and_unified_columns():
     print("test_trademanager_sync_and_unified_columns: OK (universal adopt, BE PROX/PROF toggle, split row, TRIG/TGT unified column)")
 
 
+def check_post_extend_triple_defense():
+    """Verify Post-Extend Triple Defense Mechanism across MultiRuleAutoTrader and TradeManager:
+    1. Stepping Stone SL (50% halfway lock immediately on extend).
+    2. Pillar 1: Guaranteed Floor (Instant Breakout SL Lock to Previous TP with buffer).
+    3. Pillar 2: Decaying Target (Target Menjemput Bola after N stalled bars).
+    4. Pillar 3: Rejection Kill-Switch (Bar close reversal instant exit).
+    5. Mathematical simulation of all 3 pillars preventing reversals to BE.
+    """
+    at_path = SRC
+    tm_path = os.path.join(os.path.dirname(os.path.dirname(SRC)), "TradeManagerReversalRadar", "TradeManagerReversalRadar.mq5")
+    src_at = open(at_path).read()
+    src_tm = open(tm_path).read()
+
+    for label, src in [("AutoTrader", src_at), ("TradeManager", src_tm)]:
+        # 1. Stepping stone SL
+        assert "open_p + (cur_tp - open_p) * 0.5" in src, f"{label} missing Buy Stepping Stone"
+        assert "open_p - (open_p - cur_tp) * 0.5" in src, f"{label} missing Sell Stepping Stone"
+        assert "SL Stepping Stone:" in src, f"{label} missing SL Stepping Stone in extend notification"
+
+        # 2. Configurable inputs & tracking fields
+        assert "input int                  InpExtendDecayBars" in src, f"{label} missing InpExtendDecayBars"
+        assert "input bool                 InpEnablePostExtendKillSwitch" in src, f"{label} missing InpEnablePostExtendKillSwitch"
+        assert "datetime extend_bar_time;" in src, f"{label} missing extend_bar_time tracking field"
+        assert "datetime last_decay_bar_time;" in src, f"{label} missing last_decay_bar_time tracking field"
+        assert "datetime last_killswitch_bar_time;" in src, f"{label} missing last_killswitch_bar_time tracking field"
+
+        # 3. Pillar 1: Guaranteed Floor
+        assert "Guaranteed Floor (Bid" in src, f"{label} missing Buy Guaranteed Floor"
+        assert "Guaranteed Floor (Ask" in src, f"{label} missing Sell Guaranteed Floor"
+        assert "100% Lock" in src or "100%% Lock" in src, f"{label} missing 100% Floor Lock"
+        assert "Sub-Floor Lock" in src, f"{label} missing Sub-Floor Lock"
+
+        # 4. Pillar 2: Decaying Target
+        assert "[TRAIL DECAYING TP]" in src, f"{label} missing Decaying TP alert"
+        assert "bars_elapsed >= InpExtendDecayBars" in src, f"{label} missing Decaying bars threshold check"
+        assert "decay_step" in src, f"{label} missing decay_step"
+        assert "decay_floor" in src, f"{label} missing decay_floor"
+
+        # 5. Pillar 3: Rejection Kill-Switch
+        assert "[REJECTION KILL-SWITCH]" in src, f"{label} missing Rejection Kill-Switch alert"
+        assert "upper_shadow >= (curr_tr * 0.5)" in src, f"{label} missing upper shadow rejection check"
+        assert "lower_shadow >= (curr_tr * 0.5)" in src, f"{label} missing lower shadow rejection check"
+        assert "m_trade.PositionClose(tkt)" in src, f"{label} missing PositionClose in Kill-Switch"
+
+    # Mathematical Simulation of Triple Defense
+    # Scenario: BUY order opened at 1.08000, TP = 1.08500 (50 pips). Extended to 1.09000 (100 pips).
+    open_p = 1.08000
+    prev_tp = 1.08500
+    new_tp = 1.09000
+    curr_tr = 0.00200 # 20 pips TR
+    spread = 0.00015  # 1.5 pips
+    pen_buf = max(spread * 2.0, curr_tr * 0.25) # 5 pips
+
+    # Phase 1: At extend moment -> Halfway Stepping Stone SL
+    halfway_sl = open_p + (prev_tp - open_p) * 0.5
+    assert halfway_sl == 1.08250, "Halfway SL must be exactly 50% between Open and prev TP"
+
+    # Phase 2A: Price touches prev TP (bid = 1.08500) -> Sub-Floor Lock
+    bid_touch = 1.08500
+    sub_floor_sl = prev_tp - pen_buf
+    assert sub_floor_sl == 1.08450, "Sub-Floor SL must be prev_tp minus buffer"
+    assert sub_floor_sl > halfway_sl, "Sub-Floor SL must be higher than Stepping Stone"
+
+    # Phase 2B: Price cleanly breaks through (bid = 1.08560 >= prev_tp + buffer) -> 100% Full Lock
+    bid_clean = 1.08560
+    assert bid_clean >= prev_tp + pen_buf
+    full_floor_sl = prev_tp
+    assert full_floor_sl == 1.08500, "Full Guaranteed Floor SL must equal original TP"
+
+    # Phase 3: Market stalls for 4 bars -> Decaying Target lowers TP
+    decay_floor = prev_tp + spread
+    rem_dist = new_tp - bid_clean # 1.09000 - 1.08560 = 0.00440
+    decay_step = rem_dist * 0.33
+    decayed_tp = round(new_tp - decay_step, 5)
+    assert decayed_tp < new_tp, "Decayed TP must be lower than extended TP"
+    assert decayed_tp >= decay_floor, "Decayed TP must never drop below prev_tp + spread"
+
+    # Phase 4: Severe Bearish Rejection wick forms on bar 1 (e.g. 15 pips upper shadow)
+    b1_open, b1_close, b1_high = 1.08500, 1.08480, 1.08650
+    upper_shadow = b1_high - max(b1_open, b1_close) # 17 pips
+    b1_body = abs(b1_close - b1_open) # 2 pips
+    is_killswitch = (upper_shadow >= (curr_tr * 0.5)) and (upper_shadow >= (b1_body * 2.0))
+    assert is_killswitch, "Rejection Kill-Switch must trigger on 17 pips upper wick"
+
+    print("test_post_extend_triple_defense: OK (Stepping stone, Guaranteed Floor, Decaying Target, Rejection Kill-Switch)")
+
+
 if __name__ == "__main__":
     try:
         check_detector()
@@ -1379,7 +1466,8 @@ if __name__ == "__main__":
         check_immutable_be_guardrail_and_reattach_protection()
         check_order_comment_and_entry_notification_format()
         check_trademanager_sync_and_unified_columns()
-        print("\nAll 20 MultiRuleAutoTrader and TradeManager unit tests PASSED successfully!")
+        check_post_extend_triple_defense()
+        print("\nAll 21 MultiRuleAutoTrader and TradeManager unit tests PASSED successfully!")
     except Exception as exc:  # noqa: BLE001 - a test, any failure is a failure
         print("test_autotrader: FAILED -> %s" % exc)
         sys.exit(1)

@@ -40,7 +40,7 @@ Sementara itu, kolom `AUTO TRAIL` memberikan informasi transparan terkait mesin 
 
 ---
 
-## 2. Mekanisme Pengamanan Bertingkat Halfway Stepping Stone (Batu Loncatan 50%)
+## 2. Mekanisme Pengamanan Bertingkat Halfway Stepping Stone & Post-Extend Triple Defense
 
 Filosofi utama dari sistem trailing terpadu ini berakar pada prinsip bahwa Stop Loss tidak boleh dipindahkan ke suatu level harga yang belum pernah dilalui oleh pergerakan pasar.
 
@@ -48,7 +48,11 @@ Ketika target Take Profit awal berhasil diperpanjang (*TP Extension*) akibat ada
 
 Untuk memecahkan tantangan tersebut, sistem menerapkan mekanisme *Halfway Stepping Stone* (Batu Loncatan 50%). Pada siklus perpanjangan target pertama, Stop Loss dinaikkan ke titik tengah (50%) di antara harga pembukaan posisi dan target Take Profit sebelumnya. Langkah taktis ini mengamankan setengah dari potensi keuntungan yang telah dicapai sekaligus memberikan ruang bernapas sebesar 30% dari volatilitas pasar agar tren dapat terus berkembang secara alami.
 
-Penguncian penuh ke level target lama (100% SL Lock) baru dieksekusi setelah harga pasar secara sah menembus level target lama dan mendekati target Take Profit baru pada siklus perpanjangan berikutnya. Mekanisme batu loncatan ini bekerja secara berkesinambungan dan bertahap di sepanjang tren panjang, memastikan modal dan profit mengambang selalu terlindungi secara matematis tanpa pernah mencekik pergerakan harga yang sehat.
+Untuk menjawab kekhawatiran klasik di mana Take Profit di-extend namun harga mendadak berbalik arah hingga hanya menyentuh Break-Even padahal target awal sebenarnya sudah tercapai, sistem menyematkan tiga lapis pertahanan pasca-ekstensi:
+
+1. **Guaranteed Floor (Penguncian Responsif Level Target Lama):** Begitu harga pasar menyentuh level Take Profit lama, Stop Loss langsung dinaikkan ke Sub-Floor berjarak sedikit spread agar tidak tersenggol. Saat harga menembus batas penetrasi aman, Stop Loss dikunci penuh 100% tepat di level Take Profit lama. Hal ini memastikan keuntungan minimal setara target awal terkunci permanen dan mustahil turun ke Break-Even.
+2. **Decaying Target (Target Menjemput Bola):** Jika harga terhenti atau bergerak mendatar selama batas toleransi lilin (`InpExtendDecayBars`, default 4 candle) tanpa menyentuh Take Profit baru, target secara bertahap meluruh turun mendekati harga pasar aktif dengan batas bawah mutlak setinggi target lama ditambah spread broker. Posisi dipanen di keuntungan ekstra tanpa menunggu reversal.
+3. **Rejection Kill-Switch (Eksekusi Tutup Instan Ekor Penolakan):** Jika pada lilin yang baru ditutup (Bar 1) terbentuk ekor penolakan (*rejection wick*) dominan berukuran minimal 0.5x True Range dan dua kali lipat badan lilin melawan posisi, EA seketika melakukan penutupan order di harga pasar (*market close*) untuk mengamankan keuntungan di puncak sebelum penurunan menyentuh Stop Loss.
 
 ---
 
