@@ -435,10 +435,13 @@ double ComputeStopLossPrice(const string sym, const ENUM_TIMEFRAMES tf, const EN
       double pips = (sl_val > 0) ? sl_val : 15.0;
       double pip_size = GetSmartPipSize(sym);
       double buffer = pips * pip_size;
+      long stops_level = SymbolInfoInteger(sym, SYMBOL_TRADE_STOPS_LEVEL);
+      double min_stop_dist = stops_level * pt + spread + (2.0 * pt);
+      if(buffer < min_stop_dist) buffer = min_stop_dist;
       if(ptype == POSITION_TYPE_BUY)
-         return NormalizeDouble(anchor_price - buffer, digits);
+         return NormalizeDouble(entry_price - buffer, digits);
       else
-         return NormalizeDouble(anchor_price + buffer + spread, digits);
+         return NormalizeDouble(entry_price + buffer, digits);
    }
    
    // 3. SL MODE: TARGET (Exact Price Target dengan Automatic Lowest Safe Broker Fallback)
@@ -834,17 +837,23 @@ bool CheckStochHA(const string sym, const ENUM_TIMEFRAMES tf, const int shift, b
    int stoch_handle = iStochastic(sym, tf, InpStochLength, InpStochD, InpStochK, MODE_SMA, STO_LOWHIGH);
    if(stoch_handle == INVALID_HANDLE) return false;
    
+   if(BarsCalculated(stoch_handle) < (shift + 2))
+   {
+      IndicatorRelease(stoch_handle);
+      return false;
+   }
+   
    double k_val[];
-   ArraySetAsSeries(k_val, true);
-   if(CopyBuffer(stoch_handle, 0, shift, 2, k_val) < 2)
+   if(CopyBuffer(stoch_handle, 0, 0, shift + 2, k_val) < (shift + 2))
    {
       IndicatorRelease(stoch_handle);
       return false;
    }
    IndicatorRelease(stoch_handle);
    
-   double cur_k  = k_val[0];
-   double prev_k = k_val[1];
+   ArraySetAsSeries(k_val, true);
+   double cur_k  = k_val[shift];
+   double prev_k = k_val[shift + 1];
    
    // 2. Heikin Ashi Calculation
    // Need at least 30 bars to get reliable HA open smoothing
@@ -898,13 +907,21 @@ bool CheckStochHA(const string sym, const ENUM_TIMEFRAMES tf, const int shift, b
          int m1_handle = iStochastic(sym, PERIOD_M1, InpStochLength, InpStochD, InpStochK, MODE_SMA, STO_LOWHIGH);
          if(m1_handle != INVALID_HANDLE)
          {
-            double m1_k[];
-            ArraySetAsSeries(m1_k, true);
-            if(CopyBuffer(m1_handle, 0, shift, 1, m1_k) >= 1)
+            if(BarsCalculated(m1_handle) >= (shift + 1))
             {
-               double k_m1 = m1_k[0];
-               IndicatorRelease(m1_handle);
-               if(k_m1 >= InpStochOS) return false; // M1 wajib oversold (< InpStochOS)
+               double m1_k[];
+               if(CopyBuffer(m1_handle, 0, 0, shift + 1, m1_k) >= (shift + 1))
+               {
+                  ArraySetAsSeries(m1_k, true);
+                  double k_m1 = m1_k[shift];
+                  IndicatorRelease(m1_handle);
+                  if(k_m1 >= InpStochOS) return false; // M1 wajib oversold (< InpStochOS)
+               }
+               else
+               {
+                  IndicatorRelease(m1_handle);
+                  return false;
+               }
             }
             else
             {
@@ -928,13 +945,21 @@ bool CheckStochHA(const string sym, const ENUM_TIMEFRAMES tf, const int shift, b
          int m1_handle = iStochastic(sym, PERIOD_M1, InpStochLength, InpStochD, InpStochK, MODE_SMA, STO_LOWHIGH);
          if(m1_handle != INVALID_HANDLE)
          {
-            double m1_k[];
-            ArraySetAsSeries(m1_k, true);
-            if(CopyBuffer(m1_handle, 0, shift, 1, m1_k) >= 1)
+            if(BarsCalculated(m1_handle) >= (shift + 1))
             {
-               double k_m1 = m1_k[0];
-               IndicatorRelease(m1_handle);
-               if(k_m1 <= InpStochOB) return false; // M1 wajib overbought (> InpStochOB)
+               double m1_k[];
+               if(CopyBuffer(m1_handle, 0, 0, shift + 1, m1_k) >= (shift + 1))
+               {
+                  ArraySetAsSeries(m1_k, true);
+                  double k_m1 = m1_k[shift];
+                  IndicatorRelease(m1_handle);
+                  if(k_m1 <= InpStochOB) return false; // M1 wajib overbought (> InpStochOB)
+               }
+               else
+               {
+                  IndicatorRelease(m1_handle);
+                  return false;
+               }
             }
             else
             {

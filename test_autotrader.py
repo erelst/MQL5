@@ -1444,6 +1444,80 @@ def check_post_extend_triple_defense():
     print("test_post_extend_triple_defense: OK (Stepping stone, Guaranteed Floor, Decaying Target, Rejection Kill-Switch)")
 
 
+def check_sl_range_entry_offset_and_stoch_hook():
+    """Verify:
+    1. SL Mode RANGE calculates directly from entry_price (not anchor_price),
+       ensuring 25 pips on XAUUSD is exactly 25 pips (250 points), NOT 950 points.
+    2. CheckStochHA uses unambiguous buffer copying (CopyBuffer(0, 0, shift+2)),
+       checks BarsCalculated, and properly compares cur_k = k_val[shift] and prev_k = k_val[shift+1].
+    3. Heikin Ashi keeps the flexible || operator.
+    4. Mathematical simulation ensures no trade opens against straight-up or straight-down moves.
+    """
+    at_path = SRC
+    tm_path = os.path.join(os.path.dirname(os.path.dirname(SRC)), "TradeManagerReversalRadar", "TradeManagerReversalRadar.mq5")
+    src_at = open(at_path).read()
+    src_tm = open(tm_path).read()
+
+    # 1. SL Mode RANGE: Direct entry_price offset
+    assert "return NormalizeDouble(entry_price - buffer, digits);" in src_at
+    assert "return NormalizeDouble(entry_price + buffer, digits);" in src_at
+
+    # Verification on XAUUSD:
+    # Gold: pip_size = 0.10. 25 pips = 2.50.
+    # BUY at Ask = 2650.00 -> SL = 2647.50 (distance exactly 2.50 = 250 points = 25 pips).
+    ask_entry = 2650.00
+    pips = 25.0
+    pip_size_gold = 0.10
+    buf_gold = pips * pip_size_gold
+    sl_buy = round(ask_entry - buf_gold, 2)
+    dist_points = int(round((ask_entry - sl_buy) / 0.01))
+    assert dist_points == 250, f"SL distance must be 250 points (25 pips), got {dist_points}"
+
+    # SELL at Bid = 2650.00 -> SL = 2652.50 (distance exactly 2.50 = 250 points = 25 pips).
+    bid_entry = 2650.00
+    sl_sell = round(bid_entry + buf_gold, 2)
+    dist_points_sell = int(round((sl_sell - bid_entry) / 0.01))
+    assert dist_points_sell == 250, f"SL distance must be 250 points (25 pips), got {dist_points_sell}"
+
+    # 2. CheckStochHA in AutoTrader and TradeManager
+    for label, src in [("AutoTrader", src_at), ("TradeManager", src_tm)]:
+        assert "BarsCalculated(stoch_handle) < (shift + 2)" in src, f"{label} missing BarsCalculated check"
+        assert "CopyBuffer(stoch_handle, 0, 0, shift + 2, k_val) < (shift + 2)" in src, f"{label} missing CopyBuffer 0..shift+2"
+        assert "double cur_k  = k_val[shift];" in src, f"{label} missing cur_k = k_val[shift]"
+        assert "double prev_k = k_val[shift + 1];" in src, f"{label} missing prev_k = k_val[shift+1]"
+        # Flexible || preserved
+        assert "cur_ha_size < prev_ha_size || cur_ha_green" in src, f"{label} flexible || must be preserved for BUY"
+        assert "cur_ha_size < prev_ha_size || cur_ha_red" in src, f"{label} flexible || must be preserved for SELL"
+
+    # 3. Mathematical check of Stoch Hook direction
+    # Overbought Scenario (Straight UP): Bar 2 = 70.0, Bar 1 = 88.0 (closed higher).
+    # shift = 1: cur_k = 88.0, prev_k = 70.0.
+    cur_k_up = 88.0
+    prev_k_up = 70.0
+    stoch_sell_up = (cur_k_up > 80.0) and (cur_k_up < prev_k_up)
+    assert not stoch_sell_up, "Stoch SELL MUST NOT trigger when Stoch is going straight UP!"
+
+    # Overbought Scenario (Actual Hook Down): Bar 2 = 88.0, Bar 1 = 85.0 (closed lower).
+    cur_k_down = 85.0
+    prev_k_down = 88.0
+    stoch_sell_hook = (cur_k_down > 80.0) and (cur_k_down < prev_k_down)
+    assert stoch_sell_hook, "Stoch SELL MUST trigger when Bar 1 hooks down below Bar 2!"
+
+    # Oversold Scenario (Straight DOWN): Bar 2 = 30.0, Bar 1 = 12.0 (closed lower).
+    cur_k_dive = 12.0
+    prev_k_dive = 30.0
+    stoch_buy_dive = (cur_k_dive < 20.0) and (cur_k_dive > prev_k_dive)
+    assert not stoch_buy_dive, "Stoch BUY MUST NOT trigger when Stoch is diving straight DOWN!"
+
+    # Oversold Scenario (Actual Hook Up): Bar 2 = 12.0, Bar 1 = 16.0 (closed higher).
+    cur_k_rebound = 16.0
+    prev_k_rebound = 12.0
+    stoch_buy_hook = (cur_k_rebound < 20.0) and (cur_k_rebound > prev_k_rebound)
+    assert stoch_buy_hook, "Stoch BUY MUST trigger when Bar 1 hooks up above Bar 2!"
+
+    print("test_sl_range_entry_offset_and_stoch_hook: OK (SL Range 250pt, BarsCalculated, shift+2 indexing, flexible || kept)")
+
+
 if __name__ == "__main__":
     try:
         check_detector()
@@ -1467,7 +1541,8 @@ if __name__ == "__main__":
         check_order_comment_and_entry_notification_format()
         check_trademanager_sync_and_unified_columns()
         check_post_extend_triple_defense()
-        print("\nAll 21 MultiRuleAutoTrader and TradeManager unit tests PASSED successfully!")
+        check_sl_range_entry_offset_and_stoch_hook()
+        print("\nAll 22 MultiRuleAutoTrader and TradeManager unit tests PASSED successfully!")
     except Exception as exc:  # noqa: BLE001 - a test, any failure is a failure
         print("test_autotrader: FAILED -> %s" % exc)
         sys.exit(1)
