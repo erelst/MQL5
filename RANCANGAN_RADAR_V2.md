@@ -83,6 +83,8 @@ struct SRadarSymbol
   - BUY: $\text{Ask} - 2.0 \times \text{ATR}$.
   - SELL: $\text{Bid} + 2.0 \times \text{ATR} + \text{Spread}$.
 
+Untuk memastikan keandalan eksekusi di terminal MetaTrader 5 tanpa mengubah logika inti sinyal, modul deteksi Stochastic pada Radar menggunakan cache handle persisten (`GetStochHandle`, `PrewarmAllRadarStochHandles`, dan `ReleaseStochCache` di `OnDeinit`) baik pada timeframe utama maupun pengecekan MTF M1, serta memastikan `cur_price` otomatis terisi dari harga penutupan lilin sinyal atau harga pasar aktif ketika hanya `STOCH+HA` yang diaktifkan sehingga filter harga dan kalkulasi rekomendasi SL tetap akurat.
+
 ---
 
 ## 4. Evaluasi Mode Sinyal: ANY (OR) vs COMBO (AND)
