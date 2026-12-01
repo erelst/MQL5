@@ -938,31 +938,14 @@ bool CheckStochHA(const string sym, const ENUM_TIMEFRAMES tf, const int shift, b
       // Syarat tambahan MTF: jika sinyal di M5 ke atas, M1 juga wajib oversold
       if(tf >= PERIOD_M5)
       {
-         int m1_handle = iStochastic(sym, PERIOD_M1, InpStochLength, InpStochD, InpStochK, MODE_SMA, STO_LOWHIGH);
-         if(m1_handle != INVALID_HANDLE)
-         {
-            if(BarsCalculated(m1_handle) >= (shift + 1))
-            {
-               double m1_k[];
-               if(CopyBuffer(m1_handle, 0, 0, shift + 1, m1_k) >= (shift + 1))
-               {
-                  ArraySetAsSeries(m1_k, true);
-                  double k_m1 = m1_k[shift];
-                  IndicatorRelease(m1_handle);
-                  if(k_m1 >= InpStochOS) return false; // M1 wajib oversold (< InpStochOS)
-               }
-               else
-               {
-                  IndicatorRelease(m1_handle);
-                  return false;
-               }
-            }
-            else
-            {
-               IndicatorRelease(m1_handle);
-               return false;
-            }
-         }
+         int m1_handle = GetStochHandle(sym, PERIOD_M1);
+         if(m1_handle == INVALID_HANDLE) return false;
+         if(BarsCalculated(m1_handle) < (shift + 1)) return false;
+         double m1_k[];
+         if(CopyBuffer(m1_handle, 0, 0, shift + 1, m1_k) < (shift + 1)) return false;
+         ArraySetAsSeries(m1_k, true);
+         double k_m1 = m1_k[shift];
+         if(k_m1 >= InpStochOS) return false; // M1 wajib oversold (< InpStochOS)
       }
       return true;
    }
@@ -976,31 +959,14 @@ bool CheckStochHA(const string sym, const ENUM_TIMEFRAMES tf, const int shift, b
       // Syarat tambahan MTF: jika sinyal di M5 ke atas, M1 juga wajib overbought
       if(tf >= PERIOD_M5)
       {
-         int m1_handle = iStochastic(sym, PERIOD_M1, InpStochLength, InpStochD, InpStochK, MODE_SMA, STO_LOWHIGH);
-         if(m1_handle != INVALID_HANDLE)
-         {
-            if(BarsCalculated(m1_handle) >= (shift + 1))
-            {
-               double m1_k[];
-               if(CopyBuffer(m1_handle, 0, 0, shift + 1, m1_k) >= (shift + 1))
-               {
-                  ArraySetAsSeries(m1_k, true);
-                  double k_m1 = m1_k[shift];
-                  IndicatorRelease(m1_handle);
-                  if(k_m1 <= InpStochOB) return false; // M1 wajib overbought (> InpStochOB)
-               }
-               else
-               {
-                  IndicatorRelease(m1_handle);
-                  return false;
-               }
-            }
-            else
-            {
-               IndicatorRelease(m1_handle);
-               return false;
-            }
-         }
+         int m1_handle = GetStochHandle(sym, PERIOD_M1);
+         if(m1_handle == INVALID_HANDLE) return false;
+         if(BarsCalculated(m1_handle) < (shift + 1)) return false;
+         double m1_k[];
+         if(CopyBuffer(m1_handle, 0, 0, shift + 1, m1_k) < (shift + 1)) return false;
+         ArraySetAsSeries(m1_k, true);
+         double k_m1 = m1_k[shift];
+         if(k_m1 <= InpStochOB) return false; // M1 wajib overbought (> InpStochOB)
       }
       return true;
    }
