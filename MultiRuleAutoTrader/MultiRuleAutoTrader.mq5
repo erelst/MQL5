@@ -829,27 +829,61 @@ bool IsStrongShootingStar(const string sym, const ENUM_TIMEFRAMES tf, const int 
 }
 
 //+------------------------------------------------------------------+
+//| PERSISTENT STOCHASTIC HANDLE CACHE (PER SYMBOL + TIMEFRAME)      |
+//+------------------------------------------------------------------+
+struct StochHandleCache
+{
+   string          sym;
+   ENUM_TIMEFRAMES tf;
+   int             handle;
+};
+StochHandleCache g_stoch_cache[];
+
+int GetStochHandle(const string sym, const ENUM_TIMEFRAMES tf)
+{
+   int total = ArraySize(g_stoch_cache);
+   for(int i = 0; i < total; i++)
+   {
+      if(g_stoch_cache[i].sym == sym && g_stoch_cache[i].tf == tf)
+         return g_stoch_cache[i].handle;
+   }
+   int h = iStochastic(sym, tf, InpStochLength, InpStochD, InpStochK, MODE_SMA, STO_LOWHIGH);
+   if(h != INVALID_HANDLE)
+   {
+      ArrayResize(g_stoch_cache, total + 1);
+      g_stoch_cache[total].sym    = sym;
+      g_stoch_cache[total].tf     = tf;
+      g_stoch_cache[total].handle = h;
+   }
+   return h;
+}
+
+void ReleaseStochCache()
+{
+   int total = ArraySize(g_stoch_cache);
+   for(int i = 0; i < total; i++)
+   {
+      if(g_stoch_cache[i].handle != INVALID_HANDLE)
+         IndicatorRelease(g_stoch_cache[i].handle);
+   }
+   ArrayResize(g_stoch_cache, 0);
+}
+
+//+------------------------------------------------------------------+
 //| STOCHASTIC + HEIKIN ASHI MOMENTUM REVERSAL CHECK                 |
 //+------------------------------------------------------------------+
 bool CheckStochHA(const string sym, const ENUM_TIMEFRAMES tf, const int shift, bool check_buy)
 {
-   // 1. Stochastic Indicator Check
-   int stoch_handle = iStochastic(sym, tf, InpStochLength, InpStochD, InpStochK, MODE_SMA, STO_LOWHIGH);
+   // 1. Stochastic Indicator Check (using persistent cached handle)
+   int stoch_handle = GetStochHandle(sym, tf);
    if(stoch_handle == INVALID_HANDLE) return false;
    
    if(BarsCalculated(stoch_handle) < (shift + 2))
-   {
-      IndicatorRelease(stoch_handle);
       return false;
-   }
    
    double k_val[];
    if(CopyBuffer(stoch_handle, 0, 0, shift + 2, k_val) < (shift + 2))
-   {
-      IndicatorRelease(stoch_handle);
       return false;
-   }
-   IndicatorRelease(stoch_handle);
    
    ArraySetAsSeries(k_val, true);
    double cur_k  = k_val[shift];
@@ -3705,6 +3739,7 @@ void OnDeinit(const int reason)
 {
    CaptureFormInputs();
    SaveStateToFile();
+   ReleaseStochCache();
    DestroyDashboardUI();
    Print("MultiRuleAutoTrader Deinitialized.");
 }
