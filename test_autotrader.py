@@ -952,14 +952,18 @@ def check_be_mode_and_snapshot_engine():
     assert 'sparam == g_prefix + "BTN_TOGGLE_BE_MODE"' in src_at
 
     # 3. Trail BE Execution Logic & Mathematical Invariants
-    # Mode Profit: Snapshot TR, Unbroken Leg curr_tr scaling, leg_bars >= 2, and Overshoot Cap
+    # Mode Profit: Snapshot TR vs smoothed ewma_tr (no curr_tr moving goalpost), impulsive_surge, StopLevel guard, and Overshoot Cap
     assert "double snap_tr = (g_tracking_list[i].initial_ewma_tr > 0) ? g_tracking_list[i].initial_ewma_tr : ewma_tr;" in src_at
-    assert "double be_tr = MathMax(snap_tr, curr_tr);" in src_at
-    assert "leg_bars >= 2" in src_at
+    assert "double be_tr = MathMax(snap_tr, ewma_tr);" in src_at
+    assert "leg_bars >= 2 || impulsive_surge" in src_at
+    assert "bool impulsive_surge = (rel_vol >= 1.3 || cur_gain >= (1.35 * req_gain));" in src_at
+    assert "SYMBOL_TRADE_STOPS_LEVEL" in src_at
     assert "req_gain > (base_target_dist * 0.75)" in src_at
     assert "req_gain = base_target_dist * 0.75;" in src_at
-    assert "bid > (open_p + spread)" in src_at
-    assert "ask < (open_p - spread)" in src_at
+    assert "bid > (open_p + spread + min_stop_dist)" in src_at
+    assert "ask < (open_p - spread - min_stop_dist)" in src_at
+    assert "SyncTrackingConfigForRule(target_idx);" in src_at
+    assert "g_rules[target_idx].trail_be_profit_mult= be_profit_mult_val;" in src_at
 
     # Mode Proximity: Fallback when TP=0
     assert "if(g_tracking_list[i].initial_sl_dist > 0)" in src_at
@@ -976,30 +980,43 @@ def check_be_mode_and_snapshot_engine():
     assert "double   initial_ewma_tr;" in src_tm
     assert "double   initial_sl_dist;" in src_tm
     assert "double snap_tr = (g_tracking_list[i].initial_ewma_tr > 0) ? g_tracking_list[i].initial_ewma_tr : ewma_tr;" in src_tm
-    assert "double be_tr = MathMax(snap_tr, curr_tr);" in src_tm
-    assert "leg_bars >= 2" in src_tm
+    assert "double be_tr = MathMax(snap_tr, ewma_tr);" in src_tm
+    assert "leg_bars >= 2 || impulsive_surge" in src_tm
+    assert "SyncSelectedTrackingBEConfig();" in src_tm
+    assert "CHARTEVENT_OBJECT_ENDEDIT" in src_tm
     assert "req_gain > (base_target_dist * 0.75)" in src_tm
     assert "eval_tp = (cur_tp > 0) ? cur_tp : (open_p + base_target_dist);" in src_tm
 
     # 6. Python simulation of BE logic
-    # Case A1: Profit Mode quiet entry (snap_tr=2.0) with breakout impulse (curr_tr=15.0) -> scales to 22.5 pips
+    # Case A1: Profit Mode quiet entry (snap_tr=2.0) rising to busy session (ewma_tr=4.0) -> smoothed scale to 4.0 * 1.5 = 6.0
     snap_tr = 2.0
-    curr_tr = 15.0
-    be_tr = max(snap_tr, curr_tr)
+    ewma_tr = 4.0
+    be_tr = max(snap_tr, ewma_tr)
     mult = 1.5
     req_gain = mult * be_tr
-    assert req_gain == 22.5, "MathMax(snap_tr, curr_tr) must scale required gain to 22.5 pips"
+    assert req_gain == 6.0, "MathMax(snap_tr, ewma_tr) must protect quiet-to-busy session transition cleanly"
 
-    # Case A2: leg_bars gate: leg_bars=1 must NOT trigger BE even if gain >= req_gain
-    cur_gain = 25.0
+    # Case A2: Impulsive candle on bar 0 (leg_bars=1, snap_tr=20.0, ewma_tr=20.0, curr_tr=50.0, rel_vol=2.5, mult=0.7)
+    snap_tr = 20.0
+    ewma_tr = 20.0
+    curr_tr = 50.0
+    rel_vol = curr_tr / ewma_tr  # 2.5
+    be_tr = max(snap_tr, ewma_tr)  # stays 20.0 (no single-candle moving goalpost!)
+    req_gain = 0.7 * be_tr  # 14.0
+    cur_gain = 18.0
     leg_bars = 1
-    trig_leg1 = (cur_gain >= req_gain and leg_bars >= 2)
-    assert trig_leg1 is False, "leg_bars < 2 must block premature BE trigger on first bar spike"
+    impulsive_surge = (rel_vol >= 1.3 or cur_gain >= (1.35 * req_gain))
+    trig_impulsive = (cur_gain >= req_gain and (leg_bars >= 2 or impulsive_surge))
+    assert trig_impulsive is True, "Impulsive candle with BE xTR=0.7 must lock BE immediately on bar 0"
 
-    # Case A3: leg_bars >= 2 successfully triggers
-    leg_bars = 2
-    trig_leg2 = (cur_gain >= req_gain and leg_bars >= 2)
-    assert trig_leg2 is True, "leg_bars >= 2 allows valid BE lock after closed profit candle"
+    # Case A3: Normal slow candle (rel_vol=0.8, cur_gain=15.0 < 1.35*14.0) waits for leg_bars >= 2
+    rel_vol_slow = 0.8
+    cur_gain_slow = 15.0
+    impulsive_slow = (rel_vol_slow >= 1.3 or cur_gain_slow >= (1.35 * req_gain))
+    trig_leg1_slow = (cur_gain_slow >= req_gain and (1 >= 2 or impulsive_slow))
+    trig_leg2_slow = (cur_gain_slow >= req_gain and (2 >= 2 or impulsive_slow))
+    assert trig_leg1_slow is False, "Slow candle on leg_bars=1 must wait for closed profit bar"
+    assert trig_leg2_slow is True, "Slow candle on leg_bars >= 2 locks BE after closed profit bar"
 
     # 6. Python simulation of BE logic
     # Case A: Profit Mode with TP overshoot cap (Short TP = 10 pips, Snapshot TR = 10 pips, Mult = 1.5 -> req_gain capped to 7.5 pips)

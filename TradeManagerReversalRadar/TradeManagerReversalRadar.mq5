@@ -575,6 +575,15 @@ void OnChartEvent(const int id,
                   const double &dparam,
                   const string &sparam)
 {
+   if(id == CHARTEVENT_OBJECT_ENDEDIT)
+   {
+      CaptureOrdersFormInputs();
+      SyncSelectedTrackingBEConfig();
+      SaveStateToFile();
+      UpdateDashboardUI();
+      return;
+   }
+   
    if(id == CHARTEVENT_OBJECT_CLICK)
    {
       // Tab navigation
@@ -717,6 +726,7 @@ void OnChartEvent(const int id,
       {
          CaptureOrdersFormInputs();
          g_form_trail_be_mode = (g_form_trail_be_mode == TRAIL_BE_PROXIMITY) ? TRAIL_BE_PROFIT : TRAIL_BE_PROXIMITY;
+         SyncSelectedTrackingBEConfig();
          SaveStateToFile();
          CreateDashboardUI();
          UpdateDashboardUI();
@@ -1370,25 +1380,36 @@ void RegisterPositionTracking(ulong ticket, string sym, ENUM_TIMEFRAMES tf, doub
    {
       if(g_tracking_list[i].ticket == ticket)
       {
+         bool was_active = g_tracking_list[i].active;
          g_tracking_list[i].symbol            = sym;
          g_tracking_list[i].timeframe         = tf;
-         g_tracking_list[i].initial_atr100    = atr100;
-         g_tracking_list[i].initial_tp_dist   = MathAbs(tp_p - open_p);
-         g_tracking_list[i].prev_tp_level     = 0.0;
-         g_tracking_list[i].trail_cycle       = 0;
          g_tracking_list[i].trail_max_dist    = (trail_dist > 0) ? trail_dist : InpMaxDistATR;
          g_tracking_list[i].atr_multiplier    = (atr_mult > 0)   ? atr_mult   : InpRelVolThreshold;
          g_tracking_list[i].trail_be_rem_dist_pct  = rem_pct;
          g_tracking_list[i].trail_ext_rem_dist_pct = ext_pct;
          g_tracking_list[i].be_mode           = be_mode;
          g_tracking_list[i].trail_be_profit_mult = (be_profit_mult > 0) ? be_profit_mult : 1.5;
-         g_tracking_list[i].initial_ewma_tr   = init_ewma;
-         if(init_sl_dist > 0) g_tracking_list[i].initial_sl_dist = init_sl_dist;
-         g_tracking_list[i].be_applied        = is_already_be;
-         g_tracking_list[i].manual_disarm_time= 0;
-         g_tracking_list[i].extend_bar_time   = 0;
-         g_tracking_list[i].last_decay_bar_time = 0;
-         g_tracking_list[i].last_killswitch_bar_time = 0;
+         if(!was_active)
+         {
+            g_tracking_list[i].initial_atr100    = atr100;
+            g_tracking_list[i].initial_tp_dist   = MathAbs(tp_p - open_p);
+            g_tracking_list[i].prev_tp_level     = 0.0;
+            g_tracking_list[i].trail_cycle       = 0;
+            g_tracking_list[i].initial_ewma_tr   = init_ewma;
+            if(init_sl_dist > 0) g_tracking_list[i].initial_sl_dist = init_sl_dist;
+            g_tracking_list[i].be_applied        = is_already_be;
+            g_tracking_list[i].manual_disarm_time= 0;
+            g_tracking_list[i].extend_bar_time   = 0;
+            g_tracking_list[i].last_decay_bar_time = 0;
+            g_tracking_list[i].last_killswitch_bar_time = 0;
+         }
+         else
+         {
+            if(g_tracking_list[i].initial_ewma_tr <= 0) g_tracking_list[i].initial_ewma_tr = init_ewma;
+            if(g_tracking_list[i].initial_tp_dist <= 0 && tp_p > 0) g_tracking_list[i].initial_tp_dist = MathAbs(tp_p - open_p);
+            if(init_sl_dist > 0 && g_tracking_list[i].initial_sl_dist <= 0) g_tracking_list[i].initial_sl_dist = init_sl_dist;
+            if(is_already_be) g_tracking_list[i].be_applied = true;
+         }
          g_tracking_list[i].active            = true;
          return;
       }
@@ -1555,24 +1576,28 @@ void ProcessAutoTrailSLTP()
          ENUM_TRAIL_BE_MODE be_mode = g_tracking_list[i].be_mode;
          if(be_mode == TRAIL_BE_PROFIT)
          {
+            // MathMax(snap_tr, ewma_tr) melindungi dari transisi sesi sepi -> ramai tanpa moving goalpost 1 candle impulsif
             double snap_tr = (g_tracking_list[i].initial_ewma_tr > 0) ? g_tracking_list[i].initial_ewma_tr : ewma_tr;
-            // ponytail: MathMax(snap_tr, curr_tr) scales up gain requirement if market breaks into high volatility
-            double be_tr = MathMax(snap_tr, curr_tr);
+            double be_tr = MathMax(snap_tr, ewma_tr);
             double mult  = (g_tracking_list[i].trail_be_profit_mult > 0) ? g_tracking_list[i].trail_be_profit_mult : InpTrailBEProfitMult;
             double req_gain = mult * be_tr;
             if(base_target_dist > 0 && req_gain > (base_target_dist * 0.75))
                req_gain = base_target_dist * 0.75;
                
-            // ponytail: leg_bars >= 2 ensures at least 1 closed candle in profit before BE can lock,
-            // OR if gain has expanded massively (>= 2x required gain), lock BE immediately without waiting for bar close
+            long stop_lvl_pts = SymbolInfoInteger(sym, SYMBOL_TRADE_STOPS_LEVEL);
+            double min_stop_dist = (stop_lvl_pts > 0) ? (stop_lvl_pts * pt) : 0.0;
+               
+            // leg_bars >= 2 menunggu 1 lilin profit close pada gerak normal,
+            // atau impulsive_surge (rel_vol >= 1.3 atau gain >= 1.35x req_gain) mengunci BE langsung saat candle impulsif
             if(ptype == POSITION_TYPE_BUY)
             {
                double cur_gain = bid - open_p;
-               if(cur_gain >= req_gain && (leg_bars >= 2 || cur_gain >= (2.0 * req_gain)) && bid > (open_p + spread))
+               bool impulsive_surge = (rel_vol >= 1.3 || cur_gain >= (1.35 * req_gain));
+               if(cur_gain >= req_gain && (leg_bars >= 2 || impulsive_surge) && bid > (open_p + spread + min_stop_dist))
                {
                   trigger_be = true;
-                  if(cur_gain >= (2.0 * req_gain))
-                     be_reason = StringFormat("Fast-Lock Surge (Gain %.1fp >= 2x Target)", cur_gain / pip_sz);
+                  if(leg_bars < 2 && impulsive_surge)
+                     be_reason = StringFormat("Impulsive Surge (Gain %.1fp >= %.1fp | RV %.2fx)", cur_gain / pip_sz, req_gain / pip_sz, rel_vol);
                   else
                      be_reason = StringFormat("Profit Filter (Gain %.1fp >= %.1fp | Leg: %d)", cur_gain / pip_sz, req_gain / pip_sz, leg_bars);
                }
@@ -1580,11 +1605,12 @@ void ProcessAutoTrailSLTP()
             else if(ptype == POSITION_TYPE_SELL)
             {
                double cur_gain = open_p - ask;
-               if(cur_gain >= req_gain && (leg_bars >= 2 || cur_gain >= (2.0 * req_gain)) && ask < (open_p - spread))
+               bool impulsive_surge = (rel_vol >= 1.3 || cur_gain >= (1.35 * req_gain));
+               if(cur_gain >= req_gain && (leg_bars >= 2 || impulsive_surge) && ask < (open_p - spread - min_stop_dist))
                {
                   trigger_be = true;
-                  if(cur_gain >= (2.0 * req_gain))
-                     be_reason = StringFormat("Fast-Lock Surge (Gain %.1fp >= 2x Target)", cur_gain / pip_sz);
+                  if(leg_bars < 2 && impulsive_surge)
+                     be_reason = StringFormat("Impulsive Surge (Gain %.1fp >= %.1fp | RV %.2fx)", cur_gain / pip_sz, req_gain / pip_sz, rel_vol);
                   else
                      be_reason = StringFormat("Profit Filter (Gain %.1fp >= %.1fp | Leg: %d)", cur_gain / pip_sz, req_gain / pip_sz, leg_bars);
                }
@@ -2169,6 +2195,29 @@ void AdoptOpenManualPositions()
       
       PrintFormat("[AUTO-ADOPT-MANUAL] Position #%I64u on %s adopted by TradeManager Auto Trail (TF: %s | Mode: %s | BE: %.0f%% | EXT: %.0f%% | D: %.1f | RV: %.2f)",
                   tkt, sym, EnumToString(tf), (be_mode == TRAIL_BE_PROFIT ? "PROFIT" : "PROXIMITY"), be_rem_pct, ext_rem_pct, max_dist, relvol_th);
+   }
+}
+
+void SyncSelectedTrackingBEConfig()
+{
+   double rem_pct = (g_form_trail_be_rem_pct > 0) ? (g_form_trail_be_rem_pct > 1.0 ? g_form_trail_be_rem_pct / 100.0 : g_form_trail_be_rem_pct) : InpTrailBERemDistPct;
+   double ext_pct = (g_form_trail_ext_rem_pct > 0) ? (g_form_trail_ext_rem_pct > 1.0 ? g_form_trail_ext_rem_pct / 100.0 : g_form_trail_ext_rem_pct) : InpTrailExtRemDistPct;
+   double mult    = (g_form_trail_be_profit_mult > 0) ? g_form_trail_be_profit_mult : InpTrailBEProfitMult;
+   double max_d   = (g_form_trail_max_dist > 0) ? g_form_trail_max_dist : InpMaxDistATR;
+   double atr_m   = (g_form_trail_atr_mult > 0) ? g_form_trail_atr_mult : InpRelVolThreshold;
+   int size = ArraySize(g_tracking_list);
+   for(int i = 0; i < size; i++)
+   {
+      if(!g_tracking_list[i].active) continue;
+      ulong tkt = g_tracking_list[i].ticket;
+      if(!IsOrderSelected(tkt)) continue;
+      if(m_position.SelectByTicket(tkt) && m_position.Magic() == InpAutoTraderMagic) continue;
+      g_tracking_list[i].be_mode                = g_form_trail_be_mode;
+      g_tracking_list[i].trail_be_profit_mult   = mult;
+      g_tracking_list[i].trail_be_rem_dist_pct  = rem_pct;
+      g_tracking_list[i].trail_ext_rem_dist_pct = ext_pct;
+      g_tracking_list[i].trail_max_dist         = max_d;
+      g_tracking_list[i].atr_multiplier         = atr_m;
    }
 }
 
