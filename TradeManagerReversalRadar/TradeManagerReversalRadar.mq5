@@ -410,6 +410,7 @@ int OnInit()
    
    g_auto_adopt_manual = InpAutoAdoptManual;
    LoadStateFromFile();
+   PrewarmAllRadarStochHandles();
    
    // Default watchlist starts empty unless loaded from persistent state (ponytail: YAGNI default symbols)
    
@@ -1090,7 +1091,11 @@ void ProcessReversalForSymbol(int index)
          if(g_radar_symbols[index].sig_stoch_ha)
          {
             if(CheckStochHA(sym, sig_tf, shift_to_check, true))
+            {
                buy_stoch_valid = true;
+               if(cur_price <= 0.0)
+                  cur_price = (shift_to_check == 0) ? SymbolInfoDouble(sym, SYMBOL_ASK) : iClose(sym, sig_tf, shift_to_check);
+            }
          }
          
          bool trigger_buy = false;
@@ -1186,7 +1191,11 @@ void ProcessReversalForSymbol(int index)
          if(g_radar_symbols[index].sig_stoch_ha)
          {
             if(CheckStochHA(sym, sig_tf, shift_to_check, false))
+            {
                sell_stoch_valid = true;
+               if(cur_price <= 0.0)
+                  cur_price = (shift_to_check == 0) ? SymbolInfoDouble(sym, SYMBOL_BID) : iClose(sym, sig_tf, shift_to_check);
+            }
          }
          
          bool trigger_sell = false;
@@ -2416,6 +2425,8 @@ int GetStochHandle(const string sym, const ENUM_TIMEFRAMES tf)
       if(g_stoch_cache[i].sym == sym && g_stoch_cache[i].tf == tf)
          return g_stoch_cache[i].handle;
    }
+   if(!SymbolInfoInteger(sym, SYMBOL_SELECT))
+      SymbolSelect(sym, true);
    int h = iStochastic(sym, tf, InpStochLength, InpStochD, InpStochK, MODE_SMA, STO_LOWHIGH);
    if(h != INVALID_HANDLE)
    {
@@ -2436,6 +2447,23 @@ void ReleaseStochCache()
          IndicatorRelease(g_stoch_cache[i].handle);
    }
    ArrayResize(g_stoch_cache, 0);
+}
+
+void PrewarmAllRadarStochHandles()
+{
+   int total = ArraySize(g_radar_symbols);
+   for(int i = 0; i < total; i++)
+   {
+      if(!g_radar_symbols[i].sig_stoch_ha) continue;
+      ENUM_TIMEFRAMES cands[];
+      int cnt = CandidateTFs(g_radar_symbols[i].timeframe, cands);
+      for(int c = 0; c < cnt; c++)
+      {
+         GetStochHandle(g_radar_symbols[i].symbol, cands[c]);
+         if(cands[c] >= PERIOD_M5)
+            GetStochHandle(g_radar_symbols[i].symbol, PERIOD_M1);
+      }
+   }
 }
 
 //+------------------------------------------------------------------+

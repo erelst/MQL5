@@ -847,6 +847,8 @@ int GetStochHandle(const string sym, const ENUM_TIMEFRAMES tf)
       if(g_stoch_cache[i].sym == sym && g_stoch_cache[i].tf == tf)
          return g_stoch_cache[i].handle;
    }
+   if(!SymbolInfoInteger(sym, SYMBOL_SELECT))
+      SymbolSelect(sym, true);
    int h = iStochastic(sym, tf, InpStochLength, InpStochD, InpStochK, MODE_SMA, STO_LOWHIGH);
    if(h != INVALID_HANDLE)
    {
@@ -867,6 +869,37 @@ void ReleaseStochCache()
          IndicatorRelease(g_stoch_cache[i].handle);
    }
    ArrayResize(g_stoch_cache, 0);
+}
+
+bool IsStochReady(const string sym, const ENUM_TIMEFRAMES tf, const int shift)
+{
+   int stoch_handle = GetStochHandle(sym, tf);
+   if(stoch_handle == INVALID_HANDLE) return false;
+   if(BarsCalculated(stoch_handle) < (shift + 2)) return false;
+   if(tf >= PERIOD_M5)
+   {
+      int m1_handle = GetStochHandle(sym, PERIOD_M1);
+      if(m1_handle == INVALID_HANDLE) return false;
+      if(BarsCalculated(m1_handle) < (shift + 1)) return false;
+   }
+   return true;
+}
+
+void PrewarmAllRuleStochHandles()
+{
+   int total = ArraySize(g_rules);
+   for(int r = 0; r < total; r++)
+   {
+      if(!g_rules[r].sig_stoch_ha) continue;
+      ENUM_TIMEFRAMES cands[];
+      int cnt = CandidateTFs(g_rules[r].timeframe, g_rules[r].allow_m1_fallback, cands);
+      for(int c = 0; c < cnt; c++)
+      {
+         GetStochHandle(g_rules[r].symbol, cands[c]);
+         if(cands[c] >= PERIOD_M5)
+            GetStochHandle(g_rules[r].symbol, PERIOD_M1);
+      }
+   }
 }
 
 //+------------------------------------------------------------------+
@@ -3685,6 +3718,7 @@ int OnInit()
    m_trade.SetDeviationInPoints(InpSlippage);
    
    LoadStateFromFile();
+   PrewarmAllRuleStochHandles();
    
    ChartSetInteger(0, CHART_SHOW_GRID, false);
    ChartSetInteger(0, CHART_EVENT_OBJECT_CREATE, true);
@@ -4542,6 +4576,8 @@ void OnTick()
             if(g_rules[r].delay_is_tf_close)
             {
                shift_to_check = 1;
+               if(g_rules[r].sig_stoch_ha && !IsStochReady(sym, sig_tf, shift_to_check))
+                  continue; // Do not consume bull_last_checked_bar before Stochastic thread finishes calculating
                datetime prev_chk = g_rules[r].bull_last_checked_bar[slot];
                if(prev_chk != cur_bar_open_time)
                {
@@ -4823,6 +4859,8 @@ void OnTick()
             if(g_rules[r].delay_is_tf_close)
             {
                shift_to_check = 1;
+               if(g_rules[r].sig_stoch_ha && !IsStochReady(sym, sig_tf, shift_to_check))
+                  continue; // Do not consume bear_last_checked_bar before Stochastic thread finishes calculating
                datetime prev_chk = g_rules[r].bear_last_checked_bar[slot];
                if(prev_chk != cur_bar_open_time)
                {
