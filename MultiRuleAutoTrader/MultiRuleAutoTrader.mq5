@@ -296,7 +296,8 @@ void ProcessAutoTrailSLTP();
 string GetPositionTierTag(ulong ticket, string sym, ulong magic, ENUM_POSITION_TYPE ptype, double cur_tp);
 string GetShortSignalCode(string sig_name);
 string FormatEntryBrokerComment(int rule_no, string sig_code, int tier_idx, int total_tiers, ENUM_SL_MODE sl_mode, double sl_pips, ENUM_TP_MODE tp_mode, double tp_ratio, double tp_pips);
-string FormatEntryNotificationMsg(string ptype_str, string sym, ENUM_TIMEFRAMES tf, int rule_no, string sig_code, int tier_idx, int total_tiers, ulong tkt, double lot, double entry_p, double sl_p, double sl_pips, ENUM_SL_MODE sl_mode, double tp_p, double tp_pips, ENUM_TP_MODE tp_mode, double tp_ratio, datetime bar_time);
+double GetMaxAffordableLot(const string sym, const ENUM_ORDER_TYPE order_type, const double price, const double requested_lot);
+string FormatEntryNotificationMsg(string ptype_str, string sym, ENUM_TIMEFRAMES tf, int rule_no, string sig_code, int tier_idx, int total_tiers, ulong tkt, double lot, double entry_p, double sl_p, double sl_pips, ENUM_SL_MODE sl_mode, double tp_p, double tp_pips, ENUM_TP_MODE tp_mode, double tp_ratio, datetime bar_time, double orig_lot = 0.0);
 void RegisterPositionTracking(ulong ticket, string sym, ENUM_TIMEFRAMES tf, double atr100, double open_p, double tp_p, double trail_dist, double atr_mult, double be_rem_dist_pct, double ext_rem_dist_pct, ENUM_TRAIL_BE_MODE be_mode = TRAIL_BE_PROXIMITY, double be_profit_mult = 1.5);
 ulong ResolvePositionTicket(ulong order_ticket, ulong deal_ticket, string sym);
 void AdoptOpenEAPositions();
@@ -1072,6 +1073,59 @@ double CalculateLotSize(const string sym, ENUM_LOT_MODE mode, double lot_val, do
 }
 
 //+------------------------------------------------------------------+
+//| GET MAXIMUM AFFORDABLE LOT SIZE BASED ON FREE MARGIN             |
+//+------------------------------------------------------------------+
+double GetMaxAffordableLot(const string sym, const ENUM_ORDER_TYPE order_type, const double price, const double requested_lot)
+{
+   double min_lot  = SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN);
+   double max_lot  = SymbolInfoDouble(sym, SYMBOL_VOLUME_MAX);
+   double lot_step = SymbolInfoDouble(sym, SYMBOL_VOLUME_STEP);
+   if(min_lot <= 0)  min_lot  = 0.01;
+   if(lot_step <= 0) lot_step = 0.01;
+   
+   double norm_req = NormalizeLotSize(sym, requested_lot);
+   if(norm_req <= min_lot) return min_lot;
+   
+   double free_margin = AccountInfoDouble(ACCOUNT_MARGIN_FREE);
+   if(free_margin <= 0.0) return min_lot;
+   
+   // Safety cushion of 5% to absorb micro spread/price slippage
+   double usable_margin = free_margin * 0.95;
+   
+   double req_margin = 0.0;
+   if(OrderCalcMargin(order_type, sym, norm_req, price, req_margin) && req_margin > 0.0)
+   {
+      if(req_margin <= usable_margin)
+         return norm_req; // Fully affordable within usable free margin
+      
+      // Proportionally calculate maximum affordable lot
+      double margin_per_lot = req_margin / norm_req;
+      if(margin_per_lot > 0.0)
+      {
+         double max_afford = usable_margin / margin_per_lot;
+         double clamped_lot = NormalizeLotSize(sym, max_afford);
+         if(clamped_lot < min_lot) clamped_lot = min_lot;
+         if(max_lot > 0 && clamped_lot > max_lot) clamped_lot = max_lot;
+         return clamped_lot;
+      }
+   }
+   
+   // Fallback check using min_lot margin
+   double min_margin = 0.0;
+   if(OrderCalcMargin(order_type, sym, min_lot, price, min_margin) && min_margin > 0.0)
+   {
+      double margin_per_lot = min_margin / min_lot;
+      double max_afford = usable_margin / margin_per_lot;
+      double clamped_lot = NormalizeLotSize(sym, max_afford);
+      if(clamped_lot < min_lot) clamped_lot = min_lot;
+      if(clamped_lot > norm_req) clamped_lot = norm_req;
+      return clamped_lot;
+   }
+   
+   return norm_req;
+}
+
+//+------------------------------------------------------------------+
 //| COUNT OPEN TRADES FOR THIS EA ON THIS SYMBOL                     |
 //+------------------------------------------------------------------+
 int CountOpenPositions(const string sym, ENUM_POSITION_TYPE ptype = (ENUM_POSITION_TYPE)-1)
@@ -1472,14 +1526,28 @@ string FormatEntryBrokerComment(int rule_no, string sig_code, int tier_idx, int 
 //+------------------------------------------------------------------+
 //| FormatEntryNotificationMsg: Pesan entri terperinci multi-channel |
 //+------------------------------------------------------------------+
-string FormatEntryNotificationMsg(string ptype_str, string sym, ENUM_TIMEFRAMES tf, int rule_no, string sig_code, int tier_idx, int total_tiers, ulong tkt, double lot, double entry_p, double sl_p, double sl_pips, ENUM_SL_MODE sl_mode, double tp_p, double tp_pips, ENUM_TP_MODE tp_mode, double tp_ratio, datetime bar_time)
+string FormatEntryNotificationMsg(string ptype_str, string sym, ENUM_TIMEFRAMES tf, int rule_no, string sig_code, int tier_idx, int total_tiers, ulong tkt, double lot, double entry_p, double sl_p, double sl_pips, ENUM_SL_MODE sl_mode, double tp_p, double tp_pips, ENUM_TP_MODE tp_mode, double tp_ratio, datetime bar_time, double orig_lot = 0.0)
 {
    string tf_str = StringSubstr(EnumToString(tf), 7);
    string header = StringFormat("[%s] %s %s | R%d [%s]", ptype_str, sym, tf_str, rule_no, sig_code);
    if(total_tiers > 1)
       header += StringFormat(" (%s Tier %d/%d)", ptype_str, tier_idx, total_tiers);
-      
-   string line_entry = StringFormat("Entry: %.5f | Lot: %.2f | Ticket: #%s", entry_p, lot, (string)tkt);
+   
+   int lot_digits = 2;
+   double lot_step = SymbolInfoDouble(sym, SYMBOL_VOLUME_STEP);
+   if(lot_step < 0.01 && lot_step > 0.0) lot_digits = 3;
+   
+   string line_entry = "";
+   if(orig_lot > 0.0 && lot < (orig_lot - 0.0001))
+   {
+      line_entry = StringFormat("Entry: %.5f | Lot: %s [Max Margin | Req: %s] | Ticket: #%s",
+                                entry_p, DoubleToString(lot, lot_digits), DoubleToString(orig_lot, lot_digits), (string)tkt);
+   }
+   else
+   {
+      line_entry = StringFormat("Entry: %.5f | Lot: %s | Ticket: #%s",
+                                entry_p, DoubleToString(lot, lot_digits), (string)tkt);
+   }
    
    string sl_mode_name = (sl_mode == SL_MODE_ATR_PCT) ? "ATR" : (sl_mode == SL_MODE_RANGE ? "RANGE" : "TARGET");
    string line_sl = StringFormat("SL: %s [%.5f / %.1f pips]", sl_mode_name, sl_p, sl_pips);
@@ -4858,9 +4926,44 @@ void OnTick()
                {
                   int m = m_ord;
                   m_ord++;
-                  double cur_lot = NormalizeLotSize(sym, plan_lot[p]);
+                  double orig_plan_lot = NormalizeLotSize(sym, plan_lot[p]);
+                  double cur_lot = GetMaxAffordableLot(sym, ORDER_TYPE_BUY, ask, orig_plan_lot);
                   string order_comment = FormatEntryBrokerComment(r + 1, sig_short, p + 1, plan_cnt, g_rules[r].sl_mode, sl_pips, g_rules[r].tp_mode, effective_rr, tp_pips);
-                  if(m_trade.Buy(cur_lot, sym, ask, sl_price, cur_tp, order_comment))
+                  
+                  bool trade_ok = m_trade.Buy(cur_lot, sym, ask, sl_price, cur_tp, order_comment);
+                  if(!trade_ok && m_trade.ResultRetcode() == TRADE_RETCODE_NO_MONEY)
+                  {
+                     double min_l  = SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN);
+                     double step_l = SymbolInfoDouble(sym, SYMBOL_VOLUME_STEP);
+                     if(min_l <= 0)  min_l  = 0.01;
+                     if(step_l <= 0) step_l = 0.01;
+                     double retry_lot = cur_lot;
+                     for(int attempt = 0; attempt < 5; attempt++)
+                     {
+                        double free_m = AccountInfoDouble(ACCOUNT_MARGIN_FREE);
+                        double test_m = 0.0;
+                        if(OrderCalcMargin(ORDER_TYPE_BUY, sym, retry_lot, ask, test_m) && test_m > 0.0)
+                        {
+                           double per_lot_m = test_m / retry_lot;
+                           double max_afford = (free_m * 0.90) / per_lot_m;
+                           retry_lot = NormalizeLotSize(sym, max_afford);
+                        }
+                        else
+                        {
+                           retry_lot = NormalizeLotSize(sym, retry_lot - step_l);
+                        }
+                        if(retry_lot < min_l) break;
+                        if(retry_lot >= cur_lot) retry_lot = NormalizeLotSize(sym, cur_lot - step_l);
+                        if(retry_lot < min_l) break;
+                        
+                        cur_lot = retry_lot;
+                        trade_ok = m_trade.Buy(cur_lot, sym, ask, sl_price, cur_tp, order_comment);
+                        if(trade_ok) break;
+                        if(m_trade.ResultRetcode() != TRADE_RETCODE_NO_MONEY) break;
+                     }
+                  }
+                  
+                  if(trade_ok)
                   {
                      ulong ord_tkt  = m_trade.ResultOrder();
                      ulong deal_tkt = m_trade.ResultDeal();
@@ -4872,7 +4975,7 @@ void OnTick()
                         RegisterPositionTracking(pos_tkt > 0 ? pos_tkt : ord_tkt, sym, tf, atr100, ask, cur_tp, g_rules[r].trail_max_dist, g_rules[r].atr_multiplier, g_rules[r].trail_be_rem_dist_pct, g_rules[r].trail_ext_rem_dist_pct, g_rules[r].be_mode, g_rules[r].trail_be_profit_mult);
                      
                      ulong final_tkt = (pos_tkt > 0 ? pos_tkt : ord_tkt);
-                     string msg = FormatEntryNotificationMsg("BUY", sym, sig_tf, r + 1, sig_short, p + 1, plan_cnt, final_tkt, cur_lot, ask, sl_price, sl_pips, g_rules[r].sl_mode, cur_tp, tp_pips, g_rules[r].tp_mode, effective_rr, sig_bar_time);
+                     string msg = FormatEntryNotificationMsg("BUY", sym, sig_tf, r + 1, sig_short, p + 1, plan_cnt, final_tkt, cur_lot, ask, sl_price, sl_pips, g_rules[r].sl_mode, cur_tp, tp_pips, g_rules[r].tp_mode, effective_rr, sig_bar_time, orig_plan_lot);
                      if(InpEnableSoundAlerts) Alert(msg);
                      if(InpEnablePushAlerts)  SendNotification(msg);
                      Print(msg);
@@ -5138,9 +5241,44 @@ void OnTick()
                {
                   int m = m_ord;
                   m_ord++;
-                  double cur_lot = NormalizeLotSize(sym, plan_lot[p]);
+                  double orig_plan_lot = NormalizeLotSize(sym, plan_lot[p]);
+                  double cur_lot = GetMaxAffordableLot(sym, ORDER_TYPE_SELL, bid, orig_plan_lot);
                   string order_comment = FormatEntryBrokerComment(r + 1, sig_short, p + 1, plan_cnt, g_rules[r].sl_mode, sl_pips, g_rules[r].tp_mode, effective_rr, tp_pips);
-                  if(m_trade.Sell(cur_lot, sym, bid, sl_price, cur_tp, order_comment))
+                  
+                  bool trade_ok = m_trade.Sell(cur_lot, sym, bid, sl_price, cur_tp, order_comment);
+                  if(!trade_ok && m_trade.ResultRetcode() == TRADE_RETCODE_NO_MONEY)
+                  {
+                     double min_l  = SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN);
+                     double step_l = SymbolInfoDouble(sym, SYMBOL_VOLUME_STEP);
+                     if(min_l <= 0)  min_l  = 0.01;
+                     if(step_l <= 0) step_l = 0.01;
+                     double retry_lot = cur_lot;
+                     for(int attempt = 0; attempt < 5; attempt++)
+                     {
+                        double free_m = AccountInfoDouble(ACCOUNT_MARGIN_FREE);
+                        double test_m = 0.0;
+                        if(OrderCalcMargin(ORDER_TYPE_SELL, sym, retry_lot, bid, test_m) && test_m > 0.0)
+                        {
+                           double per_lot_m = test_m / retry_lot;
+                           double max_afford = (free_m * 0.90) / per_lot_m;
+                           retry_lot = NormalizeLotSize(sym, max_afford);
+                        }
+                        else
+                        {
+                           retry_lot = NormalizeLotSize(sym, retry_lot - step_l);
+                        }
+                        if(retry_lot < min_l) break;
+                        if(retry_lot >= cur_lot) retry_lot = NormalizeLotSize(sym, cur_lot - step_l);
+                        if(retry_lot < min_l) break;
+                        
+                        cur_lot = retry_lot;
+                        trade_ok = m_trade.Sell(cur_lot, sym, bid, sl_price, cur_tp, order_comment);
+                        if(trade_ok) break;
+                        if(m_trade.ResultRetcode() != TRADE_RETCODE_NO_MONEY) break;
+                     }
+                  }
+                  
+                  if(trade_ok)
                   {
                      ulong ord_tkt  = m_trade.ResultOrder();
                      ulong deal_tkt = m_trade.ResultDeal();
@@ -5152,7 +5290,7 @@ void OnTick()
                         RegisterPositionTracking(pos_tkt > 0 ? pos_tkt : ord_tkt, sym, tf, atr100, bid, cur_tp, g_rules[r].trail_max_dist, g_rules[r].atr_multiplier, g_rules[r].trail_be_rem_dist_pct, g_rules[r].trail_ext_rem_dist_pct, g_rules[r].be_mode, g_rules[r].trail_be_profit_mult);
                      
                      ulong final_tkt = (pos_tkt > 0 ? pos_tkt : ord_tkt);
-                     string msg = FormatEntryNotificationMsg("SELL", sym, sig_tf, r + 1, sig_short, p + 1, plan_cnt, final_tkt, cur_lot, bid, sl_price, sl_pips, g_rules[r].sl_mode, cur_tp, tp_pips, g_rules[r].tp_mode, effective_rr, sig_bar_time);
+                     string msg = FormatEntryNotificationMsg("SELL", sym, sig_tf, r + 1, sig_short, p + 1, plan_cnt, final_tkt, cur_lot, bid, sl_price, sl_pips, g_rules[r].sl_mode, cur_tp, tp_pips, g_rules[r].tp_mode, effective_rr, sig_bar_time, orig_plan_lot);
                      if(InpEnableSoundAlerts) Alert(msg);
                      if(InpEnablePushAlerts)  SendNotification(msg);
                      Print(msg);

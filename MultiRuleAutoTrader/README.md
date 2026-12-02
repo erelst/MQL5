@@ -149,10 +149,10 @@ Menggantikan ATR lambat dengan rasio volatilitas *Relative Volatility* ($\text{R
      - `R3 STOCH SL:ATR(25p) NoTP` (Tanpa TP / Manual)
      - Diproteksi sistem bertingkat 4 level pemadatan otomatis agar **tidak pernah melebihi 31 karakter** batas broker.
    - **Notifikasi Entri Multi-Channel (Push Notif, Pop-up MT5, Tab Experts):**
-     - Menampilkan rincian lengkap proteksi Stop Loss dan Take Profit beserta jarak pips dan nomor tiket posisi:
+     - Menampilkan rincian lengkap proteksi Stop Loss dan Take Profit beserta jarak pips dan nomor tiket posisi. Apabila volume lot dipotong karena keterbatasan margin bebas akun (*Max Affordable Margin*), baris entri otomatis menyertakan label pembeda `[Max Margin | Req: X.XX]`:
        ```text
        [BUY] EURUSD M5 | R1 [ENG] (BUY Tier 1/2)
-       Entry: 1.05200 | Lot: 0.05 | Ticket: #12345678
+       Entry: 1.05200 | Lot: 0.05 [Max Margin | Req: 0.15] | Ticket: #12345678
        SL: ATR [1.04900 / 30.0 pips]
        TP: RR 2.0 [1.05800 / 60.0 pips]
        Signal bar: 2026.11.30 09:00

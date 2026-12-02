@@ -933,6 +933,18 @@ Di timeframe M1 yang bergerak cepat dan rentan terhadap riak harga mikro, perban
 
 Penyelarasan serupa juga diterapkan pada syarat konfirmasi multi-timeframe (MTF) M1 ketika sinyal utama `Stoch+HA` dipindai pada timeframe `M5` ke atas. Mengingat satu batang lilin `M5` atau `M15` merangkum beberapa lilin `M1`, garis `%K` pada `M1` sering kali baru saja menyentuh area oversold atau overbought satu hingga dua menit sebelum lilin timeframe besar ditutup. Agar sinyal valid tidak tertolak hanya karena `M1` mulai memantul keluar lebih awal, pengecekan MTF M1 kini menyatakan kondisi terpenuhi apabila `%K` pada `M1` menyentuh area ekstrem pada lilin saat ini (`shift`), satu lilin sebelumnya (`shift + 1`), atau dua lilin sebelumnya (`shift + 2`). Sebagai dukungan teknis, kapasitas penyalinan buffer `CopyBuffer`, validasi `BarsCalculated`, serta penjaga kesiapan `IsStochReady` disesuaikan untuk menampung minimal `shift + 3` bar secara konsisten.
 
+---
+
+## XVIII. ADAPTASI VOLUME TERBESAR PADA KETERBATASAN MARGIN (MAX AFFORDABLE MARGIN) & DIFERENSIASI NOTIFIKASI
+
+### A. Mekanisme Proteksi Dua Lapis terhadap Penolakan Margin Broker
+Dalam kondisi pasar dengan jarak Stop Loss yang sempit atau pengaturan target risiko yang agresif, kalkulasi volume lot berbasis Risk % maupun Risk Money dapat menghasilkan ukuran lot yang membutuhkan margin melebihi sisa *Free Margin* pada akun trading. Pada implementasi terdahulu, pengiriman order dengan volume yang melebihi kapasitas margin langsung ditolak mentah-mentah oleh server broker dengan kode kesalahan `10019` (`TRADE_RETCODE_NO_MONEY`), sehingga peluang transaksi terbuang sepenuhnya tanpa ada posisi yang terbuka.
+
+Untuk memastikan peluang transaksi tetap dapat dieksekusi secara optimal sesuai kapasitas modal yang tersedia, sistem kini dilengkapi dengan mekanisme adaptasi margin dua lapis yang bekerja secara otomatis. Lapis pertama berupa pra-pemeriksaan aktif melalui fungsi `GetMaxAffordableLot` yang memanggil `OrderCalcMargin` untuk menguji kebutuhan margin terhadap volume yang diminta. Apabila kebutuhan margin melampaui 95% dari sisa margin bebas akun (diberikan bantalan pengaman 5% guna meredam lonjakan mikro pada spread atau pergeseran harga), volume lot secara proporsional dipotong ke angka terbesar yang sanggup didukung akun hingga batas terkecil `SYMBOL_VOLUME_MIN`. Sebagai jaring pengaman lapis kedua, apabila order tetap menerima penolakan `TRADE_RETCODE_NO_MONEY` dari broker akibat dinamika likuiditas seketika, sistem secara cerdas melakukan penyesuaian mundur bertahap (*fallback step-down retry*) hingga lima kali percobaan untuk menemukan volume terbesar yang diterima oleh broker.
+
+### B. Diferensiasi Keterangan pada Notifikasi Entri
+Agar pengguna selalu memiliki transparansi penuh atas penyesuaian volume akibat keterbatasan margin, format pesan notifikasi entri multi-channel (`FormatEntryNotificationMsg`) kini membedakan transaksi normal dengan transaksi yang volumenya dipotong oleh batas margin. Ketika sebuah order dieksekusi dengan volume yang lebih kecil dari ukuran lot kalkulasi risiko awal, baris informasi entri secara tegas menyematkan label pembeda berupa `[Max Margin | Req: X.XX]`, yang menampilkan volume riil yang berhasil dieksekusi berdampingan dengan volume awal yang diminta. Format ini juga secara otomatis menyesuaikan jumlah angka di belakang koma hingga tiga digit desimal apabila instrumen yang diperdagangkan memiliki langkah volume mikro, sehingga seluruh kanal notifikasi (suara terminal, push notification seluler, dan catatan log) menyajikan data yang akurat dan transparan.
+
 
 
 

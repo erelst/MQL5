@@ -353,7 +353,7 @@ def check_lot_normalization():
     src = open(SRC).read()
     assert "double NormalizeLotSize(const string sym, double raw_lot)" in src
     assert "double per = NormalizeLotSize(sym, pool / (double)mtp);" in src
-    assert "double cur_lot = NormalizeLotSize(sym, plan_lot[p]);" in src
+    assert "double orig_plan_lot = NormalizeLotSize(sym, plan_lot[p]);" in src
     assert "PrintFormat(\"[BUY FAILED] %s: Error %d" in src
     assert "PrintFormat(\"[SELL FAILED] %s: Error %d" in src
     print("test_lot_normalization: OK (NormalizeLotSize protects Multi-TP fractions & logs trade rejections)")
@@ -1591,6 +1591,63 @@ def check_hammer_ss_range_and_stoch_m1_lookback():
     print("test_hammer_ss_range_and_stoch_m1_lookback: OK (55%/15%/25% range Hammer/SS + M1/MTF 2-candle || lookback)")
 
 
+def check_max_affordable_margin_lot_and_retry():
+    """Verify:
+    1. Pre-check margin clamping via GetMaxAffordableLot before both Buy and Sell calls.
+    2. Fallback retry loop on TRADE_RETCODE_NO_MONEY (10019) stepping down towards min_lot.
+    3. FormatEntryNotificationMsg differentiates max margin clamped orders with [Max Margin | Req: X.XX].
+    4. Python simulation of affordability calculation and notification formatting.
+    """
+    src = open(SRC).read()
+
+    # 1. Structure assertions in MQL5 source
+    assert "double GetMaxAffordableLot(const string sym, const ENUM_ORDER_TYPE order_type, const double price, const double requested_lot)" in src
+    assert "OrderCalcMargin(order_type, sym, norm_req, price, req_margin)" in src
+    assert "double usable_margin = free_margin * 0.95;" in src
+    assert "double cur_lot = GetMaxAffordableLot(sym, ORDER_TYPE_BUY, ask, orig_plan_lot);" in src
+    assert "double cur_lot = GetMaxAffordableLot(sym, ORDER_TYPE_SELL, bid, orig_plan_lot);" in src
+    assert "m_trade.ResultRetcode() == TRADE_RETCODE_NO_MONEY" in src
+    assert "if(orig_lot > 0.0 && lot < (orig_lot - 0.0001))" in src
+    assert "[Max Margin | Req: %s]" in src
+
+    # 2. Python simulation of GetMaxAffordableLot
+    def py_get_max_affordable_lot(req_lot, free_margin, margin_per_lot, min_lot=0.01, max_lot=100.0, step=0.01):
+        usable_margin = free_margin * 0.95
+        if usable_margin <= 0:
+            return min_lot
+        req_margin = req_lot * margin_per_lot
+        if req_margin <= usable_margin:
+            return req_lot
+        max_afford = usable_margin / margin_per_lot
+        clamped = max(min_lot, min(max_lot, (int(max_afford / step) * step)))
+        return round(clamped, 2)
+
+    # Scenario A: Requested 1.00 lot ($2000 margin required), but Free Margin is only $500 ($475 usable) -> clamps to 0.23 lot
+    res_a = py_get_max_affordable_lot(req_lot=1.00, free_margin=500.0, margin_per_lot=2000.0)
+    assert res_a == 0.23, f"Expected 0.23 lot clamped, got {res_a}"
+
+    # Scenario B: Requested 0.10 lot ($200 margin required), Free Margin is $1000 -> remains 0.10 lot
+    res_b = py_get_max_affordable_lot(req_lot=0.10, free_margin=1000.0, margin_per_lot=2000.0)
+    assert res_b == 0.10, f"Expected 0.10 lot unclamped, got {res_b}"
+
+    # Scenario C: Very small balance ($10 free margin), clamps to min_lot 0.01
+    res_c = py_get_max_affordable_lot(req_lot=0.50, free_margin=10.0, margin_per_lot=2000.0)
+    assert res_c == 0.01, f"Expected min_lot 0.01, got {res_c}"
+
+    # 3. Notification text simulation
+    def sim_entry_line(entry_p, lot, orig_lot, tkt):
+        if orig_lot > 0.0 and lot < (orig_lot - 0.0001):
+            return f"Entry: {entry_p:.5f} | Lot: {lot:.2f} [Max Margin | Req: {orig_lot:.2f}] | Ticket: #{tkt}"
+        return f"Entry: {entry_p:.5f} | Lot: {lot:.2f} | Ticket: #{tkt}"
+
+    clamped_line = sim_entry_line(2650.50, 0.23, 1.00, 998877)
+    assert "[Max Margin | Req: 1.00]" in clamped_line and "Lot: 0.23" in clamped_line
+    unclamped_line = sim_entry_line(2650.50, 0.10, 0.10, 998878)
+    assert "[Max Margin" not in unclamped_line and "Lot: 0.10" in unclamped_line
+
+    print("test_max_affordable_margin_lot_and_retry: OK (Pre-check clamp, 10019 retry loop, [Max Margin | Req: X.XX] differentiator)")
+
+
 if __name__ == "__main__":
     try:
         check_detector()
@@ -1616,7 +1673,8 @@ if __name__ == "__main__":
         check_post_extend_triple_defense()
         check_sl_range_entry_offset_and_stoch_hook()
         check_hammer_ss_range_and_stoch_m1_lookback()
-        print("\nAll 23 MultiRuleAutoTrader and TradeManager unit tests PASSED successfully!")
+        check_max_affordable_margin_lot_and_retry()
+        print("\nAll 24 MultiRuleAutoTrader and TradeManager unit tests PASSED successfully!")
     except Exception as exc:  # noqa: BLE001 - a test, any failure is a failure
         print("test_autotrader: FAILED -> %s" % exc)
         sys.exit(1)
