@@ -62,26 +62,14 @@ struct SRadarSymbol
   - SELL: $\text{High} + 50\% \text{ ATR} + \text{Spread}$.
 
 ### 3.2 Strong Hammer & Strong Shooting Star
-- **Strong Hammer (BUY):**
-  - Shadow bawah: $\text{Lower Shadow} \ge 3 \times \text{Body}$.
-  - Shadow atas: $\text{Upper Shadow} \le 0.8 \times \text{Body}$.
-  - Sapu likuiditas (*liquidity sweep*): Low candle berjalan wajib lebih rendah daripada low candle sebelumnya (`cur_low < prev_low`). Bebas warna body.
-  - Rekomendasi SL: $\text{Low} - 50\% \text{ ATR}$.
-- **Strong Shooting Star (SELL):**
-  - Shadow atas: $\text{Upper Shadow} \ge 3 \times \text{Body}$.
-  - Shadow bawah: $\text{Lower Shadow} \le 0.8 \times \text{Body}$.
-  - Sapu likuiditas (*liquidity sweep*): High candle berjalan wajib lebih tinggi daripada high candle sebelumnya (`cur_high > prev_high`). Bebas warna body.
-  - Rekomendasi SL: $\text{High} + 50\% \text{ ATR} + \text{Spread}$ (otomatis dikompensasikan dengan spread broker).
+Deteksi pola Hammer dan Shooting Star kini mengadopsi tolok ukur proporsi terhadap rentang total lilin (`total_range = High - Low`) yang dipadukan dengan filter arah badan lilin, menggantikan rasio lama berbasis ukuran badan lilin yang rentan gagal pada lilin pantulan kuat maupun Doji. Pada **Strong Hammer (BUY)**, ekor bawah wajib mendominasi minimal 55% dari rentang total lilin dengan ekor atas maksimal 15% dari rentang total, dan apabila badan lilin tertutup bearish (melawan arah Buy), ukurannya dibatasi maksimal 25% dari rentang total, sementara badan bullish dibebaskan membesar sebagai konfirmasi pantulan. Syarat sapuan likuiditas (`cur_low < prev_low`) tetap wajib terpenuhi dengan rekomendasi Stop Loss di $\text{Low} - 50\% \text{ ATR}$.
+
+Secara simetris pada **Strong Shooting Star (SELL)**, ekor atas wajib mendominasi minimal 55% dari rentang total lilin dengan ekor bawah maksimal 15% dari rentang total, dan apabila badan lilin tertutup bullish (melawan arah Sell), ukurannya dibatasi maksimal 25% dari rentang total, sedangkan badan bearish dibebaskan membesar. Lilin wajib menembus titik tertinggi lilin sebelumnya (`cur_high > prev_high`) dengan rekomendasi Stop Loss di $\text{High} + 50\% \text{ ATR} + \text{Spread}$.
 
 ### 3.3 Stochastic (14,1,3) + Heikin Ashi Reversal
-- **Indikator:** Stochastic %K=14, %D=1, Slowing=3, Level OB=80, Level OS=20.
-- **Kondisi BUY:** Sinyal Stochastic $\%K < 20$ dan $\%K > \%K[1]$ (berbelok naik dari area oversold) didukung lilin Heikin Ashi yang menciut ukurannya atau berubah warna menjadi hijau.
-  - *Syarat Tambahan Multi-Timeframe (Khusus Sinyal TF M5 ke Atas):* Stochastic pada TF M1 **juga wajib oversold** ($\%K_{\text{M1}} < 20$). Pada M1 tidak perlu syarat perubahan arah $\%K$ atau Heikin Ashi; cukup level ekstrem oversold. Jika sinyal dari M1 sendiri, berlaku seluruh syarat lengkap.
-- **Kondisi SELL:** Sinyal Stochastic $\%K > 80$ dan $\%K < \%K[1]$ (berbelok turun dari area overbought) didukung lilin Heikin Ashi yang menciut ukurannya atau berubah warna menjadi merah.
-  - *Syarat Tambahan Multi-Timeframe (Khusus Sinyal TF M5 ke Atas):* Stochastic pada TF M1 **juga wajib overbought** ($\%K_{\text{M1}} > 80$). Pada M1 tidak perlu syarat perubahan arah $\%K$ atau Heikin Ashi; cukup level ekstrem overbought. Jika sinyal dari M1 sendiri, berlaku seluruh syarat lengkap.
-- Rekomendasi SL:
-  - BUY: $\text{Ask} - 2.0 \times \text{ATR}$.
-  - SELL: $\text{Bid} + 2.0 \times \text{ATR} + \text{Spread}$.
+Deteksi momentum jenuh menggunakan indikator Stochastic (`K=14, Slowing=1, D=3`, level Overbought 80 dan Oversold 20) yang dipadukan dengan perhitungan Heikin Ashi terhalus. Untuk sinyal **BUY**, garis `%K` harus berada di bawah 20 dan berbelok naik (`cur_k > prev_k` untuk timeframe M5 ke atas, atau diperluas menjadi `cur_k > prev_k || cur_k > prev2_k` khusus ketika sinyal berasal dari timeframe M1), serta didukung oleh lilin Heikin Ashi yang ukurannya mengecil atau berwarna hijau. Sebaliknya untuk sinyal **SELL**, garis `%K` harus berada di atas 80 dan berbelok turun (`cur_k < prev_k` untuk M5 ke atas, atau `cur_k < prev_k || cur_k < prev2_k` khusus pada M1), disertai lilin Heikin Ashi yang mengecil atau berwarna merah.
+
+Apabila sinyal utama dievaluasi pada timeframe `M5` ke atas, sistem menerapkan filter konfirmasi multi-timeframe (MTF) yang mewajibkan Stochastic pada `M1` menyentuh area oversold (`< 20` untuk Buy) atau overbought (`> 80` untuk Sell) pada lilin evaluasi (`shift`), satu lilin sebelumnya (`shift + 1`), atau dua lilin sebelumnya (`shift + 2`). Perluasan rentang tiga bar pada filter MTF M1 ini memastikan peluang pembalikan pada timeframe lebih besar tetap tertangkap meskipun Stochastic M1 telah mulai memantul keluar satu hingga dua menit sebelum lilin utama ditutup. Rekomendasi Stop Loss ditempatkan pada $\text{Ask} - 2.0 \times \text{ATR}$ untuk Buy dan $\text{Bid} + 2.0 \times \text{ATR} + \text{Spread}$ untuk Sell.
 
 Untuk memastikan keandalan eksekusi di terminal MetaTrader 5 tanpa mengubah logika inti sinyal, modul deteksi Stochastic pada Radar menggunakan cache handle persisten (`GetStochHandle`, `PrewarmAllRadarStochHandles`, dan `ReleaseStochCache` di `OnDeinit`) baik pada timeframe utama maupun pengecekan MTF M1, serta memastikan `cur_price` otomatis terisi dari harga penutupan lilin sinyal atau harga pasar aktif ketika hanya `STOCH+HA` yang diaktifkan sehingga filter harga dan kalkulasi rekomendasi SL tetap akurat.
 

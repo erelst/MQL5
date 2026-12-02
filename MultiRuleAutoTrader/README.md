@@ -21,12 +21,8 @@ Berbeda dengan EA konvensional yang hanya memiliki satu pasang pengaturan, Multi
 
 Tersedia 3 kelompok sinyal pembalikan arah yang dapat dipilih secara fleksibel:
 1. **`[ENG]` Strong Engulfing Reversal**: Lilin pembalik menembus dan menutupi lilin sebelumnya dengan body yang lebih dominan.
-2. **`[HMR/SS]` Strong Hammer & Shooting Star Reversal**:
-   - **Strong Hammer (BUY):** Ekor bawah $\ge 3\times$ body, ekor atas $\le 0.8\times$ body, total rentang lilin lebih panjang dari lilin sebelumnya. SL dipasang di Low $- (50\% \text{ ATR})$.
-   - **Strong Shooting Star (SELL):** Ekor atas $\ge 3\times$ body, ekor bawah $\le 0.8\times$ body, total rentang lilin lebih panjang dari lilin sebelumnya. SL dipasang di High $+ (50\% \text{ ATR}) + \text{Spread}$.
-3. **`[ST+HA]` Stochastic + Heikin Ashi Momentum Reversal**:
-   - BUY: $\%K < 20$ (oversold) dan memantul naik ($\%K > \%K[1]$) didukung Heikin Ashi mengecil atau berubah warna hijau.
-   - SELL: $\%K > 80$ (overbought) dan memantul turun ($\%K < \%K[1]$) didukung Heikin Ashi mengecil atau berubah warna merah.
+2. **`[HMR/SS]` Strong Hammer & Shooting Star Reversal**: Menggunakan tolok ukur proporsi terhadap rentang total lilin (`High - Low`) agar kebal terhadap jebakan Doji maupun badan pantulan yang membesar. Pola Hammer (BUY) mensyaratkan ekor bawah minimal 55% rentang total, ekor atas maksimal 15%, badan lilin maksimal 25% apabila tertutup bearish (bebas membesar apabila bullish), serta menembus Low lilin sebelumnya, dengan SL di Low $- (50\% \text{ ATR})$. Secara simetris, Shooting Star (SELL) mensyaratkan ekor atas minimal 55% rentang total, ekor bawah maksimal 15%, badan maksimal 25% apabila tertutup bullish, serta menembus High lilin sebelumnya, dengan SL di High $+ (50\% \text{ ATR}) + \text{Spread}$.
+3. **`[ST+HA]` Stochastic + Heikin Ashi Momentum Reversal**: Pada sinyal BUY, garis `%K` berada di bawah 20 dan berbelok naik (`cur_k > prev_k`, atau khusus di TF M1 diperluas memakai operator `||` terhadap 2 lilin sebelumnya `cur_k > prev_k || cur_k > prev2_k`) yang didukung lilin Heikin Ashi mengecil atau berwarna hijau. Pada sinyal SELL, `%K` berada di atas 80 dan berbelok turun (`cur_k < prev_k`, atau khusus M1 `cur_k < prev_k || cur_k < prev2_k`) dengan Heikin Ashi mengecil atau berwarna merah. Khusus sinyal di TF M5 ke atas, Stochastic M1 wajib menyentuh area oversold/overbought dalam rentang lilin berjalan hingga 2 lilin M1 sebelumnya.
 
 **Mode Sinyal:**
 - **ANY (OR) - Default:** Cukup salah satu dari sinyal yang dicentang valid untuk memicu eksekusi order.

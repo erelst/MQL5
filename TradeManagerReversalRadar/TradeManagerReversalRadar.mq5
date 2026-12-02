@@ -2389,27 +2389,31 @@ bool IsStrongHammer(const string sym, const ENUM_TIMEFRAMES tf, const int shift,
    double cur_close = rates[0].close;
    double cur_high  = rates[0].high;
    double cur_low   = rates[0].low;
-   double prev_high = rates[1].high;
    double prev_low  = rates[1].low;
    
    out_cur_price = cur_close;
    out_low       = cur_low;
    
+   double total_range = cur_high - cur_low;
+   if(total_range <= 0) return false;
+   
    double body_top    = MathMax(cur_open, cur_close);
    double body_bottom = MathMin(cur_open, cur_close);
    double body_size   = body_top - body_bottom;
-   if(body_size <= 0) body_size = SymbolInfoDouble(sym, SYMBOL_POINT); // Prevent zero division
    
    double lower_shadow = body_bottom - cur_low;
    double upper_shadow = cur_high - body_top;
    
-   // Syarat 1: Lower shadow >= 3x body
-   if(lower_shadow < 3.0 * body_size) return false;
+   // Syarat 1: Lower shadow >= 55% total range (menolak jebakan body pantulan kuat)
+   if(lower_shadow < 0.55 * total_range) return false;
    
-   // Syarat 2: Upper shadow <= 0.8x body
-   if(upper_shadow > 0.8 * body_size) return false;
+   // Syarat 2: Upper shadow <= 15% total range (kebal terhadap Doji)
+   if(upper_shadow > 0.15 * total_range) return false;
    
-   // Syarat 3: Low candle hammer harus lebih rendah dari low candle sebelumnya (sweep low)
+   // Syarat 3: Jika body bearish (melawan arah Buy), ukuran body maksimal 25% total range
+   if(cur_close < cur_open && body_size > 0.25 * total_range) return false;
+   
+   // Syarat 4: Low candle hammer harus lebih rendah dari low candle sebelumnya (sweep low)
    if(cur_low >= prev_low) return false;
    
    return true;
@@ -2430,26 +2434,30 @@ bool IsStrongShootingStar(const string sym, const ENUM_TIMEFRAMES tf, const int 
    double cur_high  = rates[0].high;
    double cur_low   = rates[0].low;
    double prev_high = rates[1].high;
-   double prev_low  = rates[1].low;
    
    out_cur_price = cur_close;
    out_high      = cur_high;
    
+   double total_range = cur_high - cur_low;
+   if(total_range <= 0) return false;
+   
    double body_top    = MathMax(cur_open, cur_close);
    double body_bottom = MathMin(cur_open, cur_close);
    double body_size   = body_top - body_bottom;
-   if(body_size <= 0) body_size = SymbolInfoDouble(sym, SYMBOL_POINT);
    
    double upper_shadow = cur_high - body_top;
    double lower_shadow = body_bottom - cur_low;
    
-   // Syarat 1: Upper shadow >= 3x body
-   if(upper_shadow < 3.0 * body_size) return false;
+   // Syarat 1: Upper shadow >= 55% total range (menolak jebakan body pantulan kuat)
+   if(upper_shadow < 0.55 * total_range) return false;
    
-   // Syarat 2: Lower shadow <= 0.8x body
-   if(lower_shadow > 0.8 * body_size) return false;
+   // Syarat 2: Lower shadow <= 15% total range (kebal terhadap Doji)
+   if(lower_shadow > 0.15 * total_range) return false;
    
-   // Syarat 3: High candle shooting star harus lebih tinggi dari high candle sebelumnya (sweep high)
+   // Syarat 3: Jika body bullish (melawan arah Sell), ukuran body maksimal 25% total range
+   if(cur_close > cur_open && body_size > 0.25 * total_range) return false;
+   
+   // Syarat 4: High candle shooting star harus lebih tinggi dari high candle sebelumnya (sweep high)
    if(cur_high <= prev_high) return false;
    
    return true;
@@ -2524,16 +2532,17 @@ bool CheckStochHA(const string sym, const ENUM_TIMEFRAMES tf, const int shift, b
    int stoch_handle = GetStochHandle(sym, tf);
    if(stoch_handle == INVALID_HANDLE) return false;
    
-   if(BarsCalculated(stoch_handle) < (shift + 2))
+   if(BarsCalculated(stoch_handle) < (shift + 3))
       return false;
    
    double k_val[];
-   if(CopyBuffer(stoch_handle, 0, 0, shift + 2, k_val) < (shift + 2))
+   if(CopyBuffer(stoch_handle, 0, 0, shift + 3, k_val) < (shift + 3))
       return false;
    
    ArraySetAsSeries(k_val, true);
-   double cur_k  = k_val[shift];
-   double prev_k = k_val[shift + 1];
+   double cur_k   = k_val[shift];
+   double prev_k  = k_val[shift + 1];
+   double prev2_k = k_val[shift + 2];
    
    // 2. Heikin Ashi Calculation
    int bars_needed = 30 + shift;
@@ -2575,41 +2584,43 @@ bool CheckStochHA(const string sym, const ENUM_TIMEFRAMES tf, const int shift, b
    
    if(check_buy)
    {
-      bool stoch_buy = (cur_k < InpStochOS && cur_k > prev_k);
-      bool ha_buy    = (cur_ha_size < prev_ha_size || cur_ha_green);
+      bool stoch_turn = (tf == PERIOD_M1) ? (cur_k > prev_k || cur_k > prev2_k) : (cur_k > prev_k);
+      bool stoch_buy  = (cur_k < InpStochOS && stoch_turn);
+      bool ha_buy     = (cur_ha_size < prev_ha_size || cur_ha_green);
       if(!stoch_buy || !ha_buy) return false;
       
-      // Syarat tambahan MTF: jika sinyal di M5 ke atas, M1 juga wajib oversold
+      // Syarat tambahan MTF: jika sinyal di M5 ke atas, M1 wajib menyentuh oversold (termasuk 2 candle sebelumnya)
       if(tf >= PERIOD_M5)
       {
          int m1_handle = GetStochHandle(sym, PERIOD_M1);
          if(m1_handle == INVALID_HANDLE) return false;
-         if(BarsCalculated(m1_handle) < (shift + 1)) return false;
+         if(BarsCalculated(m1_handle) < (shift + 3)) return false;
          double m1_k[];
-         if(CopyBuffer(m1_handle, 0, 0, shift + 1, m1_k) < (shift + 1)) return false;
+         if(CopyBuffer(m1_handle, 0, 0, shift + 3, m1_k) < (shift + 3)) return false;
          ArraySetAsSeries(m1_k, true);
-         double k_m1 = m1_k[shift];
-         if(k_m1 >= InpStochOS) return false; // M1 wajib oversold (< InpStochOS)
+         bool m1_os = (m1_k[shift] < InpStochOS || m1_k[shift + 1] < InpStochOS || m1_k[shift + 2] < InpStochOS);
+         if(!m1_os) return false;
       }
       return true;
    }
    else
    {
-      bool stoch_sell = (cur_k > InpStochOB && cur_k < prev_k);
+      bool stoch_turn = (tf == PERIOD_M1) ? (cur_k < prev_k || cur_k < prev2_k) : (cur_k < prev_k);
+      bool stoch_sell = (cur_k > InpStochOB && stoch_turn);
       bool ha_sell    = (cur_ha_size < prev_ha_size || cur_ha_red);
       if(!stoch_sell || !ha_sell) return false;
       
-      // Syarat tambahan MTF: jika sinyal di M5 ke atas, M1 juga wajib overbought
+      // Syarat tambahan MTF: jika sinyal di M5 ke atas, M1 wajib menyentuh overbought (termasuk 2 candle sebelumnya)
       if(tf >= PERIOD_M5)
       {
          int m1_handle = GetStochHandle(sym, PERIOD_M1);
          if(m1_handle == INVALID_HANDLE) return false;
-         if(BarsCalculated(m1_handle) < (shift + 1)) return false;
+         if(BarsCalculated(m1_handle) < (shift + 3)) return false;
          double m1_k[];
-         if(CopyBuffer(m1_handle, 0, 0, shift + 1, m1_k) < (shift + 1)) return false;
+         if(CopyBuffer(m1_handle, 0, 0, shift + 3, m1_k) < (shift + 3)) return false;
          ArraySetAsSeries(m1_k, true);
-         double k_m1 = m1_k[shift];
-         if(k_m1 <= InpStochOB) return false; // M1 wajib overbought (> InpStochOB)
+         bool m1_ob = (m1_k[shift] > InpStochOB || m1_k[shift + 1] > InpStochOB || m1_k[shift + 2] > InpStochOB);
+         if(!m1_ob) return false;
       }
       return true;
    }

@@ -1498,10 +1498,11 @@ def check_sl_range_entry_offset_and_stoch_hook():
 
     # 2. CheckStochHA in AutoTrader and TradeManager
     for label, src in [("AutoTrader", src_at), ("TradeManager", src_tm)]:
-        assert "BarsCalculated(stoch_handle) < (shift + 2)" in src, f"{label} missing BarsCalculated check"
-        assert "CopyBuffer(stoch_handle, 0, 0, shift + 2, k_val) < (shift + 2)" in src, f"{label} missing CopyBuffer 0..shift+2"
-        assert "double cur_k  = k_val[shift];" in src, f"{label} missing cur_k = k_val[shift]"
-        assert "double prev_k = k_val[shift + 1];" in src, f"{label} missing prev_k = k_val[shift+1]"
+        assert "BarsCalculated(stoch_handle) < (shift + 3)" in src, f"{label} missing BarsCalculated shift+3 check"
+        assert "CopyBuffer(stoch_handle, 0, 0, shift + 3, k_val) < (shift + 3)" in src, f"{label} missing CopyBuffer 0..shift+3"
+        assert "double cur_k   = k_val[shift];" in src, f"{label} missing cur_k = k_val[shift]"
+        assert "double prev_k  = k_val[shift + 1];" in src, f"{label} missing prev_k = k_val[shift+1]"
+        assert "double prev2_k = k_val[shift + 2];" in src, f"{label} missing prev2_k = k_val[shift+2]"
         # Flexible || preserved
         assert "cur_ha_size < prev_ha_size || cur_ha_green" in src, f"{label} flexible || must be preserved for BUY"
         assert "cur_ha_size < prev_ha_size || cur_ha_red" in src, f"{label} flexible || must be preserved for SELL"
@@ -1532,7 +1533,62 @@ def check_sl_range_entry_offset_and_stoch_hook():
     stoch_buy_hook = (cur_k_rebound < 20.0) and (cur_k_rebound > prev_k_rebound)
     assert stoch_buy_hook, "Stoch BUY MUST trigger when Bar 1 hooks up above Bar 2!"
 
-    print("test_sl_range_entry_offset_and_stoch_hook: OK (SL Range 250pt, BarsCalculated, shift+2 indexing, flexible || kept)")
+    print("test_sl_range_entry_offset_and_stoch_hook: OK (SL Range 250pt, BarsCalculated, shift+3 indexing, flexible || kept)")
+
+
+def check_hammer_ss_range_and_stoch_m1_lookback():
+    """Verify:
+    1. IsStrongHammer and IsStrongShootingStar use total_range proportions (55% rejection wick, 15% opposite wick)
+       and directional body check (<=25% if opposite color, unrestricted if reversal color) in both EAs.
+    2. CheckStochHA M1 signals check cur_k vs prev_k || prev2_k, and MTF M1 check on M5+ checks 0..2 bars back.
+    """
+    src_at = open(SRC).read()
+    src_tm = open(os.path.join(os.path.dirname(os.path.dirname(SRC)), "TradeManagerReversalRadar", "TradeManagerReversalRadar.mq5")).read()
+
+    for label, src in [("AutoTrader", src_at), ("TradeManager", src_tm)]:
+        assert "if(lower_shadow < 0.55 * total_range) return false;" in src, f"{label} Hammer wick check missing"
+        assert "if(upper_shadow > 0.15 * total_range) return false;" in src, f"{label} Hammer upper wick check missing"
+        assert "if(cur_close < cur_open && body_size > 0.25 * total_range) return false;" in src, f"{label} Hammer directional body missing"
+        assert "if(upper_shadow < 0.55 * total_range) return false;" in src, f"{label} ShootingStar wick check missing"
+        assert "if(lower_shadow > 0.15 * total_range) return false;" in src, f"{label} ShootingStar lower wick check missing"
+        assert "if(cur_close > cur_open && body_size > 0.25 * total_range) return false;" in src, f"{label} ShootingStar directional body missing"
+        assert "(tf == PERIOD_M1) ? (cur_k > prev_k || cur_k > prev2_k) : (cur_k > prev_k)" in src, f"{label} M1 BUY 2-bar || missing"
+        assert "(tf == PERIOD_M1) ? (cur_k < prev_k || cur_k < prev2_k) : (cur_k < prev_k)" in src, f"{label} M1 SELL 2-bar || missing"
+        assert "m1_k[shift] < InpStochOS || m1_k[shift + 1] < InpStochOS || m1_k[shift + 2] < InpStochOS" in src, f"{label} MTF M1 OS 3-bar || missing"
+        assert "m1_k[shift] > InpStochOB || m1_k[shift + 1] > InpStochOB || m1_k[shift + 2] > InpStochOB" in src, f"{label} MTF M1 OB 3-bar || missing"
+
+    def py_hammer(o, h, l, c, prev_l):
+        rng = h - l
+        if rng <= 0:
+            return False
+        b_top, b_bot = max(o, c), min(o, c)
+        body = b_top - b_bot
+        lw, uw = b_bot - l, h - b_top
+        if lw < 0.55 * rng or uw > 0.15 * rng:
+            return False
+        if c < o and body > 0.25 * rng:
+            return False
+        return l < prev_l
+
+    # Strong bullish bounce hammer: 15p lower wick, 10p bullish body, 0p upper wick -> 60% wick -> PASS
+    assert py_hammer(1015, 1025, 1000, 1025, 1005) is True
+    # Doji pinbar: tiny body (1p), 20p lower wick, 2p upper wick -> 87% wick, 8.7% upper -> PASS
+    assert py_hammer(1020, 1023, 1000, 1021, 1005) is True
+    # Opposite-color bearish big body: 11p bearish body, 15p lower wick -> body 42% > 25% -> REJECT
+    assert py_hammer(1026, 1026, 1000, 1015, 1005) is False
+    # Flat candle: rng == 0 -> REJECT
+    assert py_hammer(1000, 1000, 1000, 1000, 1005) is False
+
+    # M1 2-bar || lookback: prev2_k=10, prev_k=16, cur_k=14 -> cur_k < prev_k but cur_k > prev2_k -> VALID on M1, INVALID on M5
+    cur_k, prev_k, prev2_k = 14.0, 16.0, 10.0
+    assert (cur_k < 20.0 and (cur_k > prev_k or cur_k > prev2_k)) is True
+    assert (cur_k < 20.0 and (cur_k > prev_k)) is False
+
+    # MTF M1 on M5+: M1 touched OS 2 bars ago (m1_k[2]=18.0, m1_k[1]=22.0, m1_k[0]=25.0) -> VALID
+    m1_k = [25.0, 22.0, 18.0]
+    assert (m1_k[0] < 20.0 or m1_k[1] < 20.0 or m1_k[2] < 20.0) is True
+
+    print("test_hammer_ss_range_and_stoch_m1_lookback: OK (55%/15%/25% range Hammer/SS + M1/MTF 2-candle || lookback)")
 
 
 if __name__ == "__main__":
@@ -1559,7 +1615,8 @@ if __name__ == "__main__":
         check_trademanager_sync_and_unified_columns()
         check_post_extend_triple_defense()
         check_sl_range_entry_offset_and_stoch_hook()
-        print("\nAll 22 MultiRuleAutoTrader and TradeManager unit tests PASSED successfully!")
+        check_hammer_ss_range_and_stoch_m1_lookback()
+        print("\nAll 23 MultiRuleAutoTrader and TradeManager unit tests PASSED successfully!")
     except Exception as exc:  # noqa: BLE001 - a test, any failure is a failure
         print("test_autotrader: FAILED -> %s" % exc)
         sys.exit(1)
