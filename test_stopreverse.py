@@ -150,6 +150,13 @@ def check_stop_reverse_martingale_and_notifs(src: str):
         "Missing Anti-Pingpong Safety Guards"
     assert "int FindRuleIndexById(" in src and "g_next_rule_id" in src, "Missing immutable rule_id isolation"
 
+    # Manual PAUSED -> ACTIVE reset on individual rule (NOT on master switch)
+    stat_blk = src[src.index('if(StringFind(btn, "BTN_ROW_STAT_") == 0)'):src.index('if(StringFind(btn, "BTN_ROW_EDIT_") == 0)')]
+    assert "CancelCyclePendingOrders(idx);" in stat_blk and "ResetRuleCycle(idx);" in stat_blk, \
+        "Manual PAUSED->ACTIVE must clear pending stops and reset Martingale cycle"
+    master_blk = src[src.index('if(btn == "BTN_TOGGLE_MASTER")'):src.index('if(btn == "BTN_NOTIF_OPEN")')]
+    assert "ResetRuleCycle" not in master_blk, "Master ALL PAUSED/ACTIVE must NOT reset rule cycles"
+
     # Point 8: Combined Tick Orderflow Filter
     tick_blk = src[src.index("bool CheckRealtimeOrderflowBurst("):src.index("double NormalizeLotSize(")]
     assert "MarketBookGet" in tick_blk and "CopyTicksRange" in tick_blk

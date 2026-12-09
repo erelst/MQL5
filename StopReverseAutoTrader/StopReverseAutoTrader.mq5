@@ -3635,9 +3635,14 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
          g_rules[idx].active = !g_rules[idx].active;
          if(g_rules[idx].active)
          {
+            // Manual PAUSED -> ACTIVE: clear rule's pending stops and reset Martingale cycle back to W0 (1x risk)
+            CancelCyclePendingOrders(idx);
+            ResetRuleCycle(idx);
             g_rules[idx].orders_opened_count     = 0;
             g_rules[idx].max_loss_cooldown_until = 0;
             ArmRuleStartGuard(g_rules[idx]);
+            PrintFormat("[MANUAL RESET] Rule #%d %s re-activated -> pending stops cleared & cycle reset to W0 L:0/%d",
+                        idx + 1, g_rules[idx].symbol, g_rules[idx].max_loss);
          }
          SaveStateToFile();
          UpdateDashboardUI();
