@@ -54,6 +54,19 @@ enum ENUM_TP_MODE
    TP_MODE_TARGET = 1  // Exact Price Target (Fixed Level / Resistance / Support)
 };
 
+enum ENUM_START_GUARD_MODE
+{
+   START_GUARD_TIMER = 0, // Countdown Timer (MM:SS fixed, default 01:00)
+   START_GUARD_WIB   = 1  // Schedule Clock (HH:MM:SS WIB / UTC+7)
+};
+
+enum ENUM_PARTIAL_MODE
+{
+   PARTIAL_MONEY      = 0, // Money in Account Currency (Default, 50)
+   PARTIAL_REWARD_PCT = 1, // %Reward (% of volume lot)
+   PARTIAL_FIXED_LOT  = 2  // Fixed Lot size
+};
+
 enum ENUM_RULE_SORT_COL
 {
    RULE_SORT_NO,
@@ -109,7 +122,26 @@ struct AutoTraderRule
    bool                 sig_stoch_ha;      // Stochastic + Heikin Ashi Reversal
    ENUM_SIGNAL_MODE     signal_mode;       // ANY (OR) vs COMBO (AND)
    bool                 allow_m1_fallback; // M1 signal fallback for M5 rules (default true)
+   // V11: Start Guard & Partial Close Configuration
+   ENUM_START_GUARD_MODE start_guard_mode; // START_GUARD_TIMER (default) vs START_GUARD_WIB
+   int                  start_guard_hour;  // WIB hour (0..23)
+   int                  start_guard_min;   // Timer minutes (>=0) or WIB minutes (0..59)
+   int                  start_guard_sec;   // Seconds (0..59)
+   bool                 enable_partial;    // Enable Partial Close
+   ENUM_PARTIAL_MODE    partial_mode;      // PARTIAL_MONEY / PARTIAL_REWARD_PCT / PARTIAL_FIXED_LOT
+   double               partial_value;     // Partial target value (default 50.0)
    // Runtime State (RAM only - not in .bin)
+   datetime             rule_armed_gmt;    // Target UTC time when Timer expires (0 = ready)
+   bool                 was_entry_blocked; // Tracks blocked->ready transition for realtime reset
+   bool                 buy_loss_lock;     // Continuation OFF: true if last BUY cycle closed at net loss
+   double               buy_last_loss_sl;  // SL of last losing BUY cycle (next BUY must be Ask < this)
+   bool                 sell_loss_lock;    // Continuation OFF: true if last SELL cycle closed at net loss
+   double               sell_last_loss_sl; // SL of last losing SELL cycle (next SELL must be Bid > this)
+   bool                 seq_cycle_active;  // Tracks active sequential cycle for Multi-TP net profit eval
+   ENUM_POSITION_TYPE   seq_cycle_dir;     // Direction of active sequential cycle
+   double               seq_cycle_sl;      // SL reference of active sequential cycle
+   ulong                seq_cycle_tickets[16]; // Position tickets belonging to active sequential cycle
+   int                  seq_cycle_ticket_cnt;
    datetime             bull_bound_entered_time; // When price was inside bull bound
    datetime             bear_bound_entered_time; // When price was inside bear bound
    datetime             bull_bound_exit_time;    // When price left bull bound (starts 1.5x TF grace)
@@ -125,6 +157,14 @@ struct SPositionTracking
    ulong    ticket;
    string   symbol;
    ENUM_TIMEFRAMES timeframe;
+   ulong    cycle_id;          // Groups positions opened together (Multi-TP / Entry Mult)
+   bool     enable_trail;      // Whether Auto Trail SL/TP runs for this position
+   bool     enable_partial;    // Whether Partial Close runs for this position
+   ENUM_PARTIAL_MODE partial_mode; // Money / %Reward / Fixed Lot
+   double   partial_value;     // Partial close target value
+   bool     partial_done;      // Guard: partial close runs at most once per cycle
+   double   initial_volume;    // Opening lot size snapshot
+   double   initial_risk_money;// Estimated initial risk in account currency (for 1R trigger)
    double   initial_atr100;
    double   initial_tp_dist;
    double   prev_tp_level;
@@ -157,6 +197,10 @@ input int                  InpMultiTP          = 2;              // Default Mult
 input bool                 InpContinuationMode = false;          // Default Continuation Mode (false = Sequential, true = Continuation)
 input int                  InpDelayTFPct       = 30;             // Default Entry Delay (% TF Progress, 0..99)
 input bool                 InpDelayIsTfClose   = false;          // Default Entry Delay Mode (false = % TF Progress, true = TF Close)
+input ENUM_START_GUARD_MODE InpStartGuardMode  = START_GUARD_TIMER; // Default Start Guard Mode (Timer vs WIB Clock)
+input int                  InpStartGuardHour   = 0;              // Default Start Guard Hour (WIB 0..23)
+input int                  InpStartGuardMin    = 1;              // Default Start Guard Minutes (Timer: 1m)
+input int                  InpStartGuardSec    = 0;              // Default Start Guard Seconds (0..59)
 input int                  InpSlippage         = 10;             // Max Slippage (Points)
 input ulong                InpMagicNumber      = 882201;         // Magic Number
 
@@ -202,6 +246,9 @@ input ENUM_LOT_MODE        InpLotMode          = LOT_RISK_PCT;   // Default Lot 
 input double               InpFixedLot         = 0.01;           // Default Fixed Lot Size
 input double               InpRiskPercent      = 1.0;            // Default Risk Percent (% Balance)
 input double               InpRiskMoney        = 30.0;           // Default Risk Amount in Account Currency
+input bool                 InpEnablePartial    = true;           // Default Enable Partial Close
+input ENUM_PARTIAL_MODE    InpPartialMode      = PARTIAL_MONEY;  // Default Partial Close Mode
+input double               InpPartialValue     = 50.0;           // Default Partial Close Value (50 Money / %Reward / Fixed Lot)
 
 input group "=== ATR & BODY SETTINGS ==="
 input ENUM_TIMEFRAMES      InpTimeframe        = PERIOD_M5;      // Default Timeframe (5 = M5)
@@ -264,6 +311,14 @@ int                  g_form_multi_tp   = 2;     // Default Multi TP = 2
 bool                 g_form_continuation= false; // Default Continuation = OFF
 int                  g_form_delay_pct   = 30; // % TF progress delay (0..99)
 bool                 g_form_delay_close = false;
+ENUM_START_GUARD_MODE g_form_sg_mode    = START_GUARD_TIMER;
+int                  g_form_sg_hour     = 0;
+int                  g_form_sg_min      = 1;
+int                  g_form_sg_sec      = 0;
+bool                 g_form_partial_on  = true;
+ENUM_PARTIAL_MODE    g_form_partial_mode= PARTIAL_MONEY;
+double               g_form_partial_val = 50.0;
+ulong                g_next_cycle_id    = 1;
 bool                 g_form_sig_eng     = true;
 bool                 g_form_sig_hmr     = true;
 bool                 g_form_sig_stoch   = true;
@@ -293,12 +348,23 @@ int  CompareRules(int a, int b);
 void SaveStateToFile();
 void LoadStateFromFile();
 void ProcessAutoTrailSLTP();
+void ProcessPartialClose();
+void NormalizeTimerMinSec(int &min_val, int &sec_val);
+void NormalizeWibClockHMS(int &hour_val, int &min_val, int &sec_val);
+void ArmRuleStartGuard(AutoTraderRule &rule);
+bool IsRuleStartGuardReady(const AutoTraderRule &rule);
+bool AreAllOpenPositionsAtBE(const string sym);
+void ResetRuleRealtimeState(const int r, const ENUM_TIMEFRAMES &cand_tf[], const int cand_total);
+void EvaluateClosedSeqCycle(const int r);
+bool HasPositionPartialCloseHistory(const ulong pos_id);
+double ComputeMoneyForPriceDist(const string sym, const double price_dist, const double volume);
 string GetPositionTierTag(ulong ticket, string sym, ulong magic, ENUM_POSITION_TYPE ptype, double cur_tp);
 string GetShortSignalCode(string sig_name);
 string FormatEntryBrokerComment(int rule_no, string sig_code, int tier_idx, int total_tiers, ENUM_SL_MODE sl_mode, double sl_pips, ENUM_TP_MODE tp_mode, double tp_ratio, double tp_pips);
 double GetMaxAffordableLot(const string sym, const ENUM_ORDER_TYPE order_type, const double price, const double requested_lot);
+void ScaleMultiOrderLotsForMargin(const string sym, const ENUM_ORDER_TYPE order_type, const double price, double &plan_lot[], const int &plan_ent[], const int plan_cnt);
 string FormatEntryNotificationMsg(string ptype_str, string sym, ENUM_TIMEFRAMES tf, int rule_no, string sig_code, int tier_idx, int total_tiers, ulong tkt, double lot, double entry_p, double sl_p, double sl_pips, ENUM_SL_MODE sl_mode, double tp_p, double tp_pips, ENUM_TP_MODE tp_mode, double tp_ratio, datetime bar_time, double orig_lot = 0.0);
-void RegisterPositionTracking(ulong ticket, string sym, ENUM_TIMEFRAMES tf, double atr100, double open_p, double tp_p, double trail_dist, double atr_mult, double be_rem_dist_pct, double ext_rem_dist_pct, ENUM_TRAIL_BE_MODE be_mode = TRAIL_BE_PROXIMITY, double be_profit_mult = 1.5);
+void RegisterPositionTracking(ulong ticket, string sym, ENUM_TIMEFRAMES tf, double atr100, double open_p, double tp_p, double trail_dist, double atr_mult, double be_rem_dist_pct, double ext_rem_dist_pct, ENUM_TRAIL_BE_MODE be_mode = TRAIL_BE_PROXIMITY, double be_profit_mult = 1.5, ulong cycle_id = 0, bool enable_trail = true, bool enable_partial = false, ENUM_PARTIAL_MODE partial_mode = PARTIAL_MONEY, double partial_value = 50.0);
 ulong ResolvePositionTicket(ulong order_ticket, ulong deal_ticket, string sym);
 void AdoptOpenEAPositions();
 string FindExactOrMarketWatchSymbol(string input_sym);
@@ -1073,7 +1139,64 @@ double CalculateLotSize(const string sym, ENUM_LOT_MODE mode, double lot_val, do
 }
 
 //+------------------------------------------------------------------+
-//| GET MAXIMUM AFFORDABLE LOT SIZE BASED ON FREE MARGIN             |
+//| RESOLVE BROKER SYMBOL FILLING MODE FOR ORDERCHECK                |
+//+------------------------------------------------------------------+
+ENUM_ORDER_TYPE_FILLING ResolveSymbolFillingMode(const string sym)
+{
+   long filling = SymbolInfoInteger(sym, SYMBOL_FILLING_MODE);
+   if((filling & SYMBOL_FILLING_FOK) != 0) return ORDER_FILLING_FOK;
+   if((filling & SYMBOL_FILLING_IOC) != 0) return ORDER_FILLING_IOC;
+   return ORDER_FILLING_RETURN;
+}
+
+//+------------------------------------------------------------------+
+//| CHECK CURRENT TOTAL VOLUME EXPOSURE ON SYMBOL (FOR VOLUME LIMIT) |
+//+------------------------------------------------------------------+
+double GetSymbolOpenExposureVolume(const string sym)
+{
+   double vol = 0.0;
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      if(m_position.SelectByIndex(i) && m_position.Symbol() == sym)
+         vol += m_position.Volume();
+   }
+   for(int j = OrdersTotal() - 1; j >= 0; j--)
+   {
+      ulong ot = OrderGetTicket(j);
+      if(ot > 0 && OrderGetString(ORDER_SYMBOL) == sym)
+         vol += OrderGetDouble(ORDER_VOLUME_CURRENT);
+   }
+   return vol;
+}
+
+//+------------------------------------------------------------------+
+//| VERIFY VOLUME WITH BROKER ORDERCHECK (MARGIN & VOLUME LIMITS)    |
+//+------------------------------------------------------------------+
+bool IsOrderVolumeCheckOK(const string sym, const ENUM_ORDER_TYPE order_type, const double price, const double volume, const double min_free_cushion)
+{
+   MqlTradeRequest req;
+   MqlTradeCheckResult res;
+   ZeroMemory(req);
+   ZeroMemory(res);
+   req.action       = TRADE_ACTION_DEAL;
+   req.symbol       = sym;
+   req.volume       = volume;
+   req.type         = order_type;
+   req.price        = price;
+   req.deviation    = InpSlippage;
+   req.magic        = InpMagicNumber;
+   req.type_filling = ResolveSymbolFillingMode(sym);
+   if(!OrderCheck(req, res))
+      return false;
+   if(res.retcode != 0 && res.retcode != TRADE_RETCODE_DONE)
+      return false;
+   if(res.margin_free < min_free_cushion)
+      return false;
+   return true;
+}
+
+//+------------------------------------------------------------------+
+//| GET MAXIMUM AFFORDABLE LOT SIZE BASED ON FREE MARGIN & LIMITS    |
 //+------------------------------------------------------------------+
 double GetMaxAffordableLot(const string sym, const ENUM_ORDER_TYPE order_type, const double price, const double requested_lot)
 {
@@ -1083,46 +1206,363 @@ double GetMaxAffordableLot(const string sym, const ENUM_ORDER_TYPE order_type, c
    if(min_lot <= 0)  min_lot  = 0.01;
    if(lot_step <= 0) lot_step = 0.01;
    
-   double norm_req = NormalizeLotSize(sym, requested_lot);
+   double capped_req = requested_lot;
+   double vol_limit = SymbolInfoDouble(sym, SYMBOL_VOLUME_LIMIT);
+   if(vol_limit > 0.0)
+   {
+      double remaining_limit = vol_limit - GetSymbolOpenExposureVolume(sym);
+      if(remaining_limit < capped_req) capped_req = remaining_limit;
+   }
+   double norm_req = NormalizeLotSize(sym, capped_req);
    if(norm_req <= min_lot) return min_lot;
    
    double free_margin = AccountInfoDouble(ACCOUNT_MARGIN_FREE);
    if(free_margin <= 0.0) return min_lot;
    
-   // Safety cushion of 5% to absorb micro spread/price slippage
+   // Safety cushion of 5% for fast-path; tight 2% cushion when clamping via OrderCheck binary search
    double usable_margin = free_margin * 0.95;
+   double tight_cushion = free_margin * 0.02;
    
    double req_margin = 0.0;
+   double candidate_hi = norm_req;
    if(OrderCalcMargin(order_type, sym, norm_req, price, req_margin) && req_margin > 0.0)
    {
-      if(req_margin <= usable_margin)
-         return norm_req; // Fully affordable within usable free margin
+      if(req_margin <= usable_margin && IsOrderVolumeCheckOK(sym, order_type, price, norm_req, tight_cushion))
+         return norm_req; // Fully affordable and verified by broker OrderCheck
       
-      // Proportionally calculate maximum affordable lot
+      // Estimate proportional upper bound, then verify & maximize via OrderCheck binary search
       double margin_per_lot = req_margin / norm_req;
       if(margin_per_lot > 0.0)
       {
-         double max_afford = usable_margin / margin_per_lot;
-         double clamped_lot = NormalizeLotSize(sym, max_afford);
-         if(clamped_lot < min_lot) clamped_lot = min_lot;
-         if(max_lot > 0 && clamped_lot > max_lot) clamped_lot = max_lot;
-         return clamped_lot;
+         double max_afford = (free_margin * 0.98) / margin_per_lot;
+         double est_lot = NormalizeLotSize(sym, max_afford);
+         if(est_lot < norm_req) candidate_hi = MathMax(min_lot, est_lot);
       }
    }
    
-   // Fallback check using min_lot margin
-   double min_margin = 0.0;
-   if(OrderCalcMargin(order_type, sym, min_lot, price, min_margin) && min_margin > 0.0)
+   // Verify candidate_hi directly first
+   if(IsOrderVolumeCheckOK(sym, order_type, price, candidate_hi, tight_cushion))
+      return candidate_hi;
+   
+   // Binary search over discrete volume steps [min_lot, candidate_hi] using local OrderCheck
+   long lo_steps = (long)MathRound(min_lot / lot_step);
+   long hi_steps = (long)MathRound(candidate_hi / lot_step);
+   if(lo_steps < 1) lo_steps = 1;
+   if(hi_steps < lo_steps) hi_steps = lo_steps;
+   long best_steps = lo_steps;
+   
+   // First check if min_lot itself is affordable
+   if(!IsOrderVolumeCheckOK(sym, order_type, price, min_lot, 0.0))
+      return min_lot;
+   
+   while(lo_steps <= hi_steps)
    {
-      double margin_per_lot = min_margin / min_lot;
-      double max_afford = usable_margin / margin_per_lot;
-      double clamped_lot = NormalizeLotSize(sym, max_afford);
-      if(clamped_lot < min_lot) clamped_lot = min_lot;
-      if(clamped_lot > norm_req) clamped_lot = norm_req;
-      return clamped_lot;
+      long mid_steps = lo_steps + (hi_steps - lo_steps) / 2;
+      double test_lot = NormalizeLotSize(sym, (double)mid_steps * lot_step);
+      if(IsOrderVolumeCheckOK(sym, order_type, price, test_lot, tight_cushion))
+      {
+         best_steps = mid_steps;
+         lo_steps = mid_steps + 1;
+      }
+      else
+      {
+         hi_steps = mid_steps - 1;
+      }
    }
    
-   return norm_req;
+   double best_lot = NormalizeLotSize(sym, (double)best_steps * lot_step);
+   if(best_lot < min_lot) best_lot = min_lot;
+   if(max_lot > 0 && best_lot > max_lot) best_lot = max_lot;
+   if(best_lot > norm_req) best_lot = norm_req;
+   return best_lot;
+}
+
+//+------------------------------------------------------------------+
+//| ALLOCATE MAX AFFORDABLE MARGIN PROPORTIONALLY FOR MULTI-ORDER    |
+//+------------------------------------------------------------------+
+void ScaleMultiOrderLotsForMargin(const string sym, const ENUM_ORDER_TYPE order_type, const double price,
+                                  double &plan_lot[], const int &plan_ent[], const int plan_cnt)
+{
+   int total_orders = 0;
+   double total_req_vol = 0.0;
+   for(int p = 0; p < plan_cnt; p++)
+   {
+      total_orders  += plan_ent[p];
+      total_req_vol += NormalizeLotSize(sym, plan_lot[p]) * (double)plan_ent[p];
+   }
+   if(total_orders <= 1 || total_req_vol <= 0.0) return;
+   
+   double min_lot  = SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN);
+   double lot_step = SymbolInfoDouble(sym, SYMBOL_VOLUME_STEP);
+   if(min_lot <= 0)  min_lot  = 0.01;
+   if(lot_step <= 0) lot_step = 0.01;
+   
+   double free_margin = AccountInfoDouble(ACCOUNT_MARGIN_FREE);
+   if(free_margin <= 0.0) return;
+   double usable_total_margin = free_margin * 0.96;
+   
+   double total_req_margin = 0.0;
+   if(!OrderCalcMargin(order_type, sym, total_req_vol, price, total_req_margin) || total_req_margin <= 0.0)
+      return;
+   
+   // Check broker volume limit across the combined multi-order bundle
+   double vol_limit = SymbolInfoDouble(sym, SYMBOL_VOLUME_LIMIT);
+   double max_allowed_vol = total_req_vol;
+   if(vol_limit > 0.0)
+   {
+      double rem_lim = vol_limit - GetSymbolOpenExposureVolume(sym);
+      if(rem_lim < max_allowed_vol) max_allowed_vol = MathMax(min_lot, rem_lim);
+   }
+   if(total_req_margin > usable_total_margin)
+   {
+      double margin_per_lot = total_req_margin / total_req_vol;
+      double afford_vol = usable_total_margin / margin_per_lot;
+      if(afford_vol < max_allowed_vol) max_allowed_vol = afford_vol;
+   }
+   
+   if(max_allowed_vol >= total_req_vol - (lot_step * 0.5)) return; // Full bundle fits cleanly
+   
+   double scale = max_allowed_vol / total_req_vol;
+   for(int p = 0; p < plan_cnt; p++)
+   {
+      double scaled = MathFloor((plan_lot[p] * scale) / lot_step) * lot_step;
+      if(scaled < min_lot) scaled = min_lot;
+      plan_lot[p] = NormalizeLotSize(sym, scaled);
+   }
+}
+
+//+------------------------------------------------------------------+
+//| START GUARD TIME NORMALIZATION & READINESS (TIMER vs WIB CLOCK)  |
+//+------------------------------------------------------------------+
+void NormalizeTimerMinSec(int &min_val, int &sec_val)
+{
+   if(min_val < 0) min_val = 0;
+   if(sec_val < 0) sec_val = 0;
+   if(sec_val >= 60)
+   {
+      min_val += sec_val / 60;
+      sec_val  = sec_val % 60;
+   }
+   if(min_val > 9999) min_val = 9999;
+}
+
+void NormalizeWibClockHMS(int &hour_val, int &min_val, int &sec_val)
+{
+   if(hour_val < 0) hour_val = 0;
+   if(min_val < 0)  min_val  = 0;
+   if(sec_val < 0)  sec_val  = 0;
+   if(sec_val >= 60)
+   {
+      min_val += sec_val / 60;
+      sec_val  = sec_val % 60;
+   }
+   if(min_val >= 60)
+   {
+      hour_val += min_val / 60;
+      min_val   = min_val % 60;
+   }
+   if(hour_val >= 24)
+   {
+      hour_val = hour_val % 24;
+   }
+}
+
+void ArmRuleStartGuard(AutoTraderRule &rule)
+{
+   if(rule.start_guard_mode == START_GUARD_TIMER)
+   {
+      NormalizeTimerMinSec(rule.start_guard_min, rule.start_guard_sec);
+      int total_sec = (rule.start_guard_min * 60) + rule.start_guard_sec;
+      rule.rule_armed_gmt = (total_sec > 0) ? (TimeGMT() + total_sec) : 0;
+   }
+   else
+   {
+      NormalizeWibClockHMS(rule.start_guard_hour, rule.start_guard_min, rule.start_guard_sec);
+      rule.rule_armed_gmt = 0;
+   }
+}
+
+bool IsRuleStartGuardReady(const AutoTraderRule &rule)
+{
+   datetime now_gmt = TimeGMT();
+   if(rule.start_guard_mode == START_GUARD_TIMER)
+   {
+      if(rule.rule_armed_gmt <= 0) return true;
+      return (now_gmt >= rule.rule_armed_gmt);
+   }
+   // START_GUARD_WIB: UTC+7; if target HH:MM:SS already passed today, allow entry immediately
+   datetime now_wib = now_gmt + (7 * 3600);
+   MqlDateTime dt;
+   TimeToStruct(now_wib, dt);
+   int now_sec = (dt.hour * 3600) + (dt.min * 60) + dt.sec;
+   int tgt_sec = (rule.start_guard_hour * 3600) + (rule.start_guard_min * 60) + rule.start_guard_sec;
+   return (now_sec >= tgt_sec);
+}
+
+//+------------------------------------------------------------------+
+//| STRICT BREAK-EVEN CHECK FOR CONTINUATION ON (SAME SYMBOL)        |
+//+------------------------------------------------------------------+
+bool AreAllOpenPositionsAtBE(const string sym)
+{
+   double pt = SymbolInfoDouble(sym, SYMBOL_POINT);
+   if(pt <= 0) pt = _Point;
+   if(pt <= 0) pt = 0.00001;
+   double eps = pt * 0.5;
+   
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      if(!m_position.SelectByIndex(i)) continue;
+      if(m_position.Symbol() != sym || m_position.Magic() != InpMagicNumber) continue;
+      
+      double open_p = m_position.PriceOpen();
+      double cur_sl = m_position.StopLoss();
+      ENUM_POSITION_TYPE ptype = m_position.PositionType();
+      
+      if(cur_sl <= 0.0) return false;
+      if(ptype == POSITION_TYPE_BUY  && cur_sl < (open_p - eps)) return false;
+      if(ptype == POSITION_TYPE_SELL && cur_sl > (open_p + eps)) return false;
+   }
+   return true;
+}
+
+//+------------------------------------------------------------------+
+//| CLEAN-SLATE REALTIME RESET WHEN RULE IS BLOCKED OR TRANSITIONS   |
+//+------------------------------------------------------------------+
+void ResetRuleRealtimeState(const int r, const ENUM_TIMEFRAMES &cand_tf[], const int cand_total)
+{
+   g_rules[r].bull_bound_entered_time = 0;
+   g_rules[r].bear_bound_entered_time = 0;
+   g_rules[r].bull_bound_exit_time    = 0;
+   g_rules[r].bear_bound_exit_time    = 0;
+   for(int c = 0; c < cand_total && c < 2; c++)
+   {
+      datetime bar_t = (datetime)SeriesInfoInteger(g_rules[r].symbol, cand_tf[c], SERIES_LASTBAR_DATE);
+      if(bar_t > 0)
+      {
+         g_rules[r].bull_last_checked_bar[c] = bar_t;
+         g_rules[r].bear_last_checked_bar[c] = bar_t;
+      }
+   }
+}
+
+//+------------------------------------------------------------------+
+//| EVALUATE COMPLETED SEQUENTIAL CYCLE (MULTI-TP NET PROFIT)        |
+//| Updates per-direction post-loss SL lock (BUY / SELL independent) |
+//+------------------------------------------------------------------+
+void EvaluateClosedSeqCycle(const int r)
+{
+   if(!g_rules[r].seq_cycle_active || g_rules[r].seq_cycle_ticket_cnt <= 0)
+      return;
+   
+   bool any_still_open = false;
+   for(int k = 0; k < g_rules[r].seq_cycle_ticket_cnt; k++)
+   {
+      ulong tkt = g_rules[r].seq_cycle_tickets[k];
+      if(tkt == 0) continue;
+      if(PositionSelectByTicket(tkt))
+      {
+         any_still_open = true;
+         double live_sl = PositionGetDouble(POSITION_SL);
+         if(live_sl > 0.0)
+            g_rules[r].seq_cycle_sl = live_sl;
+      }
+   }
+   if(any_still_open) return; // Wait until entire cycle (all Multi-TP tiers) is closed
+   
+   double total_net_profit = 0.0;
+   double last_close_price = 0.0;
+   double final_sl = g_rules[r].seq_cycle_sl;
+   
+   for(int k = 0; k < g_rules[r].seq_cycle_ticket_cnt; k++)
+   {
+      ulong pos_id = g_rules[r].seq_cycle_tickets[k];
+      if(pos_id == 0) continue;
+      if(HistorySelectByPosition(pos_id))
+      {
+         int deals = HistoryDealsTotal();
+         for(int d = 0; d < deals; d++)
+         {
+            ulong dtkt = HistoryDealGetTicket(d);
+            if(dtkt == 0) continue;
+            total_net_profit += HistoryDealGetDouble(dtkt, DEAL_PROFIT)
+                              + HistoryDealGetDouble(dtkt, DEAL_SWAP)
+                              + HistoryDealGetDouble(dtkt, DEAL_COMMISSION);
+            long entry_type = HistoryDealGetInteger(dtkt, DEAL_ENTRY);
+            if(entry_type == DEAL_ENTRY_OUT || entry_type == DEAL_ENTRY_INOUT || entry_type == DEAL_ENTRY_OUT_BY)
+            {
+               double d_sl = HistoryDealGetDouble(dtkt, DEAL_SL);
+               if(d_sl > 0.0) final_sl = d_sl;
+               last_close_price = HistoryDealGetDouble(dtkt, DEAL_PRICE);
+            }
+         }
+      }
+   }
+   
+   double ref_sl = (final_sl > 0.0) ? final_sl : last_close_price;
+   if(total_net_profit < 0.0 && ref_sl > 0.0)
+   {
+      if(g_rules[r].seq_cycle_dir == POSITION_TYPE_BUY)
+      {
+         g_rules[r].buy_loss_lock    = true;
+         g_rules[r].buy_last_loss_sl = ref_sl;
+         PrintFormat("[POST-LOSS LOCK] Rule #%d %s BUY cycle closed at loss (%.2f). Next BUY must be Ask < %.5f (fixed, no 1.5x TF grace).",
+                     r + 1, g_rules[r].symbol, total_net_profit, ref_sl);
+      }
+      else
+      {
+         g_rules[r].sell_loss_lock    = true;
+         g_rules[r].sell_last_loss_sl = ref_sl;
+         PrintFormat("[POST-LOSS LOCK] Rule #%d %s SELL cycle closed at loss (%.2f). Next SELL must be Bid > %.5f (fixed, no 1.5x TF grace).",
+                     r + 1, g_rules[r].symbol, total_net_profit, ref_sl);
+      }
+   }
+   else if(total_net_profit > 0.0)
+   {
+      if(g_rules[r].seq_cycle_dir == POSITION_TYPE_BUY && g_rules[r].buy_loss_lock)
+      {
+         g_rules[r].buy_loss_lock    = false;
+         g_rules[r].buy_last_loss_sl = 0.0;
+         PrintFormat("[POST-LOSS RESET] Rule #%d %s BUY cycle closed in profit (+%.2f). BUY entry conditions restored to normal.",
+                     r + 1, g_rules[r].symbol, total_net_profit);
+      }
+      else if(g_rules[r].seq_cycle_dir == POSITION_TYPE_SELL && g_rules[r].sell_loss_lock)
+      {
+         g_rules[r].sell_loss_lock    = false;
+         g_rules[r].sell_last_loss_sl = 0.0;
+         PrintFormat("[POST-LOSS RESET] Rule #%d %s SELL cycle closed in profit (+%.2f). SELL entry conditions restored to normal.",
+                     r + 1, g_rules[r].symbol, total_net_profit);
+      }
+   }
+   
+   g_rules[r].seq_cycle_active     = false;
+   g_rules[r].seq_cycle_ticket_cnt = 0;
+}
+
+//+------------------------------------------------------------------+
+//| HELPERS FOR PARTIAL CLOSE MONEY/RISK & RE-ATTACH SAFETY          |
+//+------------------------------------------------------------------+
+double ComputeMoneyForPriceDist(const string sym, const double price_dist, const double volume)
+{
+   if(price_dist <= 0.0 || volume <= 0.0) return 0.0;
+   double tick_size  = SymbolInfoDouble(sym, SYMBOL_TRADE_TICK_SIZE);
+   double tick_value = SymbolInfoDouble(sym, SYMBOL_TRADE_TICK_VALUE);
+   if(tick_size <= 0.0 || tick_value <= 0.0) return 0.0;
+   return (price_dist / tick_size) * tick_value * volume;
+}
+
+bool HasPositionPartialCloseHistory(const ulong pos_id)
+{
+   if(pos_id == 0 || !HistorySelectByPosition(pos_id)) return false;
+   int deals = HistoryDealsTotal();
+   for(int d = 0; d < deals; d++)
+   {
+      ulong dtkt = HistoryDealGetTicket(d);
+      if(dtkt == 0) continue;
+      long entry_type = HistoryDealGetInteger(dtkt, DEAL_ENTRY);
+      if(entry_type == DEAL_ENTRY_OUT || entry_type == DEAL_ENTRY_INOUT)
+         return true; // Position already has an outgoing partial-close deal
+   }
+   return false;
 }
 
 //+------------------------------------------------------------------+
@@ -1245,7 +1685,7 @@ void AdoptOpenEAPositions()
       ENUM_POSITION_TYPE ptype = m_position.PositionType();
       double open_p = m_position.PriceOpen();
       double tp_p   = m_position.TakeProfit();
-      if(tp_p <= 0) continue; // Butuh target TP awal
+      datetime open_t = (datetime)m_position.Time();
       
       // Cek apakah tiket posisi ini sudah aktif dalam tracking list
       bool already_tracked = false;
@@ -1268,7 +1708,10 @@ void AdoptOpenEAPositions()
       double ext_rem_pct= InpTrailExtRemDistPct;
       ENUM_TRAIL_BE_MODE be_mode = InpTrailBEMode;
       double be_profit_mult      = InpTrailBEProfitMult;
-      bool trail_enabled = true;
+      bool trail_enabled         = true;
+      bool partial_enabled       = InpEnablePartial;
+      ENUM_PARTIAL_MODE p_mode   = InpPartialMode;
+      double p_val               = InpPartialValue;
       
       bool found_rule = false;
       for(int r = 0; r < total_rules; r++)
@@ -1279,15 +1722,18 @@ void AdoptOpenEAPositions()
             if((ptype == POSITION_TYPE_BUY  && (g_rules[r].direction == TRADE_DIR_BUY  || g_rules[r].direction == TRADE_DIR_BOTH)) ||
                (ptype == POSITION_TYPE_SELL && (g_rules[r].direction == TRADE_DIR_SELL || g_rules[r].direction == TRADE_DIR_BOTH)))
             {
-               adopted_tf    = g_rules[r].timeframe;
-               trail_dist    = g_rules[r].trail_max_dist;
-               atr_mult      = g_rules[r].atr_multiplier;
-               be_mode       = g_rules[r].be_mode;
-               be_profit_mult= (g_rules[r].trail_be_profit_mult > 0) ? g_rules[r].trail_be_profit_mult : InpTrailBEProfitMult;
-               be_rem_pct    = g_rules[r].trail_be_rem_dist_pct;
-               ext_rem_pct   = g_rules[r].trail_ext_rem_dist_pct;
-               trail_enabled = g_rules[r].enable_trail;
-               found_rule    = true;
+               adopted_tf      = g_rules[r].timeframe;
+               trail_dist      = g_rules[r].trail_max_dist;
+               atr_mult        = g_rules[r].atr_multiplier;
+               be_mode         = g_rules[r].be_mode;
+               be_profit_mult  = (g_rules[r].trail_be_profit_mult > 0) ? g_rules[r].trail_be_profit_mult : InpTrailBEProfitMult;
+               be_rem_pct      = g_rules[r].trail_be_rem_dist_pct;
+               ext_rem_pct     = g_rules[r].trail_ext_rem_dist_pct;
+               trail_enabled   = g_rules[r].enable_trail;
+               partial_enabled = g_rules[r].enable_partial;
+               p_mode          = g_rules[r].partial_mode;
+               p_val           = g_rules[r].partial_value;
+               found_rule      = true;
                break;
             }
          }
@@ -1296,23 +1742,46 @@ void AdoptOpenEAPositions()
       if(!found_rule)
       {
          // Jika rule spesifik dihapus tapi posisinya masih open, pakai default trail rule
-         trail_enabled = true;
-         adopted_tf    = _Period;
+         trail_enabled   = true;
+         partial_enabled = InpEnablePartial;
+         adopted_tf      = _Period;
       }
       
-      if(!trail_enabled) continue;
+      if(!trail_enabled && !partial_enabled) continue;
+      
+      // Group adopted sibling positions (opened within 5s on same symbol & direction) under one cycle_id
+      ulong adopt_cycle_id = 0;
+      for(int k = 0; k < t_size; k++)
+      {
+         if(!g_tracking_list[k].active || g_tracking_list[k].symbol != sym) continue;
+         if(PositionSelectByTicket(g_tracking_list[k].ticket))
+         {
+            if((ENUM_POSITION_TYPE)PositionGetInteger(POSITION_TYPE) == ptype)
+            {
+               datetime peer_t = (datetime)PositionGetInteger(POSITION_TIME);
+               if(MathAbs((long)(open_t - peer_t)) <= 5)
+               {
+                  adopt_cycle_id = g_tracking_list[k].cycle_id;
+                  break;
+               }
+            }
+         }
+      }
+      m_position.SelectByTicket(tkt);
+      if(adopt_cycle_id == 0) adopt_cycle_id = ++g_next_cycle_id;
       
       double atr100 = CalculateATR100(sym, AtrBaseTF(adopted_tf), InpATRPeriod);
-      RegisterPositionTracking(tkt, sym, adopted_tf, atr100, open_p, tp_p, trail_dist, atr_mult, be_rem_pct, ext_rem_pct, be_mode, be_profit_mult);
-      PrintFormat("[AUTO-ADOPT] Position #%I64u on %s (Magic: %I64u) adopted by Auto Trail (TF: %s | BE Mode: %s | BE Rem: %.0f%% | EXT Rem: %.0f%% | D: %.1f | RV: %.2f)",
-                  tkt, sym, (ulong)m_position.Magic(), EnumToString(adopted_tf), (be_mode == TRAIL_BE_PROFIT ? "PROFIT" : "PROXIMITY"), be_rem_pct * 100.0, ext_rem_pct * 100.0, trail_dist, atr_mult);
+      RegisterPositionTracking(tkt, sym, adopted_tf, atr100, open_p, tp_p, trail_dist, atr_mult, be_rem_pct, ext_rem_pct, be_mode, be_profit_mult, adopt_cycle_id, trail_enabled, partial_enabled, p_mode, p_val);
+      PrintFormat("[AUTO-ADOPT] Position #%I64u on %s (Magic: %I64u) adopted (TF: %s | Trail: %s | Partial: %s | BE Mode: %s | D: %.1f | RV: %.2f)",
+                  tkt, sym, (ulong)m_position.Magic(), EnumToString(adopted_tf), trail_enabled ? "ON" : "OFF", partial_enabled ? "ON" : "OFF",
+                  (be_mode == TRAIL_BE_PROFIT ? "PROFIT" : "PROXIMITY"), trail_dist, atr_mult);
    }
 }
 
 //+------------------------------------------------------------------+
-//| POSITION TRACKING MANAGEMENT (AUTO TRAIL SL & TRAIL TP)          |
+//| POSITION TRACKING MANAGEMENT (AUTO TRAIL SL/TP & PARTIAL CLOSE)  |
 //+------------------------------------------------------------------+
-void RegisterPositionTracking(ulong ticket, string sym, ENUM_TIMEFRAMES tf, double atr100, double open_p, double tp_p, double trail_dist, double atr_mult, double be_rem_dist_pct, double ext_rem_dist_pct, ENUM_TRAIL_BE_MODE be_mode = TRAIL_BE_PROXIMITY, double be_profit_mult = 1.5)
+void RegisterPositionTracking(ulong ticket, string sym, ENUM_TIMEFRAMES tf, double atr100, double open_p, double tp_p, double trail_dist, double atr_mult, double be_rem_dist_pct, double ext_rem_dist_pct, ENUM_TRAIL_BE_MODE be_mode = TRAIL_BE_PROXIMITY, double be_profit_mult = 1.5, ulong cycle_id = 0, bool enable_trail = true, bool enable_partial = false, ENUM_PARTIAL_MODE partial_mode = PARTIAL_MONEY, double partial_value = 50.0)
 {
    double rem_pct = (be_rem_dist_pct > 0) ? (be_rem_dist_pct > 1.0 ? be_rem_dist_pct / 100.0 : be_rem_dist_pct) : InpTrailBERemDistPct;
    double ext_pct = (ext_rem_dist_pct > 0) ? (ext_rem_dist_pct > 1.0 ? ext_rem_dist_pct / 100.0 : ext_rem_dist_pct) : InpTrailExtRemDistPct;
@@ -1321,12 +1790,20 @@ void RegisterPositionTracking(ulong ticket, string sym, ENUM_TIMEFRAMES tf, doub
    if(init_ewma <= 0) init_ewma = SymbolInfoDouble(sym, SYMBOL_POINT) * 10;
    
    double init_sl_dist = 0.0;
-   bool is_already_be = false;
+   double init_vol     = 0.0;
+   double init_risk    = 0.0;
+   bool is_already_be  = false;
+   bool already_partial= HasPositionPartialCloseHistory(ticket);
    if(m_position.SelectByTicket(ticket))
    {
       double cur_pos_sl = m_position.StopLoss();
       ENUM_POSITION_TYPE ptype = m_position.PositionType();
-      if(cur_pos_sl > 0) init_sl_dist = MathAbs(open_p - cur_pos_sl);
+      init_vol = m_position.Volume();
+      if(cur_pos_sl > 0)
+      {
+         init_sl_dist = MathAbs(open_p - cur_pos_sl);
+         init_risk    = ComputeMoneyForPriceDist(sym, init_sl_dist, init_vol);
+      }
       
       double pt = SymbolInfoDouble(sym, SYMBOL_POINT);
       if(pt <= 0) pt = _Point;
@@ -1335,6 +1812,7 @@ void RegisterPositionTracking(ulong ticket, string sym, ENUM_TIMEFRAMES tf, doub
       if(ptype == POSITION_TYPE_BUY  && cur_pos_sl >= (open_p - eps)) is_already_be = true;
       if(ptype == POSITION_TYPE_SELL && cur_pos_sl > 0 && cur_pos_sl <= (open_p + eps)) is_already_be = true;
    }
+   ulong eff_cycle_id = (cycle_id > 0) ? cycle_id : ++g_next_cycle_id;
 
    int size = ArraySize(g_tracking_list);
    for(int i = 0; i < size; i++)
@@ -1344,6 +1822,10 @@ void RegisterPositionTracking(ulong ticket, string sym, ENUM_TIMEFRAMES tf, doub
          bool was_active = g_tracking_list[i].active;
          g_tracking_list[i].symbol            = sym;
          g_tracking_list[i].timeframe         = tf;
+         g_tracking_list[i].enable_trail      = enable_trail;
+         g_tracking_list[i].enable_partial    = enable_partial;
+         g_tracking_list[i].partial_mode      = partial_mode;
+         g_tracking_list[i].partial_value     = partial_value;
          g_tracking_list[i].trail_max_dist    = (trail_dist > 0) ? trail_dist : InpMaxDistATR;
          g_tracking_list[i].atr_multiplier    = (atr_mult > 0)   ? atr_mult   : InpRelVolThreshold;
          g_tracking_list[i].trail_be_rem_dist_pct  = rem_pct;
@@ -1352,8 +1834,12 @@ void RegisterPositionTracking(ulong ticket, string sym, ENUM_TIMEFRAMES tf, doub
          g_tracking_list[i].trail_be_profit_mult = (be_profit_mult > 0) ? be_profit_mult : 1.5;
          if(!was_active)
          {
+            g_tracking_list[i].cycle_id          = eff_cycle_id;
+            g_tracking_list[i].partial_done      = already_partial;
+            g_tracking_list[i].initial_volume    = init_vol;
+            g_tracking_list[i].initial_risk_money= init_risk;
             g_tracking_list[i].initial_atr100    = atr100;
-            g_tracking_list[i].initial_tp_dist   = MathAbs(tp_p - open_p);
+            g_tracking_list[i].initial_tp_dist   = (tp_p > 0) ? MathAbs(tp_p - open_p) : 0.0;
             g_tracking_list[i].prev_tp_level     = 0.0;
             g_tracking_list[i].trail_cycle       = 0;
             g_tracking_list[i].initial_ewma_tr   = init_ewma;
@@ -1366,10 +1852,13 @@ void RegisterPositionTracking(ulong ticket, string sym, ENUM_TIMEFRAMES tf, doub
          }
          else
          {
+            if(g_tracking_list[i].cycle_id == 0) g_tracking_list[i].cycle_id = eff_cycle_id;
             if(g_tracking_list[i].initial_ewma_tr <= 0) g_tracking_list[i].initial_ewma_tr = init_ewma;
             if(g_tracking_list[i].initial_tp_dist <= 0 && tp_p > 0) g_tracking_list[i].initial_tp_dist = MathAbs(tp_p - open_p);
             if(init_sl_dist > 0 && g_tracking_list[i].initial_sl_dist <= 0) g_tracking_list[i].initial_sl_dist = init_sl_dist;
+            if(init_risk > 0 && g_tracking_list[i].initial_risk_money <= 0) g_tracking_list[i].initial_risk_money = init_risk;
             if(is_already_be) g_tracking_list[i].be_applied = true;
+            if(already_partial) g_tracking_list[i].partial_done = true;
          }
          g_tracking_list[i].active            = true;
          return;
@@ -1380,8 +1869,16 @@ void RegisterPositionTracking(ulong ticket, string sym, ENUM_TIMEFRAMES tf, doub
    g_tracking_list[size].ticket            = ticket;
    g_tracking_list[size].symbol            = sym;
    g_tracking_list[size].timeframe         = tf;
+   g_tracking_list[size].cycle_id          = eff_cycle_id;
+   g_tracking_list[size].enable_trail      = enable_trail;
+   g_tracking_list[size].enable_partial    = enable_partial;
+   g_tracking_list[size].partial_mode      = partial_mode;
+   g_tracking_list[size].partial_value     = partial_value;
+   g_tracking_list[size].partial_done      = already_partial;
+   g_tracking_list[size].initial_volume    = init_vol;
+   g_tracking_list[size].initial_risk_money= init_risk;
    g_tracking_list[size].initial_atr100    = atr100;
-   g_tracking_list[size].initial_tp_dist   = MathAbs(tp_p - open_p);
+   g_tracking_list[size].initial_tp_dist   = (tp_p > 0) ? MathAbs(tp_p - open_p) : 0.0;
    g_tracking_list[size].prev_tp_level     = 0.0;
    g_tracking_list[size].trail_cycle       = 0;
    g_tracking_list[size].trail_max_dist    = (trail_dist > 0) ? trail_dist : InpMaxDistATR;
@@ -1417,6 +1914,10 @@ void SyncTrackingConfigForRule(int r)
       if(dir == TRADE_DIR_BUY  && ptype != POSITION_TYPE_BUY)  continue;
       if(dir == TRADE_DIR_SELL && ptype != POSITION_TYPE_SELL) continue;
       g_tracking_list[i].timeframe              = g_rules[r].timeframe;
+      g_tracking_list[i].enable_trail           = g_rules[r].enable_trail;
+      g_tracking_list[i].enable_partial         = g_rules[r].enable_partial;
+      g_tracking_list[i].partial_mode           = g_rules[r].partial_mode;
+      g_tracking_list[i].partial_value          = g_rules[r].partial_value;
       g_tracking_list[i].trail_max_dist         = (g_rules[r].trail_max_dist > 0) ? g_rules[r].trail_max_dist : InpMaxDistATR;
       g_tracking_list[i].atr_multiplier         = (g_rules[r].atr_multiplier > 0) ? g_rules[r].atr_multiplier : InpRelVolThreshold;
       g_tracking_list[i].trail_be_rem_dist_pct  = rem_pct;
@@ -1571,6 +2072,284 @@ string FormatEntryNotificationMsg(string ptype_str, string sym, ENUM_TIMEFRAMES 
    return StringFormat("%s\n%s\n%s\n%s\n%s", header, line_entry, line_sl, line_tp, line_bar);
 }
 
+//+------------------------------------------------------------------+
+//| PARTIAL CLOSE ENGINE (MONEY / %REWARD LOT / FIXED LOT + MULTI-TP)|
+//+------------------------------------------------------------------+
+void ProcessPartialClose()
+{
+   int size = ArraySize(g_tracking_list);
+   if(size == 0) return;
+   
+   ulong visited_cycles[];
+   int visited_cnt = 0;
+   
+   for(int i = 0; i < size; i++)
+   {
+      if(!g_tracking_list[i].active || !g_tracking_list[i].enable_partial || g_tracking_list[i].partial_done)
+         continue;
+      if(g_tracking_list[i].partial_value <= 0.0)
+         continue;
+      
+      ulong cid = g_tracking_list[i].cycle_id;
+      if(cid == 0) cid = g_tracking_list[i].ticket;
+      
+      bool already_visited = false;
+      for(int v = 0; v < visited_cnt; v++)
+      {
+         if(visited_cycles[v] == cid) { already_visited = true; break; }
+      }
+      if(already_visited) continue;
+      ArrayResize(visited_cycles, visited_cnt + 1);
+      visited_cycles[visited_cnt++] = cid;
+      
+      // Collect all open positions belonging to this cycle
+      int    idxs[32];
+      ulong  tkts[32];
+      double vols[32];
+      double profs[32];
+      double tps[32];
+      int    cnt = 0;
+      
+      string sym = g_tracking_list[i].symbol;
+      ENUM_PARTIAL_MODE p_mode = g_tracking_list[i].partial_mode;
+      double target_val        = g_tracking_list[i].partial_value;
+      ENUM_POSITION_TYPE ptype = POSITION_TYPE_BUY;
+      double total_float_profit = 0.0;
+      double total_vol          = 0.0;
+      double total_init_risk    = 0.0;
+      double total_init_tp_money= 0.0;
+      
+      for(int j = 0; j < size && cnt < 32; j++)
+      {
+         if(!g_tracking_list[j].active || !g_tracking_list[j].enable_partial || g_tracking_list[j].partial_done)
+            continue;
+         ulong jcid = (g_tracking_list[j].cycle_id > 0) ? g_tracking_list[j].cycle_id : g_tracking_list[j].ticket;
+         if(jcid != cid) continue;
+         
+         if(!m_position.SelectByTicket(g_tracking_list[j].ticket))
+         {
+            g_tracking_list[j].active = false;
+            continue;
+         }
+         
+         ptype = m_position.PositionType();
+         double vol  = m_position.Volume();
+         double prof = m_position.Profit() + m_position.Swap();
+         double tp_p = m_position.TakeProfit();
+         double op_p = m_position.PriceOpen();
+         
+         idxs[cnt]  = j;
+         tkts[cnt]  = g_tracking_list[j].ticket;
+         vols[cnt]  = vol;
+         profs[cnt] = prof;
+         tps[cnt]   = tp_p;
+         cnt++;
+         
+         total_float_profit += prof;
+         total_vol          += vol;
+         total_init_risk    += g_tracking_list[j].initial_risk_money;
+         double tp_dist = (tp_p > 0.0) ? MathAbs(tp_p - op_p) : g_tracking_list[j].initial_tp_dist;
+         if(tp_dist > 0.0)
+            total_init_tp_money += ComputeMoneyForPriceDist(sym, tp_dist, vol);
+      }
+      
+      if(cnt == 0 || total_float_profit <= 0.0 || total_vol <= 0.0) continue;
+      
+      double min_lot  = SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN);
+      double lot_step = SymbolInfoDouble(sym, SYMBOL_VOLUME_STEP);
+      if(min_lot <= 0.0)  min_lot  = 0.01;
+      if(lot_step <= 0.0) lot_step = 0.01;
+      
+      int lot_digits = 2;
+      if(lot_step >= 1.0) lot_digits = 0;
+      else if(lot_step >= 0.1) lot_digits = 1;
+      else if(lot_step >= 0.01) lot_digits = 2;
+      else if(lot_step >= 0.001) lot_digits = 3;
+      else lot_digits = 4;
+      
+      // Must always leave at least min_lot open across the cycle (strictly partial, never 100% close)
+      double max_closable_total = total_vol - min_lot;
+      if(max_closable_total < min_lot - 1e-9) continue;
+      
+      // Evaluate trigger condition & raw total lot to close
+      bool trigger_ok = false;
+      double raw_total_close = 0.0;
+      
+      if(p_mode == PARTIAL_MONEY)
+      {
+         // Total floating profit must be at least 2x the target partial Money
+         if(total_float_profit >= (2.0 * target_val))
+         {
+            trigger_ok = true;
+            double ratio = target_val / total_float_profit;
+            raw_total_close = total_vol * ratio;
+         }
+      }
+      else if(p_mode == PARTIAL_REWARD_PCT)
+      {
+         // %Reward = % of volume lot; trigger at >= 1R initial risk (capped at 80% of TP money if TP is tight)
+         double trig_money = total_init_risk;
+         if(total_init_tp_money > 0.0 && (trig_money <= 0.0 || trig_money > (total_init_tp_money * 0.80)))
+            trig_money = total_init_tp_money * 0.80;
+         if(trig_money > 0.0 && total_float_profit >= trig_money)
+         {
+            trigger_ok = true;
+            double pct = MathMin(MathMax(target_val, 0.0), 99.0) / 100.0;
+            raw_total_close = total_vol * pct;
+         }
+      }
+      else if(p_mode == PARTIAL_FIXED_LOT)
+      {
+         // Fixed lot; trigger at >= 1R initial risk (capped at 80% of TP money if TP is tight)
+         double trig_money = total_init_risk;
+         if(total_init_tp_money > 0.0 && (trig_money <= 0.0 || trig_money > (total_init_tp_money * 0.80)))
+            trig_money = total_init_tp_money * 0.80;
+         if(trig_money > 0.0 && total_float_profit >= trig_money)
+         {
+            trigger_ok = true;
+            raw_total_close = target_val;
+         }
+      }
+      
+      if(!trigger_ok || raw_total_close <= 0.0) continue;
+      
+      // Normalize/round total close volume to broker step, clamped to [min_lot, max_closable_total]
+      double target_close_total = MathRound(raw_total_close / lot_step) * lot_step;
+      if(target_close_total < min_lot) target_close_total = min_lot;
+      if(target_close_total > max_closable_total)
+         target_close_total = MathFloor(max_closable_total / lot_step) * lot_step;
+      target_close_total = NormalizeDouble(target_close_total, lot_digits);
+      if(target_close_total < min_lot) continue;
+      
+      // Sort cycle positions from closest TP (TP1) to farthest TP (Runner) so min_lot fallback closes TP1 first
+      for(int a = 0; a < cnt - 1; a++)
+      {
+         for(int b = a + 1; b < cnt; b++)
+         {
+            bool swap_needed = false;
+            if(tps[a] > 0 && tps[b] > 0)
+            {
+               if(ptype == POSITION_TYPE_BUY  && tps[b] < tps[a]) swap_needed = true;
+               if(ptype == POSITION_TYPE_SELL && tps[b] > tps[a]) swap_needed = true;
+            }
+            else if(tkts[b] < tkts[a]) swap_needed = true;
+            
+            if(swap_needed)
+            {
+               int ti = idxs[a]; idxs[a] = idxs[b]; idxs[b] = ti;
+               ulong tt = tkts[a]; tkts[a] = tkts[b]; tkts[b] = tt;
+               double tv = vols[a]; vols[a] = vols[b]; vols[b] = tv;
+               double tp = profs[a]; profs[a] = profs[b]; profs[b] = tp;
+               double ttp = tps[a]; tps[a] = tps[b]; tps[b] = ttp;
+            }
+         }
+      }
+      
+      // Proportional allocation across tiers (Pass 1: keep >= min_lot per tier)
+      double plan_close[32];
+      double allocated = 0.0;
+      for(int k = 0; k < cnt; k++)
+      {
+         plan_close[k] = 0.0;
+         double ideal_k = target_close_total * (vols[k] / total_vol);
+         double max_partial_k = vols[k] - min_lot;
+         if(max_partial_k >= min_lot - 1e-9)
+         {
+            double ck = MathRound(ideal_k / lot_step) * lot_step;
+            if(ck > max_partial_k) ck = MathFloor(max_partial_k / lot_step) * lot_step;
+            if(ck >= min_lot - 1e-9)
+            {
+               plan_close[k] = NormalizeDouble(ck, lot_digits);
+               allocated    += plan_close[k];
+            }
+         }
+      }
+      
+      // Pass 2: Distribute any unallocated remainder (including Multi-TP min_lot fallback closing TP1 while keeping Runner)
+      double remaining = NormalizeDouble(target_close_total - allocated, lot_digits);
+      if(remaining >= min_lot - 1e-9)
+      {
+         for(int k = 0; k < cnt && remaining >= min_lot - 1e-9; k++)
+         {
+            double spare = NormalizeDouble((vols[k] - min_lot) - plan_close[k], lot_digits);
+            if(spare >= lot_step - 1e-9)
+            {
+               double add_k = MathMin(remaining, spare);
+               add_k = MathFloor(add_k / lot_step) * lot_step;
+               if(add_k >= lot_step - 1e-9 && (plan_close[k] + add_k) >= min_lot - 1e-9)
+               {
+                  plan_close[k] = NormalizeDouble(plan_close[k] + add_k, lot_digits);
+                  allocated     = NormalizeDouble(allocated + add_k, lot_digits);
+                  remaining     = NormalizeDouble(remaining - add_k, lot_digits);
+               }
+            }
+         }
+      }
+      if(remaining >= min_lot - 1e-9 && cnt > 1)
+      {
+         // Close closest TP tier(s) fully (up to cnt - 2) while strictly preserving farthest runner (cnt - 1)
+         for(int k = 0; k < cnt - 1 && remaining >= min_lot - 1e-9; k++)
+         {
+            if(plan_close[k] <= 0.0 && vols[k] <= remaining + (lot_step * 0.5))
+            {
+               plan_close[k] = NormalizeDouble(vols[k], lot_digits);
+               allocated     = NormalizeDouble(allocated + vols[k], lot_digits);
+               remaining     = NormalizeDouble(remaining - vols[k], lot_digits);
+            }
+         }
+      }
+      
+      if(allocated < min_lot - 1e-9) continue;
+      
+      // Execute partial closes
+      int closed_ops = 0;
+      double total_closed_lot = 0.0;
+      double est_realized_money = 0.0;
+      m_trade.SetExpertMagicNumber(InpMagicNumber);
+      
+      for(int k = 0; k < cnt; k++)
+      {
+         if(plan_close[k] < min_lot - 1e-9) continue;
+         bool ok = false;
+         if(plan_close[k] >= vols[k] - (lot_step * 0.5))
+            ok = m_trade.PositionClose(tkts[k]);
+         else
+            ok = m_trade.PositionClosePartial(tkts[k], plan_close[k]);
+         
+         if(ok)
+         {
+            closed_ops++;
+            total_closed_lot   += plan_close[k];
+            est_realized_money += profs[k] * (plan_close[k] / vols[k]);
+         }
+         else
+         {
+            PrintFormat("[PARTIAL CLOSE FAILED] %s #%I64u Lot: %.3f | Error %d (%s)",
+                        sym, tkts[k], plan_close[k], m_trade.ResultRetcode(), m_trade.ResultRetcodeDescription());
+         }
+      }
+      
+      if(closed_ops > 0)
+      {
+         for(int k = 0; k < cnt; k++)
+            g_tracking_list[idxs[k]].partial_done = true;
+         
+         string cur_code = AccountInfoString(ACCOUNT_CURRENCY);
+         if(cur_code == "") cur_code = "USD";
+         string mode_str = (p_mode == PARTIAL_MONEY) ? StringFormat("Money %.2f %s", target_val, cur_code)
+                         : (p_mode == PARTIAL_REWARD_PCT ? StringFormat("%.1f%% Lot", target_val)
+                                                         : StringFormat("Fixed %.2f Lot", target_val));
+         string msg = StringFormat("[PARTIAL CLOSE] %s (%s | %d pos)\nMode: %s | Float: %.2f %s\nClosed: %s Lot (~%.2f %s)",
+                                   sym, (ptype == POSITION_TYPE_BUY ? "BUY" : "SELL"), cnt, mode_str,
+                                   total_float_profit, cur_code, DoubleToString(total_closed_lot, lot_digits),
+                                   est_realized_money, cur_code);
+         if(InpEnableSoundAlerts) Alert(msg);
+         if(InpEnablePushAlerts)  SendNotification(msg);
+         Print(msg);
+      }
+   }
+}
+
 void ProcessAutoTrailSLTP()
 {
    int size = ArraySize(g_tracking_list);
@@ -1579,6 +2358,7 @@ void ProcessAutoTrailSLTP()
    for(int i = size - 1; i >= 0; i--)
    {
       if(!g_tracking_list[i].active) continue;
+      if(!g_tracking_list[i].enable_trail) continue;
       
       ulong tkt = g_tracking_list[i].ticket;
       if(!m_position.SelectByTicket(tkt))
@@ -2502,7 +3282,7 @@ void CreateDashboardUI()
    int root_x = 20;
    int root_y = 20;
    int win_w  = 1040;
-   int win_h  = 640;
+   int win_h  = 688;
    
    CreateRect("WIN_BG", root_x, root_y, win_w, win_h, CLR_PANEL_BG, CLR_BORDER_HARD);
    CreateRect("WIN_TOP", root_x, root_y, win_w, 36, CLR_CARD_BG, CLR_BORDER_HARD);
@@ -2520,7 +3300,7 @@ void CreateDashboardUI()
    int prev_x  = root_x + form_w + 22;
    
    // 1A. Form Deck (Kiri) - Diperlebar
-   CreateRect("CARD_FORM_DECK", root_x + 14, upper_y, form_w, 290, CLR_CARD_BG, CLR_BORDER_HARD);
+   CreateRect("CARD_FORM_DECK", root_x + 14, upper_y, form_w, 338, CLR_CARD_BG, CLR_BORDER_HARD);
    
    string form_header_txt = (g_editing_rule_idx >= 0) ? StringFormat("EDIT RULE #%d CONFIGURATION", g_editing_rule_idx + 1) : "ADD AUTO TRADER RULE";
    color form_header_clr = (g_editing_rule_idx >= 0) ? CLR_GOLD_NEON : CLR_CYAN_NEON;
@@ -2852,8 +3632,62 @@ void CreateDashboardUI()
       CreateLabel("LBL_SEC_UNIT", root_x + 360, row_g_y + 3, "% umur lilin (0=instan)", CLR_TEXT_MED, 7, false);
    }
    
-   // Row H: Price Bounds with Grace Period Note (y = upper_y + 192)
-   int row_h_y = upper_y + 192;
+   // Row G2: Start Guard — Timer (MM:SS) vs WIB Clock (HH:MM:SS) (y = upper_y + 192)
+   int row_g2_y = upper_y + 192;
+   CreateLabel("LBL_SG_MODE", root_x + 22, row_g2_y + 3, "START GUARD:", CLR_TEXT_PURE, 8, true);
+   string sg_btn_lbl = (g_form_sg_mode == START_GUARD_WIB) ? "JAM WIB" : "TIMER";
+   color  sg_btn_clr = (g_form_sg_mode == START_GUARD_WIB) ? CLR_GOLD_NEON : CLR_CYAN_NEON;
+   CreateButton("BTN_TOGGLE_SG_MODE", root_x + 105, row_g2_y, 76, 20, sg_btn_lbl, CLR_CANVAS_BG, sg_btn_clr, CLR_BORDER_HARD);
+   
+   if(g_form_sg_mode == START_GUARD_TIMER)
+   {
+      NormalizeTimerMinSec(g_form_sg_min, g_form_sg_sec);
+      CreateLabel("LBL_SG_MIN", root_x + 188, row_g2_y + 3, "MIN:", CLR_TEXT_MED, 7, true);
+      CreateEdit("INP_SG_MIN", root_x + 216, row_g2_y, 36, 20, StringFormat("%02d", g_form_sg_min), CLR_CANVAS_BG, CLR_CYAN_NEON);
+      CreateLabel("LBL_SG_SEC", root_x + 258, row_g2_y + 3, "SEC:", CLR_TEXT_MED, 7, true);
+      CreateEdit("INP_SG_SEC", root_x + 286, row_g2_y, 36, 20, StringFormat("%02d", g_form_sg_sec), CLR_CANVAS_BG, CLR_GOLD_NEON);
+      CreateLabel("LBL_SG_HINT", root_x + 330, row_g2_y + 3, "Timer fixed rule baru (def 01:00)", CLR_TEXT_MED, 7, false);
+   }
+   else
+   {
+      NormalizeWibClockHMS(g_form_sg_hour, g_form_sg_min, g_form_sg_sec);
+      CreateLabel("LBL_SG_HOUR", root_x + 188, row_g2_y + 3, "WIB:", CLR_GOLD_NEON, 7, true);
+      CreateEdit("INP_SG_HOUR", root_x + 218, row_g2_y, 32, 20, StringFormat("%02d", g_form_sg_hour), CLR_CANVAS_BG, CLR_GOLD_NEON);
+      CreateLabel("LBL_SG_COL1", root_x + 252, row_g2_y + 2, ":", CLR_TEXT_PURE, 9, true);
+      CreateEdit("INP_SG_MIN", root_x + 259, row_g2_y, 32, 20, StringFormat("%02d", g_form_sg_min), CLR_CANVAS_BG, CLR_GOLD_NEON);
+      CreateLabel("LBL_SG_COL2", root_x + 293, row_g2_y + 2, ":", CLR_TEXT_PURE, 9, true);
+      CreateEdit("INP_SG_SEC", root_x + 300, row_g2_y, 32, 20, StringFormat("%02d", g_form_sg_sec), CLR_CANVAS_BG, CLR_GOLD_NEON);
+      CreateLabel("LBL_SG_HINT", root_x + 340, row_g2_y + 3, "Boleh entri setelah jam WIB", CLR_TEXT_MED, 7, false);
+   }
+   
+   // Row G3: Partial Close Configuration (y = upper_y + 216)
+   int row_g3_y = upper_y + 216;
+   CreateLabel("LBL_PARTIAL", root_x + 22, row_g3_y + 3, "PARTIAL:", CLR_TEXT_PURE, 8, true);
+   string part_on_lbl = g_form_partial_on ? "ON" : "OFF";
+   color  part_on_clr = g_form_partial_on ? CLR_BULL_NEON : CLR_TEXT_MED;
+   CreateButton("BTN_TOGGLE_PARTIAL", root_x + 85, row_g3_y, 38, 20, part_on_lbl, CLR_CANVAS_BG, part_on_clr, CLR_BORDER_HARD);
+   
+   string part_mode_lbl = cur_code;
+   color  part_mode_clr = CLR_BULL_NEON;
+   string part_hint     = "Trigger >= 2x target (Multi-TP proporsional)";
+   if(g_form_partial_mode == PARTIAL_REWARD_PCT)
+   {
+      part_mode_lbl = "%REWARD";
+      part_mode_clr = CLR_GOLD_NEON;
+      part_hint     = "% volume lot (Trigger >= 1R)";
+   }
+   else if(g_form_partial_mode == PARTIAL_FIXED_LOT)
+   {
+      part_mode_lbl = "FIXED LOT";
+      part_mode_clr = CLR_CYAN_NEON;
+      part_hint     = "Fixed lot (Trigger >= 1R)";
+   }
+   CreateButton("BTN_TOGGLE_PARTIAL_MODE", root_x + 128, row_g3_y, 82, 20, part_mode_lbl, CLR_CANVAS_BG, part_mode_clr, CLR_BORDER_HARD);
+   CreateEdit("INP_PARTIAL_VAL", root_x + 216, row_g3_y, 54, 20, FormatFloatClean(g_form_partial_val, 2), CLR_CANVAS_BG, CLR_TEXT_PURE);
+   CreateLabel("LBL_PARTIAL_HINT", root_x + 278, row_g3_y + 3, part_hint, CLR_TEXT_MED, 7, false);
+   
+   // Row H: Price Bounds with Grace Period Note (y = upper_y + 240)
+   int row_h_y = upper_y + 240;
    if(g_form_direction == TRADE_DIR_BOTH)
    {
       CreateLabel("LBL_BULL_MAX", root_x + 22, row_h_y + 3, "BUY BOUND:", CLR_BULL_NEON, 8, true);
@@ -2872,10 +3706,10 @@ void CreateDashboardUI()
       CreateLabel("LBL_BEAR_MIN", root_x + 22, row_h_y + 3, "SELL BOUND (cth: >1.0900 atau 4040-4078):", CLR_BEAR_NEON, 8, true);
       CreateEdit("INP_BEAR_MIN", root_x + 280, row_h_y, 220, 20, g_form_smin, CLR_CANVAS_BG, CLR_TEXT_PURE);
    }
-   CreateLabel("LBL_GRACE_NOTE", root_x + 22, row_h_y + 24, "*Toleransi keluar area: 1.5x TF (wajib masuk area terlebih dahulu)", CLR_TEXT_MED, 7, false);
+   CreateLabel("LBL_GRACE_NOTE", root_x + 22, row_h_y + 24, "*Toleransi keluar area: 1.5x TF (nonaktif saat post-loss SL lock)", CLR_TEXT_MED, 7, false);
    
-   // Row I: Form Action Buttons (y = upper_y + 242)
-   int row_i_y = upper_y + 242;
+   // Row I: Form Action Buttons (y = upper_y + 290)
+   int row_i_y = upper_y + 290;
    if(g_editing_rule_idx >= 0)
    {
       CreateButton("BTN_SUBMIT_RULE", root_x + 22, row_i_y, 280, 28, "UPDATE RULE #" + IntegerToString(g_editing_rule_idx + 1), CLR_TAB_ACTIVE_BG, CLR_GOLD_NEON, CLR_GOLD_NEON);
@@ -2889,13 +3723,13 @@ void CreateDashboardUI()
    }
    
    // 1B. Live Simulation & Active Settings Box (Kanan) - Lebih Ramping & Bermanfaat
-   CreateRect("CARD_SIM_BOX", prev_x, upper_y, prev_w, 290, CLR_CANVAS_BG, CLR_BORDER_HARD);
+   CreateRect("CARD_SIM_BOX", prev_x, upper_y, prev_w, 338, CLR_CANVAS_BG, CLR_BORDER_HARD);
    CreateRect("SIM_BOX_TOP", prev_x, upper_y, prev_w, 24, CLR_CARD_BG, CLR_BORDER_HARD);
    CreateLabel("SIM_BOX_TITLE", prev_x + 10, upper_y + 5, "ACTIVE SETTINGS & TRAIL SIMULATION", CLR_CYAN_NEON, 8, true);
    CreateLabel("SIM_BOX_TAG", prev_x + prev_w - 95, upper_y + 5, "[LIVE ENGINE]", CLR_GOLD_NEON, 8, true);
    
    // ================= SECTION 2: RULES TABLE (BOTTOM) =================
-   int table_y = upper_y + 295;
+   int table_y = upper_y + 343;
    CreateRect("CARD_TABLE", root_x + 14, table_y, win_w - 28, 270, CLR_CANVAS_BG, CLR_BORDER_HARD);
    
    // Table Header Bar (Dynamic Sort Buttons)
@@ -2983,6 +3817,18 @@ void UpdatePreviewTerminalBox()
    ENUM_TP_MODE prev_tp_mode        = g_form_tp_mode;
    string       prev_tp_target_buy  = g_form_tp_target_buy;
    string       prev_tp_target_sell = g_form_tp_target_sell;
+   ENUM_START_GUARD_MODE prev_sg_mode = g_form_sg_mode;
+   int          prev_sg_h           = g_form_sg_hour;
+   int          prev_sg_m           = g_form_sg_min;
+   int          prev_sg_s           = g_form_sg_sec;
+   bool         prev_part_on        = g_form_partial_on;
+   ENUM_PARTIAL_MODE prev_part_mode = g_form_partial_mode;
+   double       prev_part_val       = g_form_partial_val;
+   bool         prev_cont           = g_form_continuation;
+   bool         prev_b_lock         = false;
+   double       prev_b_sl           = 0.0;
+   bool         prev_s_lock         = false;
+   double       prev_s_sl           = 0.0;
    string prev_rule_tag = (g_editing_rule_idx >= 0) ? StringFormat("[RULE #%d EDIT]", g_editing_rule_idx + 1) : "[FORM INPUT]";
    
    int total_rules = ArraySize(g_rules);
@@ -2996,6 +3842,18 @@ void UpdatePreviewTerminalBox()
       prev_tp_mode        = g_rules[idx].tp_mode;
       prev_tp_target_buy  = g_rules[idx].tp_target_buy;
       prev_tp_target_sell = g_rules[idx].tp_target_sell;
+      prev_sg_mode        = g_rules[idx].start_guard_mode;
+      prev_sg_h           = g_rules[idx].start_guard_hour;
+      prev_sg_m           = g_rules[idx].start_guard_min;
+      prev_sg_s           = g_rules[idx].start_guard_sec;
+      prev_part_on        = g_rules[idx].enable_partial;
+      prev_part_mode      = g_rules[idx].partial_mode;
+      prev_part_val       = g_rules[idx].partial_value;
+      prev_cont           = g_rules[idx].continuation_mode;
+      prev_b_lock         = g_rules[idx].buy_loss_lock;
+      prev_b_sl           = g_rules[idx].buy_last_loss_sl;
+      prev_s_lock         = g_rules[idx].sell_loss_lock;
+      prev_s_sl           = g_rules[idx].sell_last_loss_sl;
       prev_sym   = g_rules[idx].symbol;
       prev_tf    = StringSubstr(EnumToString(g_rules[idx].timeframe), 7);
       if(g_rules[idx].timeframe == PERIOD_M5)
@@ -3089,8 +3947,32 @@ void UpdatePreviewTerminalBox()
    string l4 = StringFormat("    • %s", sl_desc);
    string l5 = StringFormat("    • %s", tp_desc);
    
-   // [3] SINYAL & FILTER
-   string l6 = StringFormat("[3] SINYAL : %s", sig_list);
+   // [3] SINYAL, GUARD & PARTIAL
+   string cur_code_p = AccountInfoString(ACCOUNT_CURRENCY);
+   if(cur_code_p == "") cur_code_p = "USD";
+   string sg_str = (prev_sg_mode == START_GUARD_WIB)
+                   ? StringFormat("WIB >= %02d:%02d:%02d", prev_sg_h, prev_sg_m, prev_sg_s)
+                   : StringFormat("Timer %02d:%02d", prev_sg_m, prev_sg_s);
+   string cont_info = prev_cont ? "CONT: ON (Wajib All BE)" : "CONT: OFF (Post-Loss SL Lock)";
+   if(!prev_cont && (prev_b_lock || prev_s_lock))
+   {
+      cont_info = "LOCK:";
+      if(prev_b_lock) cont_info += StringFormat(" B<%.2f", prev_b_sl);
+      if(prev_s_lock) cont_info += StringFormat(" S>%.2f", prev_s_sl);
+   }
+   string part_str = "Partial: OFF";
+   if(prev_part_on)
+   {
+      if(prev_part_mode == PARTIAL_MONEY)
+         part_str = StringFormat("Partial: %s %s (Trig >= %s)", FormatFloatClean(prev_part_val, 2), cur_code_p, FormatFloatClean(prev_part_val * 2.0, 2));
+      else if(prev_part_mode == PARTIAL_REWARD_PCT)
+         part_str = StringFormat("Partial: %s%% Lot (Trig >= 1R)", FormatFloatClean(prev_part_val, 1));
+      else
+         part_str = StringFormat("Partial: %s Lot (Trig >= 1R)", FormatFloatClean(prev_part_val, 2));
+   }
+   string l6  = StringFormat("[3] SINYAL : %s", sig_list);
+   string l6b = StringFormat("    Guard: %s | %s", sg_str, cont_info);
+   string l6c = StringFormat("    %s (Multi-TP Proporsional)", part_str);
    string l_sep = "-------------------------------------------------------------";
    
    CreateLabel("SIM_L1", prev_x + 10, line_y,       l1, CLR_TEXT_PURE, 8, true);
@@ -3099,7 +3981,9 @@ void UpdatePreviewTerminalBox()
    CreateLabel("SIM_L4", prev_x + 10, line_y + 50,  l4, sl_clr, 8, true);
    CreateLabel("SIM_L5", prev_x + 10, line_y + 66,  l5, tp_clr, 8, true);
    CreateLabel("SIM_L6", prev_x + 10, line_y + 84,  l6, CLR_CYAN_NEON, 8, true);
-   CreateLabel("SIM_LSEP", prev_x + 10, line_y + 98, l_sep, CLR_BORDER_HARD, 7, false);
+   CreateLabel("SIM_L6B",prev_x + 10, line_y + 100, l6b, CLR_GOLD_NEON, 7, true);
+   CreateLabel("SIM_L6C",prev_x + 10, line_y + 115, l6c, prev_part_on ? CLR_BULL_NEON : CLR_TEXT_MED, 7, true);
+   CreateLabel("SIM_LSEP", prev_x + 10, line_y + 130, l_sep, CLR_BORDER_HARD, 7, false);
    
    if(prev_trail)
    {
@@ -3113,17 +3997,17 @@ void UpdatePreviewTerminalBox()
       string l10= StringFormat("    • Max Dist  : <= %.1f TR | SL Lock: Prev TP (Cycle 2+)", prev_dist);
       string l11= "*Multi TP: Tiap tier dilindungi & ditrail independen";
       
-      CreateLabel("SIM_L7",  prev_x + 10, line_y + 110, l7,  CLR_GOLD_NEON, 8, true);
-      CreateLabel("SIM_L8",  prev_x + 10, line_y + 128, l8,  CLR_CYAN_NEON, 8, true);
-      CreateLabel("SIM_L9",  prev_x + 10, line_y + 146, l9,  CLR_BULL_NEON, 8, true);
-      CreateLabel("SIM_L10", prev_x + 10, line_y + 164, l10, CLR_TEXT_PURE, 8, true);
-      CreateLabel("SIM_L11", prev_x + 10, line_y + 184, l11, CLR_TEXT_MED, 7, true);
+      CreateLabel("SIM_L7",  prev_x + 10, line_y + 144, l7,  CLR_GOLD_NEON, 8, true);
+      CreateLabel("SIM_L8",  prev_x + 10, line_y + 162, l8,  CLR_CYAN_NEON, 8, true);
+      CreateLabel("SIM_L9",  prev_x + 10, line_y + 180, l9,  CLR_BULL_NEON, 8, true);
+      CreateLabel("SIM_L10", prev_x + 10, line_y + 198, l10, CLR_TEXT_PURE, 8, true);
+      CreateLabel("SIM_L11", prev_x + 10, line_y + 218, l11, CLR_TEXT_MED, 7, true);
    }
    else
    {
-      CreateLabel("SIM_L7", prev_x + 10, line_y + 112, "[4] AUTO TRAIL ENGINE: OFF", CLR_BEAR_NEON, 8, true);
-      CreateLabel("SIM_L8", prev_x + 10, line_y + 130, "    Take Profit & Stop Loss tetap di level awal tanpa trailing.", CLR_TEXT_MED, 8, true);
-      CreateLabel("SIM_L9", prev_x + 10, line_y + 152, "*Klik baris rule di tabel bawah untuk mengganti preview", CLR_TEXT_MED, 7, true);
+      CreateLabel("SIM_L7", prev_x + 10, line_y + 146, "[4] AUTO TRAIL ENGINE: OFF", CLR_BEAR_NEON, 8, true);
+      CreateLabel("SIM_L8", prev_x + 10, line_y + 164, "    Take Profit & Stop Loss tetap di level awal tanpa trailing.", CLR_TEXT_MED, 8, true);
+      CreateLabel("SIM_L9", prev_x + 10, line_y + 186, "*Klik baris rule di tabel bawah untuk mengganti preview", CLR_TEXT_MED, 7, true);
    }
 }
 
@@ -3133,7 +4017,7 @@ void UpdateDashboardUI()
    int root_y  = 20;
    int win_w   = 1040;
    int upper_y = root_y + 44;
-   int table_y = upper_y + 295;
+   int table_y = upper_y + 343;
    int start_y = table_y + 28;
    
    RenderTableHeaders(root_x, table_y);
@@ -3284,7 +4168,7 @@ void SaveStateToFile()
    if(handle != INVALID_HANDLE)
    {
       FileWriteInteger(handle, g_master_power_enabled ? 1 : 0);
-      FileWriteInteger(handle, 10); // v10 = v9 plus be_mode and trail_be_profit_mult
+      FileWriteInteger(handle, 11); // v11 = v10 plus Start Guard (Timer/WIB) & Partial Close
       
       int total_rules = ArraySize(g_rules);
       FileWriteInteger(handle, total_rules);
@@ -3356,6 +4240,15 @@ void SaveStateToFile()
          // V10 additions per rule
          FileWriteInteger(handle, (int)g_rules[i].be_mode);
          FileWriteDouble(handle, g_rules[i].trail_be_profit_mult);
+
+         // V11 additions per rule (Start Guard & Partial Close)
+         FileWriteInteger(handle, (int)g_rules[i].start_guard_mode);
+         FileWriteInteger(handle, g_rules[i].start_guard_hour);
+         FileWriteInteger(handle, g_rules[i].start_guard_min);
+         FileWriteInteger(handle, g_rules[i].start_guard_sec);
+         FileWriteInteger(handle, g_rules[i].enable_partial ? 1 : 0);
+         FileWriteInteger(handle, (int)g_rules[i].partial_mode);
+         FileWriteDouble(handle, g_rules[i].partial_value);
       }
 
       // 3. Persistent Add/Edit form state (so re-attach keeps last typed values)
@@ -3425,6 +4318,15 @@ void SaveStateToFile()
       FileWriteInteger(handle, (int)g_form_be_mode);
       FileWriteDouble(handle, g_form_be_profit_mult);
 
+      // V11 additions for form state
+      FileWriteInteger(handle, (int)g_form_sg_mode);
+      FileWriteInteger(handle, g_form_sg_hour);
+      FileWriteInteger(handle, g_form_sg_min);
+      FileWriteInteger(handle, g_form_sg_sec);
+      FileWriteInteger(handle, g_form_partial_on ? 1 : 0);
+      FileWriteInteger(handle, (int)g_form_partial_mode);
+      FileWriteDouble(handle, g_form_partial_val);
+
       FileClose(handle);
    }
 }
@@ -3470,6 +4372,23 @@ void LoadStateFromFile()
       g_rules[0].tp_target_sell    = "";
       g_rules[0].be_mode           = InpTrailBEMode;
       g_rules[0].trail_be_profit_mult = InpTrailBEProfitMult;
+      g_rules[0].start_guard_mode  = InpStartGuardMode;
+      g_rules[0].start_guard_hour  = InpStartGuardHour;
+      g_rules[0].start_guard_min   = InpStartGuardMin;
+      g_rules[0].start_guard_sec   = InpStartGuardSec;
+      g_rules[0].enable_partial    = InpEnablePartial;
+      g_rules[0].partial_mode      = InpPartialMode;
+      g_rules[0].partial_value     = InpPartialValue;
+      ArmRuleStartGuard(g_rules[0]);
+      g_rules[0].was_entry_blocked = false;
+      g_rules[0].buy_loss_lock     = false;
+      g_rules[0].buy_last_loss_sl  = 0.0;
+      g_rules[0].sell_loss_lock    = false;
+      g_rules[0].sell_last_loss_sl = 0.0;
+      g_rules[0].seq_cycle_active  = false;
+      g_rules[0].seq_cycle_dir     = POSITION_TYPE_BUY;
+      g_rules[0].seq_cycle_sl      = 0.0;
+      g_rules[0].seq_cycle_ticket_cnt = 0;
       g_rules[0].bull_bound_entered_time = 0;
       g_rules[0].bear_bound_entered_time = 0;
       g_rules[0].bull_bound_exit_time    = 0;
@@ -3557,6 +4476,26 @@ void LoadStateFromFile()
             else g_rules[i].tp_target_sell = "";
             g_rules[i].be_mode       = (ENUM_TRAIL_BE_MODE)FileReadInteger(handle);
             g_rules[i].trail_be_profit_mult = FileReadDouble(handle);
+            if(state_ver >= 11)
+            {
+               g_rules[i].start_guard_mode = (ENUM_START_GUARD_MODE)FileReadInteger(handle);
+               g_rules[i].start_guard_hour = FileReadInteger(handle);
+               g_rules[i].start_guard_min  = FileReadInteger(handle);
+               g_rules[i].start_guard_sec  = FileReadInteger(handle);
+               g_rules[i].enable_partial   = (FileReadInteger(handle) == 1);
+               g_rules[i].partial_mode     = (ENUM_PARTIAL_MODE)FileReadInteger(handle);
+               g_rules[i].partial_value    = FileReadDouble(handle);
+            }
+            else
+            {
+               g_rules[i].start_guard_mode = InpStartGuardMode;
+               g_rules[i].start_guard_hour = InpStartGuardHour;
+               g_rules[i].start_guard_min  = InpStartGuardMin;
+               g_rules[i].start_guard_sec  = InpStartGuardSec;
+               g_rules[i].enable_partial   = InpEnablePartial;
+               g_rules[i].partial_mode     = InpPartialMode;
+               g_rules[i].partial_value    = InpPartialValue;
+            }
          }
          else if(state_ver >= 9)
          {
@@ -3671,6 +4610,26 @@ void LoadStateFromFile()
             g_rules[i].continuation_mode = false;
          }
          
+         if(state_ver < 10)
+         {
+            g_rules[i].start_guard_mode = InpStartGuardMode;
+            g_rules[i].start_guard_hour = InpStartGuardHour;
+            g_rules[i].start_guard_min  = InpStartGuardMin;
+            g_rules[i].start_guard_sec  = InpStartGuardSec;
+            g_rules[i].enable_partial   = InpEnablePartial;
+            g_rules[i].partial_mode     = InpPartialMode;
+            g_rules[i].partial_value    = InpPartialValue;
+         }
+         g_rules[i].rule_armed_gmt       = 0; // Existing rules loaded from disk stay ready on re-attach
+         g_rules[i].was_entry_blocked    = false;
+         g_rules[i].buy_loss_lock        = false;
+         g_rules[i].buy_last_loss_sl     = 0.0;
+         g_rules[i].sell_loss_lock       = false;
+         g_rules[i].sell_last_loss_sl    = 0.0;
+         g_rules[i].seq_cycle_active     = false;
+         g_rules[i].seq_cycle_dir        = POSITION_TYPE_BUY;
+         g_rules[i].seq_cycle_sl         = 0.0;
+         g_rules[i].seq_cycle_ticket_cnt = 0;
          g_rules[i].bull_bound_entered_time = 0;
          g_rules[i].bear_bound_entered_time = 0;
          g_rules[i].bull_bound_exit_time    = 0;
@@ -3757,6 +4716,26 @@ void LoadStateFromFile()
                   {
                      g_form_be_mode        = (ENUM_TRAIL_BE_MODE)FileReadInteger(handle);
                      g_form_be_profit_mult = FileReadDouble(handle);
+                     if(state_ver >= 11 && FileIsEnding(handle) == false)
+                     {
+                        g_form_sg_mode      = (ENUM_START_GUARD_MODE)FileReadInteger(handle);
+                        g_form_sg_hour      = FileReadInteger(handle);
+                        g_form_sg_min       = FileReadInteger(handle);
+                        g_form_sg_sec       = FileReadInteger(handle);
+                        g_form_partial_on   = (FileReadInteger(handle) == 1);
+                        g_form_partial_mode = (ENUM_PARTIAL_MODE)FileReadInteger(handle);
+                        g_form_partial_val  = FileReadDouble(handle);
+                     }
+                     else
+                     {
+                        g_form_sg_mode      = InpStartGuardMode;
+                        g_form_sg_hour      = InpStartGuardHour;
+                        g_form_sg_min       = InpStartGuardMin;
+                        g_form_sg_sec       = InpStartGuardSec;
+                        g_form_partial_on   = InpEnablePartial;
+                        g_form_partial_mode = InpPartialMode;
+                        g_form_partial_val  = InpPartialValue;
+                     }
                   }
                   else
                   {
@@ -3959,6 +4938,43 @@ void CaptureFormInputs()
       }
    }
    
+   // Capture & dynamically normalize Start Guard (Timer MM:SS or WIB HH:MM:SS)
+   if(g_form_sg_mode == START_GUARD_TIMER)
+   {
+      if(ObjectFind(0, g_prefix + "INP_SG_MIN") >= 0)
+         g_form_sg_min = (int)StringToInteger(ObjectGetString(0, g_prefix + "INP_SG_MIN", OBJPROP_TEXT));
+      if(ObjectFind(0, g_prefix + "INP_SG_SEC") >= 0)
+         g_form_sg_sec = (int)StringToInteger(ObjectGetString(0, g_prefix + "INP_SG_SEC", OBJPROP_TEXT));
+      NormalizeTimerMinSec(g_form_sg_min, g_form_sg_sec);
+      if(ObjectFind(0, g_prefix + "INP_SG_MIN") >= 0)
+         ObjectSetString(0, g_prefix + "INP_SG_MIN", OBJPROP_TEXT, StringFormat("%02d", g_form_sg_min));
+      if(ObjectFind(0, g_prefix + "INP_SG_SEC") >= 0)
+         ObjectSetString(0, g_prefix + "INP_SG_SEC", OBJPROP_TEXT, StringFormat("%02d", g_form_sg_sec));
+   }
+   else
+   {
+      if(ObjectFind(0, g_prefix + "INP_SG_HOUR") >= 0)
+         g_form_sg_hour = (int)StringToInteger(ObjectGetString(0, g_prefix + "INP_SG_HOUR", OBJPROP_TEXT));
+      if(ObjectFind(0, g_prefix + "INP_SG_MIN") >= 0)
+         g_form_sg_min = (int)StringToInteger(ObjectGetString(0, g_prefix + "INP_SG_MIN", OBJPROP_TEXT));
+      if(ObjectFind(0, g_prefix + "INP_SG_SEC") >= 0)
+         g_form_sg_sec = (int)StringToInteger(ObjectGetString(0, g_prefix + "INP_SG_SEC", OBJPROP_TEXT));
+      NormalizeWibClockHMS(g_form_sg_hour, g_form_sg_min, g_form_sg_sec);
+      if(ObjectFind(0, g_prefix + "INP_SG_HOUR") >= 0)
+         ObjectSetString(0, g_prefix + "INP_SG_HOUR", OBJPROP_TEXT, StringFormat("%02d", g_form_sg_hour));
+      if(ObjectFind(0, g_prefix + "INP_SG_MIN") >= 0)
+         ObjectSetString(0, g_prefix + "INP_SG_MIN", OBJPROP_TEXT, StringFormat("%02d", g_form_sg_min));
+      if(ObjectFind(0, g_prefix + "INP_SG_SEC") >= 0)
+         ObjectSetString(0, g_prefix + "INP_SG_SEC", OBJPROP_TEXT, StringFormat("%02d", g_form_sg_sec));
+   }
+   
+   // Capture Partial Close value
+   if(ObjectFind(0, g_prefix + "INP_PARTIAL_VAL") >= 0)
+   {
+      double p_val = ParseDoubleClean(ObjectGetString(0, g_prefix + "INP_PARTIAL_VAL", OBJPROP_TEXT));
+      if(p_val > 0.0) g_form_partial_val = p_val;
+   }
+   
    if(ObjectFind(0, g_prefix + "INP_BULL_MAX") >= 0)
    {
       string b_val = ObjectGetString(0, g_prefix + "INP_BULL_MAX", OBJPROP_TEXT);
@@ -4116,6 +5132,61 @@ void OnChartEvent(const int id,
          CreateDashboardUI();
          return;
       }
+      else if(sparam == g_prefix + "BTN_TOGGLE_SG_MODE")
+      {
+         CaptureFormInputs();
+         if(g_form_sg_mode == START_GUARD_TIMER)
+         {
+            g_form_sg_mode = START_GUARD_WIB;
+            if(g_form_sg_hour == 0 && g_form_sg_min == 1 && g_form_sg_sec == 0)
+            {
+               MqlDateTime dt_wib;
+               TimeToStruct(TimeGMT() + (7 * 3600), dt_wib);
+               g_form_sg_hour = dt_wib.hour;
+               g_form_sg_min  = dt_wib.min;
+               g_form_sg_sec  = 0;
+            }
+            NormalizeWibClockHMS(g_form_sg_hour, g_form_sg_min, g_form_sg_sec);
+         }
+         else
+         {
+            g_form_sg_mode = START_GUARD_TIMER;
+            g_form_sg_hour = 0;
+            g_form_sg_min  = InpStartGuardMin;
+            g_form_sg_sec  = InpStartGuardSec;
+            NormalizeTimerMinSec(g_form_sg_min, g_form_sg_sec);
+         }
+         CreateDashboardUI();
+         return;
+      }
+      else if(sparam == g_prefix + "BTN_TOGGLE_PARTIAL")
+      {
+         CaptureFormInputs();
+         g_form_partial_on = !g_form_partial_on;
+         CreateDashboardUI();
+         return;
+      }
+      else if(sparam == g_prefix + "BTN_TOGGLE_PARTIAL_MODE")
+      {
+         CaptureFormInputs();
+         if(g_form_partial_mode == PARTIAL_MONEY)
+         {
+            g_form_partial_mode = PARTIAL_REWARD_PCT;
+            g_form_partial_val  = 50.0;
+         }
+         else if(g_form_partial_mode == PARTIAL_REWARD_PCT)
+         {
+            g_form_partial_mode = PARTIAL_FIXED_LOT;
+            g_form_partial_val  = 0.01;
+         }
+         else
+         {
+            g_form_partial_mode = PARTIAL_MONEY;
+            g_form_partial_val  = InpPartialValue;
+         }
+         CreateDashboardUI();
+         return;
+      }
       else if(sparam == g_prefix + "BTN_TOGGLE_MAX_ORD")
       {
          CaptureFormInputs();
@@ -4173,6 +5244,13 @@ void OnChartEvent(const int id,
          g_form_continuation= InpContinuationMode;
          g_form_delay_pct  = InpDelayTFPct;
          g_form_delay_close= InpDelayIsTfClose;
+         g_form_sg_mode    = InpStartGuardMode;
+         g_form_sg_hour    = InpStartGuardHour;
+         g_form_sg_min     = InpStartGuardMin;
+         g_form_sg_sec     = InpStartGuardSec;
+         g_form_partial_on = InpEnablePartial;
+         g_form_partial_mode = InpPartialMode;
+         g_form_partial_val  = InpPartialValue;
          g_form_sig_eng    = InpDefaultSigEng;
          g_form_sig_hmr    = InpDefaultSigHmrSS;
          g_form_sig_stoch  = InpDefaultSigStochHA;
@@ -4328,6 +5406,35 @@ void OnChartEvent(const int id,
          if(delay_pct_val < 0) delay_pct_val = 0;
          if(delay_pct_val > 99) delay_pct_val = 99;
          
+         int sg_h_val = g_form_sg_hour;
+         int sg_m_val = g_form_sg_min;
+         int sg_s_val = g_form_sg_sec;
+         if(g_form_sg_mode == START_GUARD_TIMER)
+         {
+            if(ObjectFind(0, g_prefix + "INP_SG_MIN") >= 0)
+               sg_m_val = (int)StringToInteger(ObjectGetString(0, g_prefix + "INP_SG_MIN", OBJPROP_TEXT));
+            if(ObjectFind(0, g_prefix + "INP_SG_SEC") >= 0)
+               sg_s_val = (int)StringToInteger(ObjectGetString(0, g_prefix + "INP_SG_SEC", OBJPROP_TEXT));
+            NormalizeTimerMinSec(sg_m_val, sg_s_val);
+            sg_h_val = 0;
+         }
+         else
+         {
+            if(ObjectFind(0, g_prefix + "INP_SG_HOUR") >= 0)
+               sg_h_val = (int)StringToInteger(ObjectGetString(0, g_prefix + "INP_SG_HOUR", OBJPROP_TEXT));
+            if(ObjectFind(0, g_prefix + "INP_SG_MIN") >= 0)
+               sg_m_val = (int)StringToInteger(ObjectGetString(0, g_prefix + "INP_SG_MIN", OBJPROP_TEXT));
+            if(ObjectFind(0, g_prefix + "INP_SG_SEC") >= 0)
+               sg_s_val = (int)StringToInteger(ObjectGetString(0, g_prefix + "INP_SG_SEC", OBJPROP_TEXT));
+            NormalizeWibClockHMS(sg_h_val, sg_m_val, sg_s_val);
+         }
+         
+         double partial_val_input = g_form_partial_val;
+         if(ObjectFind(0, g_prefix + "INP_PARTIAL_VAL") >= 0)
+            partial_val_input = ParseDoubleClean(ObjectGetString(0, g_prefix + "INP_PARTIAL_VAL", OBJPROP_TEXT));
+         if(partial_val_input <= 0.0)
+            partial_val_input = (g_form_partial_mode == PARTIAL_FIXED_LOT) ? 0.01 : 50.0;
+         
          string b_filter = "ALL";
          string s_filter = "ALL";
          
@@ -4379,6 +5486,10 @@ void OnChartEvent(const int id,
          g_form_entry_mult= mult_val;
          g_form_multi_tp = multi_tp_val;
          g_form_delay_pct = delay_pct_val;
+         g_form_sg_hour   = sg_h_val;
+         g_form_sg_min    = sg_m_val;
+         g_form_sg_sec    = sg_s_val;
+         g_form_partial_val = partial_val_input;
          g_form_max_orders= max_ord_val;
          g_form_bmax      = b_filter;
          g_form_smin      = s_filter;
@@ -4432,6 +5543,23 @@ void OnChartEvent(const int id,
          g_rules[target_idx].sig_stoch_ha        = g_form_sig_stoch;
          g_rules[target_idx].signal_mode         = g_form_sig_mode;
          g_rules[target_idx].continuation_mode   = g_form_continuation;
+         g_rules[target_idx].start_guard_mode    = g_form_sg_mode;
+         g_rules[target_idx].start_guard_hour    = sg_h_val;
+         g_rules[target_idx].start_guard_min     = sg_m_val;
+         g_rules[target_idx].start_guard_sec     = sg_s_val;
+         g_rules[target_idx].enable_partial      = g_form_partial_on;
+         g_rules[target_idx].partial_mode        = g_form_partial_mode;
+         g_rules[target_idx].partial_value       = partial_val_input;
+         ArmRuleStartGuard(g_rules[target_idx]);
+         g_rules[target_idx].was_entry_blocked   = false;
+         g_rules[target_idx].buy_loss_lock       = false;
+         g_rules[target_idx].buy_last_loss_sl    = 0.0;
+         g_rules[target_idx].sell_loss_lock      = false;
+         g_rules[target_idx].sell_last_loss_sl   = 0.0;
+         g_rules[target_idx].seq_cycle_active    = false;
+         g_rules[target_idx].seq_cycle_dir       = POSITION_TYPE_BUY;
+         g_rules[target_idx].seq_cycle_sl        = 0.0;
+         g_rules[target_idx].seq_cycle_ticket_cnt= 0;
          g_rules[target_idx].bull_bound_entered_time = 0;
          g_rules[target_idx].bear_bound_entered_time = 0;
          g_rules[target_idx].bull_bound_exit_time    = 0;
@@ -4492,6 +5620,13 @@ void OnChartEvent(const int id,
             g_form_multi_tp    = g_rules[i].multi_tp;
             g_form_delay_pct    = g_rules[i].delay_tf_pct;
             g_form_delay_close  = g_rules[i].delay_is_tf_close;
+            g_form_sg_mode      = g_rules[i].start_guard_mode;
+            g_form_sg_hour      = g_rules[i].start_guard_hour;
+            g_form_sg_min       = g_rules[i].start_guard_min;
+            g_form_sg_sec       = g_rules[i].start_guard_sec;
+            g_form_partial_on   = g_rules[i].enable_partial;
+            g_form_partial_mode = g_rules[i].partial_mode;
+            g_form_partial_val  = g_rules[i].partial_value;
             g_form_sig_eng      = g_rules[i].sig_engulfing;
             g_form_sig_hmr      = g_rules[i].sig_hammer_ss;
             g_form_sig_stoch    = g_rules[i].sig_stoch_ha;
@@ -4533,6 +5668,14 @@ void OnChartEvent(const int id,
             if(g_rules[i].active)
             {
                g_rules[i].orders_opened_count = 0; // Reset counter whenever manually reactivated
+               ArmRuleStartGuard(g_rules[i]);
+               g_rules[i].was_entry_blocked    = false;
+               g_rules[i].buy_loss_lock        = false;
+               g_rules[i].buy_last_loss_sl     = 0.0;
+               g_rules[i].sell_loss_lock       = false;
+               g_rules[i].sell_last_loss_sl    = 0.0;
+               g_rules[i].seq_cycle_active     = false;
+               g_rules[i].seq_cycle_ticket_cnt = 0;
                // Clean-slate runtime bound & signal history to prevent residual grace period or old bars from triggering
                g_rules[i].bull_bound_entered_time = 0;
                g_rules[i].bear_bound_entered_time = 0;
@@ -4564,6 +5707,7 @@ void OnTick()
    if(!g_master_power_enabled) return;
    
    AdoptOpenEAPositions();
+   ProcessPartialClose();
    ProcessAutoTrailSLTP();
    
    int total_rules = ArraySize(g_rules);
@@ -4572,6 +5716,9 @@ void OnTick()
    for(int r = 0; r < total_rules; r++)
    {
       if(!g_rules[r].active) continue;
+      
+      // Evaluate completed sequential cycle (Multi-TP net profit) before any entry checks
+      EvaluateClosedSeqCycle(r);
       
       // Check max orders limit (e.g. max_orders = 1 means 1x open then paused)
       if(g_rules[r].max_orders > 0 && g_rules[r].orders_opened_count >= g_rules[r].max_orders)
@@ -4586,16 +5733,6 @@ void OnTick()
          continue;
       }
       
-      // Sequential / Continuation Entry Gate:
-      // - If continuation_mode == false: no new cycle while ANY position from this EA is still open on this symbol.
-      // - If continuation_mode == true: allowed to enter again, but only in the SAME direction as currently open positions.
-      //   (e.g., if open positions are BUY, only subsequent BUY signals may fire; SELL signals are blocked, and vice versa).
-      if(!g_rules[r].continuation_mode)
-      {
-         if(CountOpenPositions(g_rules[r].symbol) > 0)
-            continue;
-      }
-      
       string sym = g_rules[r].symbol;
       ENUM_TIMEFRAMES tf = g_rules[r].timeframe;
       
@@ -4607,28 +5744,74 @@ void OnTick()
       double spread = ask - bid;
       int digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
       
+      ENUM_TIMEFRAMES cand_tf[];
+      int cand_total = CandidateTFs(tf, g_rules[r].allow_m1_fallback, cand_tf);
+      
+      // ===================================================================
+      // REALTIME ENTRY GATES + CLEAN-SLATE RESET WHEN BLOCKED
+      // 1. Start Guard (Timer 01:00 default or WIB Clock)
+      // 2. Continuation OFF: blocked while ANY EA position is open on symbol
+      // 3. Continuation ON: blocked unless ALL open EA positions on symbol have SL at Break-Even
+      // While blocked, reset price bound grace & sync TF Close bar markers so NO stale
+      // condition from prior entries or locked periods can trigger once unblocked.
+      // ===================================================================
+      bool blocked_start_guard = !IsRuleStartGuardReady(g_rules[r]);
+      bool blocked_seq_open    = (!g_rules[r].continuation_mode && CountOpenPositions(g_rules[r].symbol) > 0);
+      bool blocked_cont_be     = (g_rules[r].continuation_mode && CountOpenPositions(g_rules[r].symbol) > 0 && !AreAllOpenPositionsAtBE(g_rules[r].symbol));
+      
+      if(blocked_start_guard || blocked_seq_open || blocked_cont_be)
+      {
+         ResetRuleRealtimeState(r, cand_tf, cand_total);
+         g_rules[r].was_entry_blocked = true;
+         continue;
+      }
+      if(g_rules[r].was_entry_blocked)
+      {
+         g_rules[r].was_entry_blocked = false;
+      }
+      
       // Realtime ATR 50%: basis = own TF, except M1 which uses M5 candles
       ENUM_TIMEFRAMES atr_tf = AtrBaseTF(tf);
       double atr_50 = CalculateATR50(sym, atr_tf, InpATRPeriod);
       if(atr_50 <= 0) continue;
       
-      ENUM_TIMEFRAMES cand_tf[];
-      int cand_total = CandidateTFs(tf, g_rules[r].allow_m1_fallback, cand_tf);
-      
       // ===================================================================
-      // PRICE BOUND GRACE PERIOD (1.5x TF) TRACKING
+      // PRICE BOUND (WITH 1.5x TF GRACE) & POST-LOSS FIXED SL LOCK
       // ===================================================================
       // Toleransi 1.5x TF:
       // - Harus pernah masuk zona bound terlebih dahulu (entered_time > 0).
       // - Saat keluar dari bound, exit_time dicatat dan memberi toleransi 1.5x TF durasi.
-      // - Jika masuk kembali sebelum batas waktu, exit_time direset ke 0.
+      // - Jika Continuation OFF dan arah tersebut pasca-loss (buy_loss_lock / sell_loss_lock):
+      //   aturan 1.5x TF TIDAK berlaku; wajib patuh Price Bound realtime DAN
+      //   entry < last_loss_sl (BUY) / entry > last_loss_sl (SELL) secara fixed tanpa toleransi.
       datetime now_time = TimeCurrent();
       int rule_tf_sec   = PeriodSeconds(tf);
       int grace_period  = (int)(1.5 * rule_tf_sec);
       
+      bool buy_blocked_by_opp_sell = (g_rules[r].continuation_mode && CountOpenPositions(sym, POSITION_TYPE_SELL) > 0);
+      bool buy_post_loss_active    = (!g_rules[r].continuation_mode && g_rules[r].buy_loss_lock && g_rules[r].buy_last_loss_sl > 0.0);
+      
       bool bull_bound_now = EvaluatePriceFilter(ask, g_rules[r].bull_price_filter);
       bool bull_bound_eligible = false;
-      if(g_rules[r].bull_price_filter == "" || g_rules[r].bull_price_filter == "ALL" || g_rules[r].bull_price_filter == "BEBAS")
+      if(buy_blocked_by_opp_sell)
+      {
+         g_rules[r].bull_bound_entered_time = 0;
+         g_rules[r].bull_bound_exit_time    = 0;
+         for(int c = 0; c < cand_total && c < 2; c++)
+         {
+            datetime bt = (datetime)SeriesInfoInteger(sym, cand_tf[c], SERIES_LASTBAR_DATE);
+            if(bt > 0) g_rules[r].bull_last_checked_bar[c] = bt;
+         }
+         bull_bound_eligible = false;
+      }
+      else if(buy_post_loss_active)
+      {
+         // Post-loss fixed rule: NO 1.5x TF grace, must obey Price Bound realtime AND Ask < buy_last_loss_sl
+         g_rules[r].bull_bound_entered_time = 0;
+         g_rules[r].bull_bound_exit_time    = 0;
+         bull_bound_eligible = (bull_bound_now && ask < g_rules[r].buy_last_loss_sl);
+      }
+      else if(g_rules[r].bull_price_filter == "" || g_rules[r].bull_price_filter == "ALL" || g_rules[r].bull_price_filter == "BEBAS")
       {
          bull_bound_eligible = true;
       }
@@ -4656,9 +5839,30 @@ void OnTick()
          }
       }
       
+      bool sell_blocked_by_opp_buy = (g_rules[r].continuation_mode && CountOpenPositions(sym, POSITION_TYPE_BUY) > 0);
+      bool sell_post_loss_active   = (!g_rules[r].continuation_mode && g_rules[r].sell_loss_lock && g_rules[r].sell_last_loss_sl > 0.0);
+      
       bool bear_bound_now = EvaluatePriceFilter(bid, g_rules[r].bear_price_filter);
       bool bear_bound_eligible = false;
-      if(g_rules[r].bear_price_filter == "" || g_rules[r].bear_price_filter == "ALL" || g_rules[r].bear_price_filter == "BEBAS")
+      if(sell_blocked_by_opp_buy)
+      {
+         g_rules[r].bear_bound_entered_time = 0;
+         g_rules[r].bear_bound_exit_time    = 0;
+         for(int c = 0; c < cand_total && c < 2; c++)
+         {
+            datetime bt = (datetime)SeriesInfoInteger(sym, cand_tf[c], SERIES_LASTBAR_DATE);
+            if(bt > 0) g_rules[r].bear_last_checked_bar[c] = bt;
+         }
+         bear_bound_eligible = false;
+      }
+      else if(sell_post_loss_active)
+      {
+         // Post-loss fixed rule: NO 1.5x TF grace, must obey Price Bound realtime AND Bid > sell_last_loss_sl
+         g_rules[r].bear_bound_entered_time = 0;
+         g_rules[r].bear_bound_exit_time    = 0;
+         bear_bound_eligible = (bear_bound_now && bid > g_rules[r].sell_last_loss_sl);
+      }
+      else if(g_rules[r].bear_price_filter == "" || g_rules[r].bear_price_filter == "ALL" || g_rules[r].bear_price_filter == "BEBAS")
       {
          bear_bound_eligible = true;
       }
@@ -4692,10 +5896,12 @@ void OnTick()
          {
             if(g_rules[r].max_orders > 0 && g_rules[r].orders_opened_count >= g_rules[r].max_orders)
                break;
-            // Continuation gate for BUY: blocked if any SELL position is open; or if non-continuation and ANY position open
+            // Continuation gate for BUY: blocked if any SELL position is open; or if non-continuation and ANY position open; or if continuation ON and any open position not at BE
             if(!g_rules[r].continuation_mode && CountOpenPositions(sym) > 0)
                break;
             if(g_rules[r].continuation_mode && CountOpenPositions(sym, POSITION_TYPE_SELL) > 0)
+               break;
+            if(g_rules[r].continuation_mode && CountOpenPositions(sym) > 0 && !AreAllOpenPositionsAtBE(sym))
                break;
             
             ENUM_TIMEFRAMES sig_tf = cand_tf[c];
@@ -4909,11 +6115,17 @@ void OnTick()
                plan_cnt = 1;
             }
             
+            double unscaled_lot[16];
+            for(int u = 0; u < plan_cnt; u++) unscaled_lot[u] = NormalizeLotSize(sym, plan_lot[u]);
+            ScaleMultiOrderLotsForMargin(sym, ORDER_TYPE_BUY, ask, plan_lot, plan_ent, plan_cnt);
+            
             double pip_sz = GetSmartPipSize(sym);
             if(pip_sz <= 0) pip_sz = _Point;
             double sl_pips = (pip_sz > 0) ? MathAbs(ask - sl_price) / pip_sz : 0.0;
             string sig_short = GetShortSignalCode(sig_name);
             
+            ulong entry_cycle_id = ++g_next_cycle_id;
+            ulong opened_tickets[16];
             int opened = 0;
             int m_ord = 0;
             for(int p = 0; p < plan_cnt; p++)
@@ -4928,38 +6140,32 @@ void OnTick()
                   m_ord++;
                   double orig_plan_lot = NormalizeLotSize(sym, plan_lot[p]);
                   double cur_lot = GetMaxAffordableLot(sym, ORDER_TYPE_BUY, ask, orig_plan_lot);
+                  double notify_req_lot = unscaled_lot[p];
                   string order_comment = FormatEntryBrokerComment(r + 1, sig_short, p + 1, plan_cnt, g_rules[r].sl_mode, sl_pips, g_rules[r].tp_mode, effective_rr, tp_pips);
                   
                   bool trade_ok = m_trade.Buy(cur_lot, sym, ask, sl_price, cur_tp, order_comment);
-                  if(!trade_ok && m_trade.ResultRetcode() == TRADE_RETCODE_NO_MONEY)
+                  if(!trade_ok && (m_trade.ResultRetcode() == TRADE_RETCODE_NO_MONEY || m_trade.ResultRetcode() == TRADE_RETCODE_LIMIT_VOLUME))
                   {
                      double min_l  = SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN);
                      double step_l = SymbolInfoDouble(sym, SYMBOL_VOLUME_STEP);
                      if(min_l <= 0)  min_l  = 0.01;
                      if(step_l <= 0) step_l = 0.01;
-                     double retry_lot = cur_lot;
-                     for(int attempt = 0; attempt < 5; attempt++)
+                     double hi_lot = cur_lot;
+                     for(int attempt = 0; attempt < 12; attempt++)
                      {
-                        double free_m = AccountInfoDouble(ACCOUNT_MARGIN_FREE);
-                        double test_m = 0.0;
-                        if(OrderCalcMargin(ORDER_TYPE_BUY, sym, retry_lot, ask, test_m) && test_m > 0.0)
+                        double retry_lot = GetMaxAffordableLot(sym, ORDER_TYPE_BUY, ask, NormalizeLotSize(sym, hi_lot - step_l));
+                        if(retry_lot >= hi_lot)
                         {
-                           double per_lot_m = test_m / retry_lot;
-                           double max_afford = (free_m * 0.90) / per_lot_m;
-                           retry_lot = NormalizeLotSize(sym, max_afford);
+                           double half_step = MathMax(step_l, (hi_lot - min_l) * 0.5);
+                           retry_lot = NormalizeLotSize(sym, hi_lot - half_step);
                         }
-                        else
-                        {
-                           retry_lot = NormalizeLotSize(sym, retry_lot - step_l);
-                        }
-                        if(retry_lot < min_l) break;
-                        if(retry_lot >= cur_lot) retry_lot = NormalizeLotSize(sym, cur_lot - step_l);
-                        if(retry_lot < min_l) break;
+                        if(retry_lot < min_l || retry_lot >= hi_lot) break;
                         
                         cur_lot = retry_lot;
+                        hi_lot  = retry_lot;
                         trade_ok = m_trade.Buy(cur_lot, sym, ask, sl_price, cur_tp, order_comment);
                         if(trade_ok) break;
-                        if(m_trade.ResultRetcode() != TRADE_RETCODE_NO_MONEY) break;
+                        if(m_trade.ResultRetcode() != TRADE_RETCODE_NO_MONEY && m_trade.ResultRetcode() != TRADE_RETCODE_LIMIT_VOLUME) break;
                      }
                   }
                   
@@ -4968,14 +6174,15 @@ void OnTick()
                      ulong ord_tkt  = m_trade.ResultOrder();
                      ulong deal_tkt = m_trade.ResultDeal();
                      ulong pos_tkt  = ResolvePositionTicket(ord_tkt, deal_tkt, sym);
+                     ulong final_tkt = (pos_tkt > 0 ? pos_tkt : ord_tkt);
+                     if(opened < 16) opened_tickets[opened] = final_tkt;
                      opened++;
                      
                      double atr100 = atr_50 * 2.0;
-                     if(g_rules[r].enable_trail)
-                        RegisterPositionTracking(pos_tkt > 0 ? pos_tkt : ord_tkt, sym, tf, atr100, ask, cur_tp, g_rules[r].trail_max_dist, g_rules[r].atr_multiplier, g_rules[r].trail_be_rem_dist_pct, g_rules[r].trail_ext_rem_dist_pct, g_rules[r].be_mode, g_rules[r].trail_be_profit_mult);
+                     if(g_rules[r].enable_trail || g_rules[r].enable_partial)
+                        RegisterPositionTracking(final_tkt, sym, tf, atr100, ask, cur_tp, g_rules[r].trail_max_dist, g_rules[r].atr_multiplier, g_rules[r].trail_be_rem_dist_pct, g_rules[r].trail_ext_rem_dist_pct, g_rules[r].be_mode, g_rules[r].trail_be_profit_mult, entry_cycle_id, g_rules[r].enable_trail, g_rules[r].enable_partial, g_rules[r].partial_mode, g_rules[r].partial_value);
                      
-                     ulong final_tkt = (pos_tkt > 0 ? pos_tkt : ord_tkt);
-                     string msg = FormatEntryNotificationMsg("BUY", sym, sig_tf, r + 1, sig_short, p + 1, plan_cnt, final_tkt, cur_lot, ask, sl_price, sl_pips, g_rules[r].sl_mode, cur_tp, tp_pips, g_rules[r].tp_mode, effective_rr, sig_bar_time, orig_plan_lot);
+                     string msg = FormatEntryNotificationMsg("BUY", sym, sig_tf, r + 1, sig_short, p + 1, plan_cnt, final_tkt, cur_lot, ask, sl_price, sl_pips, g_rules[r].sl_mode, cur_tp, tp_pips, g_rules[r].tp_mode, effective_rr, sig_bar_time, notify_req_lot);
                      if(InpEnableSoundAlerts) Alert(msg);
                      if(InpEnablePushAlerts)  SendNotification(msg);
                      Print(msg);
@@ -4991,6 +6198,21 @@ void OnTick()
             
             if(opened > 0)
             {
+               if(!g_rules[r].continuation_mode)
+               {
+                  g_rules[r].seq_cycle_active     = true;
+                  g_rules[r].seq_cycle_dir        = POSITION_TYPE_BUY;
+                  g_rules[r].seq_cycle_sl         = sl_price;
+                  g_rules[r].seq_cycle_ticket_cnt = MathMin(opened, 16);
+                  for(int tk = 0; tk < g_rules[r].seq_cycle_ticket_cnt; tk++)
+                     g_rules[r].seq_cycle_tickets[tk] = opened_tickets[tk];
+               }
+               // Clear bound grace timers so subsequent entries must pass conditions realtime
+               g_rules[r].bull_bound_entered_time = 0;
+               g_rules[r].bull_bound_exit_time    = 0;
+               g_rules[r].bear_bound_entered_time = 0;
+               g_rules[r].bear_bound_exit_time    = 0;
+               
                g_rules[r].orders_opened_count++;
                if(g_rules[r].max_orders > 0 && g_rules[r].orders_opened_count >= g_rules[r].max_orders)
                {
@@ -5010,10 +6232,12 @@ void OnTick()
          {
             if(g_rules[r].max_orders > 0 && g_rules[r].orders_opened_count >= g_rules[r].max_orders)
                break;
-            // Continuation gate for SELL: blocked if any BUY position is open; or if non-continuation and ANY position open
+            // Continuation gate for SELL: blocked if any BUY position is open; or if non-continuation and ANY position open; or if continuation ON and any open position not at BE
             if(!g_rules[r].continuation_mode && CountOpenPositions(sym) > 0)
                break;
             if(g_rules[r].continuation_mode && CountOpenPositions(sym, POSITION_TYPE_BUY) > 0)
+               break;
+            if(g_rules[r].continuation_mode && CountOpenPositions(sym) > 0 && !AreAllOpenPositionsAtBE(sym))
                break;
             
             ENUM_TIMEFRAMES sig_tf = cand_tf[c];
@@ -5224,11 +6448,17 @@ void OnTick()
                plan_cnt = 1;
             }
             
+            double unscaled_lot[16];
+            for(int u = 0; u < plan_cnt; u++) unscaled_lot[u] = NormalizeLotSize(sym, plan_lot[u]);
+            ScaleMultiOrderLotsForMargin(sym, ORDER_TYPE_SELL, bid, plan_lot, plan_ent, plan_cnt);
+            
             double pip_sz = GetSmartPipSize(sym);
             if(pip_sz <= 0) pip_sz = _Point;
             double sl_pips = (pip_sz > 0) ? MathAbs(bid - sl_price) / pip_sz : 0.0;
             string sig_short = GetShortSignalCode(sig_name);
 
+            ulong entry_cycle_id = ++g_next_cycle_id;
+            ulong opened_tickets[16];
             int opened = 0;
             int m_ord = 0;
             for(int p = 0; p < plan_cnt; p++)
@@ -5243,38 +6473,32 @@ void OnTick()
                   m_ord++;
                   double orig_plan_lot = NormalizeLotSize(sym, plan_lot[p]);
                   double cur_lot = GetMaxAffordableLot(sym, ORDER_TYPE_SELL, bid, orig_plan_lot);
+                  double notify_req_lot = unscaled_lot[p];
                   string order_comment = FormatEntryBrokerComment(r + 1, sig_short, p + 1, plan_cnt, g_rules[r].sl_mode, sl_pips, g_rules[r].tp_mode, effective_rr, tp_pips);
                   
                   bool trade_ok = m_trade.Sell(cur_lot, sym, bid, sl_price, cur_tp, order_comment);
-                  if(!trade_ok && m_trade.ResultRetcode() == TRADE_RETCODE_NO_MONEY)
+                  if(!trade_ok && (m_trade.ResultRetcode() == TRADE_RETCODE_NO_MONEY || m_trade.ResultRetcode() == TRADE_RETCODE_LIMIT_VOLUME))
                   {
                      double min_l  = SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN);
                      double step_l = SymbolInfoDouble(sym, SYMBOL_VOLUME_STEP);
                      if(min_l <= 0)  min_l  = 0.01;
                      if(step_l <= 0) step_l = 0.01;
-                     double retry_lot = cur_lot;
-                     for(int attempt = 0; attempt < 5; attempt++)
+                     double hi_lot = cur_lot;
+                     for(int attempt = 0; attempt < 12; attempt++)
                      {
-                        double free_m = AccountInfoDouble(ACCOUNT_MARGIN_FREE);
-                        double test_m = 0.0;
-                        if(OrderCalcMargin(ORDER_TYPE_SELL, sym, retry_lot, bid, test_m) && test_m > 0.0)
+                        double retry_lot = GetMaxAffordableLot(sym, ORDER_TYPE_SELL, bid, NormalizeLotSize(sym, hi_lot - step_l));
+                        if(retry_lot >= hi_lot)
                         {
-                           double per_lot_m = test_m / retry_lot;
-                           double max_afford = (free_m * 0.90) / per_lot_m;
-                           retry_lot = NormalizeLotSize(sym, max_afford);
+                           double half_step = MathMax(step_l, (hi_lot - min_l) * 0.5);
+                           retry_lot = NormalizeLotSize(sym, hi_lot - half_step);
                         }
-                        else
-                        {
-                           retry_lot = NormalizeLotSize(sym, retry_lot - step_l);
-                        }
-                        if(retry_lot < min_l) break;
-                        if(retry_lot >= cur_lot) retry_lot = NormalizeLotSize(sym, cur_lot - step_l);
-                        if(retry_lot < min_l) break;
+                        if(retry_lot < min_l || retry_lot >= hi_lot) break;
                         
                         cur_lot = retry_lot;
+                        hi_lot  = retry_lot;
                         trade_ok = m_trade.Sell(cur_lot, sym, bid, sl_price, cur_tp, order_comment);
                         if(trade_ok) break;
-                        if(m_trade.ResultRetcode() != TRADE_RETCODE_NO_MONEY) break;
+                        if(m_trade.ResultRetcode() != TRADE_RETCODE_NO_MONEY && m_trade.ResultRetcode() != TRADE_RETCODE_LIMIT_VOLUME) break;
                      }
                   }
                   
@@ -5283,14 +6507,15 @@ void OnTick()
                      ulong ord_tkt  = m_trade.ResultOrder();
                      ulong deal_tkt = m_trade.ResultDeal();
                      ulong pos_tkt  = ResolvePositionTicket(ord_tkt, deal_tkt, sym);
+                     ulong final_tkt = (pos_tkt > 0 ? pos_tkt : ord_tkt);
+                     if(opened < 16) opened_tickets[opened] = final_tkt;
                      opened++;
                      
                      double atr100 = atr_50 * 2.0;
-                     if(g_rules[r].enable_trail)
-                        RegisterPositionTracking(pos_tkt > 0 ? pos_tkt : ord_tkt, sym, tf, atr100, bid, cur_tp, g_rules[r].trail_max_dist, g_rules[r].atr_multiplier, g_rules[r].trail_be_rem_dist_pct, g_rules[r].trail_ext_rem_dist_pct, g_rules[r].be_mode, g_rules[r].trail_be_profit_mult);
+                     if(g_rules[r].enable_trail || g_rules[r].enable_partial)
+                        RegisterPositionTracking(final_tkt, sym, tf, atr100, bid, cur_tp, g_rules[r].trail_max_dist, g_rules[r].atr_multiplier, g_rules[r].trail_be_rem_dist_pct, g_rules[r].trail_ext_rem_dist_pct, g_rules[r].be_mode, g_rules[r].trail_be_profit_mult, entry_cycle_id, g_rules[r].enable_trail, g_rules[r].enable_partial, g_rules[r].partial_mode, g_rules[r].partial_value);
                      
-                     ulong final_tkt = (pos_tkt > 0 ? pos_tkt : ord_tkt);
-                     string msg = FormatEntryNotificationMsg("SELL", sym, sig_tf, r + 1, sig_short, p + 1, plan_cnt, final_tkt, cur_lot, bid, sl_price, sl_pips, g_rules[r].sl_mode, cur_tp, tp_pips, g_rules[r].tp_mode, effective_rr, sig_bar_time, orig_plan_lot);
+                     string msg = FormatEntryNotificationMsg("SELL", sym, sig_tf, r + 1, sig_short, p + 1, plan_cnt, final_tkt, cur_lot, bid, sl_price, sl_pips, g_rules[r].sl_mode, cur_tp, tp_pips, g_rules[r].tp_mode, effective_rr, sig_bar_time, notify_req_lot);
                      if(InpEnableSoundAlerts) Alert(msg);
                      if(InpEnablePushAlerts)  SendNotification(msg);
                      Print(msg);
@@ -5306,6 +6531,21 @@ void OnTick()
             
             if(opened > 0)
             {
+               if(!g_rules[r].continuation_mode)
+               {
+                  g_rules[r].seq_cycle_active     = true;
+                  g_rules[r].seq_cycle_dir        = POSITION_TYPE_SELL;
+                  g_rules[r].seq_cycle_sl         = sl_price;
+                  g_rules[r].seq_cycle_ticket_cnt = MathMin(opened, 16);
+                  for(int tk = 0; tk < g_rules[r].seq_cycle_ticket_cnt; tk++)
+                     g_rules[r].seq_cycle_tickets[tk] = opened_tickets[tk];
+               }
+               // Clear bound grace timers so subsequent entries must pass conditions realtime
+               g_rules[r].bull_bound_entered_time = 0;
+               g_rules[r].bull_bound_exit_time    = 0;
+               g_rules[r].bear_bound_entered_time = 0;
+               g_rules[r].bear_bound_exit_time    = 0;
+               
                g_rules[r].orders_opened_count++;
                if(g_rules[r].max_orders > 0 && g_rules[r].orders_opened_count >= g_rules[r].max_orders)
                {

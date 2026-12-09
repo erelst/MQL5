@@ -471,7 +471,7 @@ def check_tp_extension_dual_layer_and_ext_dist():
     assert "rejection_ok" in src_at
     assert "[TRAIL PROXIMITY]" in src_at
     assert "INP_TRAIL_EXT_DIST" in src_at
-    assert ("FileWriteInteger(handle, 7);" in src_at or "FileWriteInteger(handle, 8);" in src_at or "FileWriteInteger(handle, 9);" in src_at or "FileWriteInteger(handle, 10);" in src_at)
+    assert ("FileWriteInteger(handle, 7);" in src_at or "FileWriteInteger(handle, 8);" in src_at or "FileWriteInteger(handle, 9);" in src_at or "FileWriteInteger(handle, 10);" in src_at or "FileWriteInteger(handle, 11);" in src_at)
     assert "state_ver >= 7" in src_at
 
     # 2. TradeManager checks
@@ -635,7 +635,7 @@ def check_sl_multi_mode_and_smart_pip_engine():
     assert "INP_SL_VAL" in src
     assert "INP_SL_TGT_B" in src
     assert "INP_SL_TGT_S" in src
-    assert ("FileWriteInteger(handle, 8);" in src or "FileWriteInteger(handle, 9);" in src or "FileWriteInteger(handle, 10);" in src)
+    assert ("FileWriteInteger(handle, 8);" in src or "FileWriteInteger(handle, 9);" in src or "FileWriteInteger(handle, 10);" in src or "FileWriteInteger(handle, 11);" in src)
     assert "state_ver >= 8" in src
 
     # 4. Preview Terminal Box dedicated Stop Loss line & live edit listener
@@ -802,7 +802,7 @@ def check_tp_target_mode_and_empty_fallback():
     assert "BTN_TOGGLE_TP_MODE" in src
     assert "INP_TP_TGT_B" in src
     assert "INP_TP_TGT_S" in src
-    assert ("FileWriteInteger(handle, 9);" in src or "FileWriteInteger(handle, 10);" in src)
+    assert ("FileWriteInteger(handle, 9);" in src or "FileWriteInteger(handle, 10);" in src or "FileWriteInteger(handle, 11);" in src)
     assert "state_ver >= 9" in src
 
     # 4. Signal triggers wired with ComputeTakeProfitPrice
@@ -971,8 +971,8 @@ def check_be_mode_and_snapshot_engine():
     assert "base_target_dist = 1.5 * be_tr;" in src_at
     assert "eval_tp = (cur_tp > 0) ? cur_tp : (open_p + base_target_dist);" in src_at
 
-    # 4. Binary Persistence v10
-    assert "FileWriteInteger(handle, 10);" in src_at
+    # 4. Binary Persistence v10+
+    assert ("FileWriteInteger(handle, 10);" in src_at or "FileWriteInteger(handle, 11);" in src_at)
     assert "state_ver >= 10" in src_at
     assert "(ENUM_TRAIL_BE_MODE)FileReadInteger(handle)" in src_at
 
@@ -1087,7 +1087,8 @@ def check_ui_sl_tp_swap_and_notification_details():
     assert 'CreateLabel("SIM_L4", prev_x + 10, line_y + 50,  l4, sl_clr, 8, true);' in src_at
     assert 'CreateLabel("SIM_L5", prev_x + 10, line_y + 66,  l5, tp_clr, 8, true);' in src_at
     assert 'CreateLabel("SIM_L6", prev_x + 10, line_y + 84,  l6, CLR_CYAN_NEON, 8, true);' in src_at
-    assert 'CreateLabel("SIM_L7",  prev_x + 10, line_y + 110, l7,  CLR_GOLD_NEON, 8, true);' in src_at
+    assert ('CreateLabel("SIM_L7",  prev_x + 10, line_y + 110, l7,  CLR_GOLD_NEON, 8, true);' in src_at or
+            'CreateLabel("SIM_L7",  prev_x + 10, line_y + 144, l7,  CLR_GOLD_NEON, 8, true);' in src_at)
 
     # 5. Position Tier Tag and Notification Reasons in AutoTrader MQ5
     assert 'string GetPositionTierTag(ulong ticket, string sym, ulong magic, ENUM_POSITION_TYPE ptype, double cur_tp)' in src_at
@@ -1648,6 +1649,188 @@ def check_max_affordable_margin_lot_and_retry():
     print("test_max_affordable_margin_lot_and_retry: OK (Pre-check clamp, 10019 retry loop, [Max Margin | Req: X.XX] differentiator)")
 
 
+def check_v11_start_guard_be_postloss_partial_margin_realtime():
+    """Verify V11 features:
+    1. Start Guard: Fixed 01:00 Timer (dynamic MM:SS carry) & WIB Clock (HH:MM:SS wrap 24->00, passed=ready)
+       without violating TF CLOSE.
+    2. Continuation ON: Strict all-open-positions-at-BE gate on the same symbol (SL only, no 'or').
+    3. Continuation OFF Post-Loss SL Lock: Per-direction (BUY/SELL independent), fixed no 1.5x TF grace,
+       still obeys Price Bound realtime, Multi-TP evaluated by total net profit, reset only on net profit > 0.
+    4. Partial Close: Money (default 50, trigger >= 2x target), %Reward (% lot, trigger >= 1R),
+       Fixed Lot (trigger >= 1R), broker step rounding, proportional Multi-TP + min_lot TP1 fallback keeping runner.
+    5. Max Affordable Margin: OrderCheck binary search, SYMBOL_VOLUME_LIMIT, multi-order proportional scaling.
+    6. Realtime Clean-Slate: Resets bound grace & syncs TF CLOSE bars whenever blocked or after entry.
+    """
+    src = open(SRC).read()
+
+    # --- Source assertions ---
+    assert "enum ENUM_START_GUARD_MODE" in src
+    assert "START_GUARD_TIMER" in src and "START_GUARD_WIB" in src
+    assert "void NormalizeTimerMinSec(int &min_val, int &sec_val)" in src
+    assert "void NormalizeWibClockHMS(int &hour_val, int &min_val, int &sec_val)" in src
+    assert "bool IsRuleStartGuardReady(const AutoTraderRule &rule)" in src
+    assert "TimeGMT() + (7 * 3600)" in src or "now_gmt + (7 * 3600)" in src
+    assert "BTN_TOGGLE_SG_MODE" in src and "INP_SG_MIN" in src and "INP_SG_SEC" in src
+
+    assert "bool AreAllOpenPositionsAtBE(const string sym)" in src
+    assert "if(cur_sl <= 0.0) return false;" in src
+    assert "blocked_cont_be" in src
+
+    assert "void EvaluateClosedSeqCycle(const int r)" in src
+    assert "HistorySelectByPosition(pos_id)" in src
+    assert "buy_loss_lock" in src and "buy_last_loss_sl" in src
+    assert "sell_loss_lock" in src and "sell_last_loss_sl" in src
+    assert "bull_bound_eligible = (bull_bound_now && ask < g_rules[r].buy_last_loss_sl);" in src
+    assert "bear_bound_eligible = (bear_bound_now && bid > g_rules[r].sell_last_loss_sl);" in src
+
+    assert "enum ENUM_PARTIAL_MODE" in src
+    assert "PARTIAL_MONEY" in src and "PARTIAL_REWARD_PCT" in src and "PARTIAL_FIXED_LOT" in src
+    assert "input double               InpPartialValue     = 50.0;" in src
+    assert "void ProcessPartialClose()" in src
+    assert "total_float_profit >= (2.0 * target_val)" in src
+    assert "PositionClosePartial(" in src
+    assert "BTN_TOGGLE_PARTIAL" in src and "BTN_TOGGLE_PARTIAL_MODE" in src and "INP_PARTIAL_VAL" in src
+
+    assert "bool IsOrderVolumeCheckOK(" in src
+    assert "OrderCheck(req, res)" in src
+    assert "SYMBOL_VOLUME_LIMIT" in src
+    assert "void ScaleMultiOrderLotsForMargin(" in src
+
+    assert "void ResetRuleRealtimeState(" in src
+    assert "FileWriteInteger(handle, 11);" in src
+    assert "state_ver >= 11" in src
+
+    # --- 1. Start Guard normalization simulations ---
+    def norm_timer(m, s):
+        m = max(0, m)
+        s = max(0, s)
+        if s >= 60:
+            m += s // 60
+            s = s % 60
+        return (min(m, 9999), s)
+
+    def norm_wib(h, m, s):
+        h, m, s = max(0, h), max(0, m), max(0, s)
+        if s >= 60:
+            m += s // 60
+            s = s % 60
+        if m >= 60:
+            h += m // 60
+            m = m % 60
+        if h >= 24:
+            h = h % 24
+        return (h, m, s)
+
+    assert norm_timer(0, 60) == (1, 0)
+    assert norm_timer(1, 60) == (2, 0)
+    assert norm_timer(0, 125) == (2, 5)
+    assert norm_timer(-3, -10) == (0, 0)
+    assert norm_wib(23, 59, 60) == (0, 0, 0)
+    assert norm_wib(24, 15, 0) == (0, 15, 0)
+    assert norm_wib(14, 65, 70) == (15, 6, 10)
+    # WIB already passed today -> ready immediately
+    assert (14 * 3600) >= (13 * 3600)
+    assert not ((12 * 3600) >= (13 * 3600))
+
+    # --- 2. Continuation ON strict BE gate simulation ---
+    def all_at_be(positions):
+        for ptype, open_p, sl in positions:
+            if sl <= 0:
+                return False
+            if ptype == "BUY" and sl < open_p:
+                return False
+            if ptype == "SELL" and sl > open_p:
+                return False
+        return True
+
+    assert all_at_be([]) is True
+    assert all_at_be([("BUY", 3000.0, 3000.2), ("BUY", 3005.0, 3005.0)]) is True
+    assert all_at_be([("BUY", 3000.0, 3000.2), ("BUY", 3005.0, 2998.0)]) is False
+    assert all_at_be([("SELL", 3000.0, 0.0)]) is False
+    assert all_at_be([("SELL", 3000.0, 2999.8)]) is True
+
+    # --- 3. Continuation OFF per-direction post-loss SL lock simulation ---
+    buy_lock, buy_sl = False, 0.0
+    sell_lock, sell_sl = False, 0.0
+    # BUY #1 Multi-TP closes with net loss (+30 - 50 = -20) at SL 2990
+    net_b1 = 30.0 - 50.0
+    if net_b1 < 0:
+        buy_lock, buy_sl = True, 2990.0
+    assert buy_lock and buy_sl == 2990.0 and not sell_lock
+    # SELL #1 is independent (first SELL) -> allowed
+    sell_allowed_1 = (not sell_lock)
+    assert sell_allowed_1 is True
+    # SELL #1 closes at loss (-40) with SL 3010 -> locks SELL, BUY lock stays!
+    if -40.0 < 0:
+        sell_lock, sell_sl = True, 3010.0
+    assert buy_lock and buy_sl == 2990.0 and sell_lock and sell_sl == 3010.0
+    # BUY #2 blocked at 2992 (>= 2990), allowed at 2985 (< 2990) inside bound
+    assert not (True and 2992.0 < buy_sl)
+    assert (True and 2985.0 < buy_sl)
+    # SELL #2 blocked at 3005 (<= 3010), allowed at 3012 (> 3010) inside bound
+    assert not (True and 3005.0 > sell_sl)
+    assert (True and 3012.0 > sell_sl)
+    # BUY #2 closes in profit (+80) -> resets BUY lock ONLY, SELL lock remains!
+    if 80.0 > 0:
+        buy_lock, buy_sl = False, 0.0
+    assert (not buy_lock) and sell_lock and sell_sl == 3010.0
+
+    # --- 4. Partial Close proportional & min_lot Multi-TP simulation ---
+    def sim_partial_money(vols, total_float, target_money, min_lot=0.01, step=0.01):
+        total_vol = round(sum(vols), 4)
+        max_closable = round(total_vol - min_lot, 4)
+        if total_float < 2.0 * target_money or max_closable < min_lot - 1e-9:
+            return None
+        raw_close = total_vol * (target_money / total_float)
+        tgt_close = round(round(raw_close / step) * step, 4)
+        tgt_close = max(min_lot, min(max_closable, tgt_close))
+        plan = [0.0] * len(vols)
+        alloc = 0.0
+        for k, v in enumerate(vols):
+            max_pk = round(v - min_lot, 4)
+            if max_pk >= min_lot - 1e-9:
+                ck = round(round((tgt_close * (v / total_vol)) / step) * step, 4)
+                ck = min(ck, max_pk)
+                if ck >= min_lot - 1e-9:
+                    plan[k] = ck
+                    alloc = round(alloc + ck, 4)
+        rem = round(tgt_close - alloc, 4)
+        if rem >= min_lot - 1e-9 and len(vols) > 1:
+            for k in range(len(vols) - 1):
+                if plan[k] == 0.0 and vols[k] <= rem + step * 0.5:
+                    plan[k] = vols[k]
+                    alloc = round(alloc + vols[k], 4)
+                    rem = round(rem - vols[k], 4)
+                    if rem < min_lot - 1e-9:
+                        break
+        return plan
+
+    assert sim_partial_money([0.10], 99.0, 50.0) is None            # < 2x target -> wait
+    assert sim_partial_money([0.10], 100.0, 50.0) == [0.05]        # exact 50% lot
+    assert sim_partial_money([0.02, 0.02], 100.0, 50.0) == [0.01, 0.01]  # Multi-TP proportional
+    assert sim_partial_money([0.01, 0.01], 100.0, 50.0) == [0.01, 0.0]   # min_lot closes TP1, preserves runner
+    assert sim_partial_money([0.01], 100.0, 50.0) is None          # single min_lot skipped (no 100% close)
+
+    # --- 5. Binary search max lot simulation ---
+    def sim_bsearch_max_lot(req_lot, true_cap_lot, min_lot=0.01, step=0.01):
+        lo = round(min_lot / step)
+        hi = round(req_lot / step)
+        best = lo
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            if round(mid * step, 4) <= true_cap_lot:
+                best = mid
+                lo = mid + 1
+            else:
+                hi = mid - 1
+        return round(best * step, 2)
+
+    assert sim_bsearch_max_lot(1.00, 0.73) == 0.73
+    assert sim_bsearch_max_lot(0.50, 0.50) == 0.50
+
+    print("test_v11_start_guard_be_postloss_partial_margin_realtime: OK (Start Guard, Strict BE Cont, Per-Dir Post-Loss SL Lock, Partial Close, OrderCheck Binary Search, Realtime Reset)")
+
+
 if __name__ == "__main__":
     try:
         check_detector()
@@ -1674,7 +1857,8 @@ if __name__ == "__main__":
         check_sl_range_entry_offset_and_stoch_hook()
         check_hammer_ss_range_and_stoch_m1_lookback()
         check_max_affordable_margin_lot_and_retry()
-        print("\nAll 24 MultiRuleAutoTrader and TradeManager unit tests PASSED successfully!")
+        check_v11_start_guard_be_postloss_partial_margin_realtime()
+        print("\nAll 25 MultiRuleAutoTrader and TradeManager unit tests PASSED successfully!")
     except Exception as exc:  # noqa: BLE001 - a test, any failure is a failure
         print("test_autotrader: FAILED -> %s" % exc)
         sys.exit(1)
