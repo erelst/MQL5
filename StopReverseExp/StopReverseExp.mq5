@@ -2513,6 +2513,7 @@ void ProcessBEProtection()
                   if(!g_be_list[i].cleared_stop_on_tr && r_id >= 0 && r_id < ArraySize(g_rules))
                   {
                      CancelCyclePendingOrders(r_id);
+                     g_rules[r_id].wave_stop_placed = true; // Prevent SyncActiveCycles from re-placing stops deleted by Trail TP
                      for(int k = 0; k < g_rules[r_id].wave_pos_cnt; k++)
                      {
                         ulong r_tk = g_rules[r_id].wave_pos_tickets[k];
