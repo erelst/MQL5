@@ -57,8 +57,10 @@ enum ENUM_START_GUARD_MODE
 
 enum ENUM_TICK_FLOW_LOGIC
 {
-   TICK_FLOW_ALL = 0, // ALL (AND: Imb + Vol + Spd)
-   TICK_FLOW_ANY = 1  // ANY (OR: Imb | Vol | Spd)
+   TICK_FLOW_ALL      = 0, // BST ALL (AND: Imb + Vol + Spd)
+   TICK_FLOW_ANY      = 1, // BST ANY (OR: Imb | Vol | Spd)
+   TICK_FLOW_CALM_ALL = 2, // CLM ALL (AND: Calm Imb + Vol + Spd)
+   TICK_FLOW_CALM_ANY = 3  // CLM ANY (OR: Calm Imb | Vol | Spd)
 };
 
 struct SRRule
@@ -1724,6 +1726,10 @@ bool CheckRealtimeOrderflowBurst(const string sym, const bool is_buy,
                            use_dom ? "DOM" : "TCK", cur_imb, imb_ratio, cur_vol_x, vol_mult, cur_spd_x, speed_mult);
    g_last_tick_diag = out_diag;
 
+   if(tick_flow_logic == TICK_FLOW_CALM_ALL)
+      return ((cur_imb < imb_ratio) && (cur_vol_x < vol_mult) && (cur_spd_x < speed_mult));
+   if(tick_flow_logic == TICK_FLOW_CALM_ANY)
+      return ((cur_imb < imb_ratio) || (cur_vol_x < vol_mult) || (cur_spd_x < speed_mult));
    if(tick_flow_logic == TICK_FLOW_ANY)
       return (burst_ticks >= min_burst && (imb_ok || vol_ok || speed_ok));
    return (imb_ok && vol_ok && speed_ok);
@@ -4411,10 +4417,13 @@ void CreateDashboardUI()
    CreateEdit("INP_TICK_SPD", root_x + 352, ry, 36, 20, FormatFloatClean(g_form_tick_spd, 2), CLR_CANVAS_BG, CLR_CYAN_NEON);
    CreateLabel("LBL_TB", root_x + 394, ry + 3, "BST:", CLR_TEXT_MED, 7, true);
    CreateEdit("INP_TICK_BST", root_x + 422, ry, 28, 20, IntegerToString(g_form_tick_burst), CLR_CANVAS_BG, CLR_GOLD_NEON);
-   CreateButton("BTN_TF_LOGIC", root_x + 456, ry, 74, 20, (g_form_tf_logic == TICK_FLOW_ANY) ? "TF: ANY" : "TF: ALL",
-                (g_form_tf_logic == TICK_FLOW_ANY) ? CLR_POWER_ON_BG : CLR_PANEL_BG,
-                (g_form_tf_logic == TICK_FLOW_ANY) ? CLR_GOLD_NEON : CLR_CYAN_NEON,
-                (g_form_tf_logic == TICK_FLOW_ANY) ? CLR_GOLD_NEON : CLR_BORDER_HARD);
+   string tf_lbl = "TF: BST ALL";
+   color  tf_clr = CLR_CYAN_NEON;
+   if(g_form_tf_logic == TICK_FLOW_ANY)      { tf_lbl = "TF: BST ANY"; tf_clr = CLR_GOLD_NEON; }
+   if(g_form_tf_logic == TICK_FLOW_CALM_ALL) { tf_lbl = "TF: CLM ALL"; tf_clr = CLR_BULL_NEON; }
+   if(g_form_tf_logic == TICK_FLOW_CALM_ANY) { tf_lbl = "TF: CLM ANY"; tf_clr = CLR_TEXT_PURE; }
+   CreateButton("BTN_TF_LOGIC", root_x + 456, ry, 78, 20, tf_lbl,
+                (g_form_tf_logic != TICK_FLOW_ALL) ? CLR_POWER_ON_BG : CLR_PANEL_BG, tf_clr, tf_clr);
    }
    else
    {
@@ -4796,7 +4805,7 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
    if(btn == "BTN_KILLSW")      { g_form_kill_switch    = !g_form_kill_switch;    CreateDashboardUI(); return; }
    if(btn == "BTN_TRAIL_TP")    { g_form_trail_tp       = !g_form_trail_tp;       CreateDashboardUI(); return; }
    if(btn == "BTN_ANTI_CHOP")   { g_form_anti_chop      = !g_form_anti_chop;      CreateDashboardUI(); return; }
-   if(btn == "BTN_TF_LOGIC")    { g_form_tf_logic = (g_form_tf_logic == TICK_FLOW_ALL) ? TICK_FLOW_ANY : TICK_FLOW_ALL; CreateDashboardUI(); return; }
+   if(btn == "BTN_TF_LOGIC")    { g_form_tf_logic = (g_form_tf_logic + 1) % 4; CreateDashboardUI(); return; }
    if(btn == "BTN_REENTRY")     { g_form_profit_reentry = !g_form_profit_reentry; CreateDashboardUI(); return; }
    if(btn == "BTN_SMART_RE")    { g_form_reentry_smart  = !g_form_reentry_smart;  CreateDashboardUI(); return; }
    if(btn == "BTN_RUNNER_NOTP") { g_form_runner_no_tp = !g_form_runner_no_tp; CreateDashboardUI(); return; }

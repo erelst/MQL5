@@ -107,8 +107,10 @@ File dipisahkan **hanya berdasarkan tahun dan bulan** sehingga otomatis membuat 
 * **Statistik Trade:** **Total Trades** (Win/Loss/BE), **Winrate Trade (%)**, pemisahan *Long vs Short Trades*, *Average Win/Loss*, rasio *Actual RR*, *Largest Win/Loss*, serta *Max Consecutive Wins & Losses*.
 * **Statistik Siklus:** **Total Siklus** (Profit vs Loss/MaxLoss), **Winrate Siklus (%)**, distribusi kemenangan per gelombang (`W0`, `W1`, `W2`, `W3+`), rekor beruntun siklus profit/loss, jumlah pemicu Jeda Sesi (3× Loss Siklus), jumlah Alert DD `>= 20%`, serta ringkasan performa per simbol & timeframe.
 
-## Pembaruan Terbaru: Mode Tick Flow (`TF: ALL` / `TF: ANY`) & Cooldown Berbasis Bar
-- **Tick Flow Logic (`InpTickFlowLogic` / tombol `TF: ALL` atau `TF: ANY` di Tab `3. FILTERS`):**
-  - `TF: ALL` (`TICK_FLOW_ALL`): Ketiga syarat (*Bid/Ask Imbalance*, *Tick Volume Spike*, dan *Tick Speed*) harus terpenuhi **bersamaan** (`AND`).
-  - `TF: ANY` (`TICK_FLOW_ANY`): Cukup **salah satu** dari ketiga syarat tersebut terpenuhi (`OR`), selama jumlah tick minimum dalam window (`BST`) tercapai.
+## Pembaruan Terbaru: Mode Tick Flow (`BST/CLM` `ALL/ANY`) & Cooldown Berbasis Bar
+- **Tick Flow Logic (`InpTickFlowLogic` / tombol `TF: BST ALL` | `TF: BST ANY` | `TF: CLM ALL` | `TF: CLM ANY` di Tab `3. FILTERS`):**
+  - `TF: BST ALL` (`TICK_FLOW_ALL`): Ketiga syarat **Burst/Spike** (*Bid/Ask Imbalance*, *Tick Volume Spike*, dan *Tick Speed*) harus terpenuhi **bersamaan** (`AND`).
+  - `TF: BST ANY` (`TICK_FLOW_ANY`): Cukup **salah satu** syarat **Burst/Spike** terpenuhi (`OR`), selama jumlah tick minimum dalam window (`BST`) tercapai.
+  - `TF: CLM ALL` (`TICK_FLOW_CALM_ALL`): Mode kebalikan (*Calm Before the Storm*) — ketiga syarat **Tenang** (`Imb <`, `Vol <`, `Spd <`) terpenuhi **bersamaan** (`AND`).
+  - `TF: CLM ANY` (`TICK_FLOW_CALM_ANY`): Cukup **salah satu** syarat **Tenang** (`Imb <`, `Vol <`, atau `Spd <`) terpenuhi (`OR`).
 - **Post-Max-Loss Cooldown Berbasis Bar (`InpMaxLossCooldownBars` / `MAXLOSS CD(b)`):** Menggantikan jeda menit tetap dengan jeda dalam satuan jumlah bar TF Rule (default `3` bar, `0 = Off`) setelah siklus menyentuh Max Loss.
