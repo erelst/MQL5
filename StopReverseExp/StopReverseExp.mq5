@@ -4687,8 +4687,10 @@ void UpdateDashboardUI()
       else if(g_rules[i].last_cycle_won && !g_rules[i].cycle_active)
          cyc_s = (g_rules[i].last_win_dir == POSITION_TYPE_BUY ? "RE:BUY" : "RE:SELL");
 
-      CreateLabel("ROW_NO_"    + IntegerToString(i), root_x + 22,  ry + 8, IntegerToString(i + 1), CLR_TEXT_MED, 8, true);
-      CreateLabel("ROW_SYM_"   + IntegerToString(i), root_x + 54,  ry + 8, g_rules[i].symbol, CLR_TEXT_PURE, 8, true);
+      color row_id_pal[6] = {CLR_CYAN_NEON, CLR_GOLD_NEON, CLR_BULL_NEON, clrViolet, clrCoral, clrDeepSkyBlue};
+      color row_id_clr    = row_id_pal[i % 6];
+      CreateLabel("ROW_NO_"    + IntegerToString(i), root_x + 14,  ry + 8, StringFormat("%d [R%d]", i + 1, g_rules[i].rule_id), row_id_clr, 8, true);
+      CreateLabel("ROW_SYM_"   + IntegerToString(i), root_x + 62,  ry + 8, g_rules[i].symbol, CLR_TEXT_PURE, 8, true);
       CreateLabel("ROW_DIR_"   + IntegerToString(i), root_x + 142, ry + 8, dir_s, dir_c, 8, true);
       CreateLabel("ROW_RISK_"  + IntegerToString(i), root_x + 206, ry + 8, risk_s, CLR_GOLD_NEON, 8, false);
       CreateLabel("ROW_SLTP_"  + IntegerToString(i), root_x + 292, ry + 8, sl_s + " / " + tp_s, CLR_TEXT_PURE, 8, false);

@@ -118,7 +118,7 @@ File dipisahkan **hanya berdasarkan tahun dan bulan** sehingga otomatis membuat 
 
 ## Glosarium Kode Order & Journal (`SX|R<n>|W<n>|<Role>`)
 - **`SX`**: Identifier EA **StopReverseExp** (membedakan order dari EA lain atau manual).
-- **`R0`, `R1`, `R4`, dst.**: Nomor **Rule** pada dashboard (berbasis indeks 0: `R0` = Rule #1, `R1` = Rule #2, `R4` = Rule #5, dst.).
+- **`R0`, `R1`, `R4`, dst.**: `rule_id` permanen tiap rule (ditampilkan di kolom pertama tabel UI sebagai `1 [R0]`, `2 [R4]`, dst. dengan warna berbeda tiap baris agar mudah dibaca dan selalu sinkron dengan komentar entri meskipun ada rule lain yang dihapus).
 - **`W0`, `W1`, `W2`, dst.**: Nomor **Wave** dalam satu siklus:
   - `W0` = Entri awal siklus (dari sinyal atau *Profit Re-Entry*).
   - `W1`, `W2`, dst. = Entri *Stop Reverse* (Martingale pembalik arah setelah wave sebelumnya kena SL).
