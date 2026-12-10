@@ -115,3 +115,14 @@ File dipisahkan **hanya berdasarkan tahun dan bulan** sehingga otomatis membuat 
   - `TF: CLM ANY` (`TICK_FLOW_CALM_ANY`): Cukup **salah satu** syarat **Tenang** (`Imb <`, `Vol <`, atau `Spd <`) terpenuhi (`OR`).
   - *Catatan Eksperimen (`CALM` vs `Anti-Chop`):* Jika menguji mode `TF: CLM ALL` di market yang sangat sepi, filter **Anti-Chop (`CHOP: ON`)** dapat ikut memblokir entri karena kondisi `ADX < 20` dan `ATR(14) < 0.85 × ATR(50)`. Coba bandingkan hasil backtest dengan **`CHOP: ON`** maupun **`CHOP: OFF`** di Tab `4. PINGPONG & RE`.
 - **Post-Max-Loss Cooldown Berbasis Bar (`InpMaxLossCooldownBars` / `MAXLOSS CD(b)`):** Menggantikan jeda menit tetap dengan jeda dalam satuan jumlah bar TF Rule (default `3` bar, `0 = Off`) setelah siklus menyentuh Max Loss.
+
+## Glosarium Kode Order & Journal (`SX|R<n>|W<n>|<Role>`)
+- **`SX`**: Identifier EA **StopReverseExp** (membedakan order dari EA lain atau manual).
+- **`R0`, `R1`, `R4`, dst.**: Nomor **Rule** pada dashboard (berbasis indeks 0: `R0` = Rule #1, `R1` = Rule #2, `R4` = Rule #5, dst.).
+- **`W0`, `W1`, `W2`, dst.**: Nomor **Wave** dalam satu siklus:
+  - `W0` = Entri awal siklus (dari sinyal atau *Profit Re-Entry*).
+  - `W1`, `W2`, dst. = Entri *Stop Reverse* (Martingale pembalik arah setelah wave sebelumnya kena SL).
+- **`P1` / `PRIMARY`**: Bagian entri utama (`2/3` risk jika Split = 2, atau `100%` jika Split = 1) dengan target TP sesuai RR (atau `MartPrimaryRR` pada `W1+`).
+- **`P2` / `RUN` / `RUNNER`**: Bagian entri sisa (`1/3` risk saat Split = 2) dengan target `2x RR` atau `No TP`.
+- **`CONT`**: Entri **Continuation** searah saat posisi aktif sudah *Breakeven* (SL di area profit).
+- **`RE`**: Entri **Profit Re-Entry** (siklus lanjutan searah setelah siklus sebelumnya berakhir profit di TP).
