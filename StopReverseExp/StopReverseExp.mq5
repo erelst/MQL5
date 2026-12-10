@@ -4125,7 +4125,7 @@ void CreateDashboardUI()
    DestroyDashboardUI();
 
    int root_x = 20, root_y = 20;
-   int win_w  = 1080, win_h = 732;
+   int win_w  = 1080, win_h = 664;
 
    CreateRect("WIN_BG",  root_x, root_y, win_w, win_h, CLR_PANEL_BG, CLR_BORDER_HARD);
    CreateRect("WIN_TOP", root_x, root_y, win_w, 36,    CLR_CARD_BG,  CLR_BORDER_HARD);
@@ -4149,7 +4149,7 @@ void CreateDashboardUI()
 
    int upper_y = root_y + 44;
    int form_w  = 570;
-   int card_h  = 384;
+   int card_h  = 316;
    int prev_x  = root_x + form_w + 22;
    int prev_w  = win_w - form_w - 36;
 
@@ -4507,8 +4507,8 @@ void CreateDashboardUI()
 void UpdatePreviewTerminalBox()
 {
    int prev_x = 20 + 570 + 22;
-   int y      = 20 + 44 + 32;
-   int lh     = 19;
+   int y      = 20 + 44 + 28;
+   int lh     = 17;
 
    string sym = FindExactOrMarketWatchSymbol(g_form_sym);
    double ask = SymbolInfoDouble(sym, SYMBOL_ASK);
@@ -4533,7 +4533,7 @@ void UpdatePreviewTerminalBox()
    y += lh;
    CreateLabel("SIM_L_3", prev_x + 12, y, StringFormat("Base Risk: %.2f %s | Base Lot: %.2f | Max Loss: %dx",
                base_risk_m, cur, base_lot, g_form_max_loss), CLR_GOLD_NEON, 8, true);
-   y += lh + 4;
+   y += lh + 2;
 
    CreateLabel("SIM_L_4", prev_x + 12, y, "--- STOP-ORDER MARTINGALE LADDER (PREVIEW) ---", CLR_TEXT_MED, 8, true);
    y += lh;
@@ -4571,10 +4571,10 @@ void UpdatePreviewTerminalBox()
       y += lh;
    }
 
-   y += 4;
+   y += 2;
    CreateLabel("SIM_L_CUM", prev_x + 12, y, StringFormat("Max Streak (%d losses): -%.2f %s -> Reset 1x | CD: %dm",
                g_form_max_loss, cum_risk, cur, g_form_ml_cd_min), CLR_BEAR_NEON, 8, true);
-   y += lh + 6;
+   y += lh + 3;
 
    CreateLabel("SIM_L_G1", prev_x + 12, y, StringFormat("Continuation: %s | BE Guard: %s (Dcy:%db Kill:%s)",
                (g_form_continuation ? "ON (SL>Profit)" : "OFF (Seq)"),
@@ -4613,7 +4613,7 @@ void UpdateDashboardUI()
    ObjectsDeleteAll(0, g_prefix + "LBL_PAGE");
 
    int root_x  = 20;
-   int table_y = 20 + 44 + 384 + 8;
+   int table_y = 20 + 44 + 316 + 8;
    int total   = ArraySize(g_rules);
    int max_pg  = (total > 0) ? ((total - 1) / g_rows_per_page) : 0;
    if(g_rules_page > max_pg) g_rules_page = max_pg;
