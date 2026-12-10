@@ -118,11 +118,13 @@ File dipisahkan **hanya berdasarkan tahun dan bulan** sehingga otomatis membuat 
 
 ## Glosarium Kode Order & Journal (`SX|R<n>|W<n>|<Role>`)
 - **`SX`**: Identifier EA **StopReverseExp** (membedakan order dari EA lain atau manual).
-- **`R0`, `R1`, `R4`, dst.**: `rule_id` permanen tiap rule (ditampilkan di kolom pertama tabel UI sebagai `1 [R0]`, `2 [R4]`, dst. dengan warna berbeda tiap baris agar mudah dibaca dan selalu sinkron dengan komentar entri meskipun ada rule lain yang dihapus).
+- **`R1`, `R2`, `R3`, dst.**: Nomor **Rule** yang selalu disinkronkan dengan nomor urut baris di tabel UI (`1 [R1]`, `2 [R2]`, dst. dengan warna berbeda tiap baris). Posisi lama dari urutan sebelumnya tetap dikenali otomatis oleh EA melalui tiket posisi (`wave_pos_tickets[]`).
 - **`W0`, `W1`, `W2`, dst.**: Nomor **Wave** dalam satu siklus:
   - `W0` = Entri awal siklus (dari sinyal atau *Profit Re-Entry*).
   - `W1`, `W2`, dst. = Entri *Stop Reverse* (Martingale pembalik arah setelah wave sebelumnya kena SL).
 - **`P1` / `PRIMARY`**: Bagian entri utama (`2/3` risk jika Split = 2, atau `100%` jika Split = 1) dengan target TP sesuai RR (atau `MartPrimaryRR` pada `W1+`).
+  - `P1[CONT]` = Entri utama dari **Continuation** (saat posisi aktif sudah *Breakeven*).
+  - `P1[RE]` = Entri utama dari **Profit Re-Entry** (siklus lanjutan searah setelah siklus sebelumnya profit di TP).
 - **`P2` / `RUN` / `RUNNER`**: Bagian entri sisa (`1/3` risk saat Split = 2) dengan target `2x RR` atau `No TP`.
 - **`CONT`**: Entri **Continuation** searah saat posisi aktif sudah *Breakeven* (SL di area profit).
 - **`RE`**: Entri **Profit Re-Entry** (siklus lanjutan searah setelah siklus sebelumnya berakhir profit di TP).

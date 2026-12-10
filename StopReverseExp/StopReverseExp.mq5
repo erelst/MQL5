@@ -740,7 +740,9 @@ void EnsureMonthlyRollover()
    if(g_monthly.year != dt.year || g_monthly.month != dt.mon || g_monthly.start_balance <= 0.0)
    {
       ResetMonthlyStats(dt.year, dt.mon);
-      SaveStateToFile();
+      for(int i = 0; i < ArraySize(g_rules); i++)
+      g_rules[i].rule_id = i + 1;
+   SaveStateToFile();
       WriteMonthlyReportTxt(true);
    }
 }
@@ -775,6 +777,8 @@ void RecordCycleOutcome(const int r, const bool won, const int won_wave)
       if(g_monthly.cur_cyc_loss_streak > g_monthly.max_cyc_loss_streak)
          g_monthly.max_cyc_loss_streak = g_monthly.cur_cyc_loss_streak;
    }
+   for(int i = 0; i < ArraySize(g_rules); i++)
+      g_rules[i].rule_id = i + 1;
    SaveStateToFile();
    WriteMonthlyReportTxt(true);
 }
@@ -835,7 +839,9 @@ void CheckHardcodedDrawdownAlert()
       Print(msg);
       Alert(msg);
       SendNotification(msg);
-      SaveStateToFile();
+      for(int i = 0; i < ArraySize(g_rules); i++)
+      g_rules[i].rule_id = i + 1;
+   SaveStateToFile();
       WriteMonthlyReportTxt(true);
       return;
    }
@@ -2522,7 +2528,9 @@ void ProcessBEProtection()
                      }
                      m_position.SelectByTicket(tkt); // Restore position cursor for Step C safeguards
                      g_be_list[i].cleared_stop_on_tr = true;
-                     SaveStateToFile();
+                     for(int i = 0; i < ArraySize(g_rules); i++)
+      g_rules[i].rule_id = i + 1;
+   SaveStateToFile();
                   }
                }
                PrintFormat("[TRAIL TP] %s #%I64u (%s %s) Cycle %d | RelVol=%.2fx | TP %.5f -> %.5f | SL=%.5f%s",
@@ -2962,6 +2970,8 @@ void PlaceReverseStopOrders(const int r)
    }
    g_rules[r].pending_stop_cnt = placed;
    g_rules[r].wave_stop_placed = (placed > 0);
+   for(int i = 0; i < ArraySize(g_rules); i++)
+      g_rules[i].rule_id = i + 1;
    SaveStateToFile();
 }
 
@@ -3117,7 +3127,9 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,
          string wave_sig = (g_rules[r].wave_signal_name != "") ? g_rules[r].wave_signal_name : "STOP-REV";
          RegisterBETracking(pos_id, r, sym, g_rules[r].timeframe, g_rules[r].enable_be_guard,
                             is_runner, (pos_tp <= 0.0), pos_open, tp1_p, tp1_d, wave_sig);
-         SaveStateToFile();
+         for(int i = 0; i < ArraySize(g_rules); i++)
+      g_rules[i].rule_id = i + 1;
+   SaveStateToFile();
 
          // Point 9: Push notification on Open Position (includes signal type!)
          string open_msg = StringFormat("[OPEN W%d %s] %s (%s) #%I64u %s | Sig: %s | Lot: %.2f | Open: %.5f | SL: %.5f | TP: %s",
@@ -3194,7 +3206,9 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,
       if(net_money < 0.0 && g_rules[r].cycle_active && (in_active_wave || (deal_wave >= 0 && deal_wave <= g_rules[r].cycle_step)))
       {
          g_rules[r].cycle_loss_money += net_money; // Accumulate negative money across streak
-         SaveStateToFile();
+         for(int i = 0; i < ArraySize(g_rules); i++)
+      g_rules[i].rule_id = i + 1;
+   SaveStateToFile();
       }
       WriteMonthlyReportTxt(true);
    }
@@ -3294,7 +3308,9 @@ void SyncActiveCycles()
             {
                g_rules[r].cycle_active = false;
                g_rules[r].wave_pos_cnt = 0;
-               SaveStateToFile();
+               for(int i = 0; i < ArraySize(g_rules); i++)
+      g_rules[i].rule_id = i + 1;
+   SaveStateToFile();
             }
          }
          else
@@ -3304,7 +3320,9 @@ void SyncActiveCycles()
             CancelCyclePendingOrders(r);
             ResetRuleCycle(r);
             g_rules[r].last_cycle_won = false;
-            SaveStateToFile();
+            for(int i = 0; i < ArraySize(g_rules); i++)
+      g_rules[i].rule_id = i + 1;
+   SaveStateToFile();
          }
       }
    }
@@ -4744,13 +4762,19 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
    if(btn == "BTN_TOGGLE_MASTER")
    {
       g_master_power_enabled = !g_master_power_enabled;
-      SaveStateToFile();
+      for(int i = 0; i < ArraySize(g_rules); i++)
+      g_rules[i].rule_id = i + 1;
+   SaveStateToFile();
       CreateDashboardUI();
       return;
    }
    if(btn == "BTN_NOTIF_OPEN") { g_notif_open = !g_notif_open; SaveStateToFile(); CreateDashboardUI(); return; }
-   if(btn == "BTN_NOTIF_SL")   { g_notif_sl   = !g_notif_sl;   SaveStateToFile(); CreateDashboardUI(); return; }
-   if(btn == "BTN_NOTIF_TP")   { g_notif_tp   = !g_notif_tp;   SaveStateToFile(); CreateDashboardUI(); return; }
+   if(btn == "BTN_NOTIF_SL")   { g_notif_sl   = !g_notif_sl;   for(int i = 0; i < ArraySize(g_rules); i++)
+      g_rules[i].rule_id = i + 1;
+   SaveStateToFile(); CreateDashboardUI(); return; }
+   if(btn == "BTN_NOTIF_TP")   { g_notif_tp   = !g_notif_tp;   for(int i = 0; i < ArraySize(g_rules); i++)
+      g_rules[i].rule_id = i + 1;
+   SaveStateToFile(); CreateDashboardUI(); return; }
 
    // Capture current text fields before any toggle rebuilds UI
    CaptureFormInputs();
@@ -4955,7 +4979,9 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
          g_rules[sz] = r_obj;
       }
       PrewarmStochAndBooks();
-      SaveStateToFile();
+      for(int i = 0; i < ArraySize(g_rules); i++)
+      g_rules[i].rule_id = i + 1;
+   SaveStateToFile();
       CreateDashboardUI();
       return;
    }
@@ -4985,7 +5011,9 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
             PrintFormat("[MANUAL RESET] Rule #%d %s re-activated -> pending stops cleared & cycle reset to W0 L:0/%d",
                         idx + 1, g_rules[idx].symbol, g_rules[idx].max_loss);
          }
-         SaveStateToFile();
+         for(int i = 0; i < ArraySize(g_rules); i++)
+      g_rules[i].rule_id = i + 1;
+   SaveStateToFile();
          UpdateDashboardUI();
       }
       return;
@@ -5008,7 +5036,9 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
          ArrayResize(g_rules, total - 1);
          if(g_editing_rule_idx == idx) g_editing_rule_idx = -1;
          else if(g_editing_rule_idx > idx) g_editing_rule_idx--;
-         SaveStateToFile();
+         for(int i = 0; i < ArraySize(g_rules); i++)
+      g_rules[i].rule_id = i + 1;
+   SaveStateToFile();
          CreateDashboardUI();
       }
       return;
@@ -5044,7 +5074,12 @@ void ExecuteInitialEntry(const int r, const bool is_buy, const string sig_name,
                      ? NormalizeLotSize(sym, base_lot * mult_pow)
                      : RiskMoneyToLot(sym, base_risk_m * mult_pow, entry_p, norm_sl);
 
-   string cmt = StringFormat("SX|R%d|W%d|P1", g_rules[r].rule_id, start_step);
+   string p_role = "P1";
+   if(StringFind(sig_name, "RE-ENTRY") == 0)
+      p_role = "P1[RE]";
+   else if(CountRuleOpenPositions(r) > 0)
+      p_role = "P1[CONT]";
+   string cmt = StringFormat("SX|R%d|W%d|%s", g_rules[r].rule_id, start_step, p_role);
    double exec_lot = 0.0;
    ulong ord_tkt = 0, deal_tkt = 0;
 
@@ -5101,6 +5136,8 @@ void ExecuteInitialEntry(const int r, const bool is_buy, const string sig_name,
    if(g_rules[r].max_orders > 0 && g_rules[r].orders_opened_count >= g_rules[r].max_orders)
       g_rules[r].active = false;
 
+   for(int i = 0; i < ArraySize(g_rules); i++)
+      g_rules[i].rule_id = i + 1;
    SaveStateToFile();
    UpdateDashboardUI();
 }
@@ -5412,6 +5449,8 @@ void OnDeinit(const int reason)
 {
    EventKillTimer();
    WriteMonthlyReportTxt(true);
+   for(int i = 0; i < ArraySize(g_rules); i++)
+      g_rules[i].rule_id = i + 1;
    SaveStateToFile();
    ReleaseStochCache();
    ReleaseMarketBooks();
@@ -5436,7 +5475,9 @@ void ScanAllRules()
       if(g_rules[r].max_orders > 0 && g_rules[r].orders_opened_count >= g_rules[r].max_orders)
       {
          g_rules[r].active = false;
-         SaveStateToFile();
+         for(int i = 0; i < ArraySize(g_rules); i++)
+      g_rules[i].rule_id = i + 1;
+   SaveStateToFile();
          UpdateDashboardUI();
          continue;
       }
@@ -5458,7 +5499,9 @@ void ScanAllRules()
       {
          g_rules[r].session_pause_until = 0;
          g_rules[r].session_pause_label = "";
-         SaveStateToFile();
+         for(int i = 0; i < ArraySize(g_rules); i++)
+      g_rules[i].rule_id = i + 1;
+   SaveStateToFile();
       }
 
       // Gate 2: Active Martingale Cycle (with pending Stop Orders waiting for THIS rule) blocks fresh entries
@@ -5531,7 +5574,9 @@ void ScanAllRules()
             {
                g_rules[r].last_cycle_won = false;
                reentry_mode = false;
-               SaveStateToFile();
+               for(int i = 0; i < ArraySize(g_rules); i++)
+      g_rules[i].rule_id = i + 1;
+   SaveStateToFile();
                PrintFormat("[SMART RE-ENTRY OFF] Rule #%d %s trend/ext invalid (EMA=%.5f ADX=%.1f) -> reverted to Signal mode",
                            r + 1, sym, ema20, adx14);
             }
