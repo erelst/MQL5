@@ -438,6 +438,7 @@ double                g_form_reentry_clr   = 0.50;
 string                g_form_bmax          = "ALL";
 string                g_form_smin          = "ALL";
 int                   g_form_max_orders    = 0;
+int                   g_form_tab           = 0; // 0=TRADE&SIG, 1=MART&BE, 2=FILTERS, 3=PINGPONG&RE
 
 int                   g_next_rule_id       = 1;
 
@@ -4124,7 +4125,7 @@ void CreateDashboardUI()
    DestroyDashboardUI();
 
    int root_x = 20, root_y = 20;
-   int win_w  = 1080, win_h = 860;
+   int win_w  = 1080, win_h = 732;
 
    CreateRect("WIN_BG",  root_x, root_y, win_w, win_h, CLR_PANEL_BG, CLR_BORDER_HARD);
    CreateRect("WIN_TOP", root_x, root_y, win_w, 36,    CLR_CARD_BG,  CLR_BORDER_HARD);
@@ -4148,18 +4149,34 @@ void CreateDashboardUI()
 
    int upper_y = root_y + 44;
    int form_w  = 570;
-   int card_h  = 512;
+   int card_h  = 384;
    int prev_x  = root_x + form_w + 22;
    int prev_w  = win_w - form_w - 36;
 
    // --- 1A. LEFT FORM DECK ---
    CreateRect("CARD_FORM", root_x + 14, upper_y, form_w, card_h, CLR_CARD_BG, CLR_BORDER_HARD);
-   CreateLabel("LBL_FORM_HDR", root_x + 22, upper_y + 6,
+   CreateLabel("LBL_FORM_HDR", root_x + 22, upper_y + 5,
                (g_editing_rule_idx >= 0 ? StringFormat("EDIT RULE #%d CONFIGURATION", g_editing_rule_idx + 1) : "ADD STOP-REVERSE RULE"),
                (g_editing_rule_idx >= 0 ? CLR_GOLD_NEON : CLR_CYAN_NEON), 9, true);
 
+   // Categorized Form Pagination Tabs
+   int tab_y = upper_y + 24;
+   CreateButton("BTN_TAB_0", root_x + 22,  tab_y, 128, 20, "1. TRADE & SIG",
+                (g_form_tab == 0 ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG), (g_form_tab == 0 ? CLR_GOLD_NEON : CLR_TEXT_MED), (g_form_tab == 0 ? CLR_GOLD_NEON : CLR_BORDER_HARD));
+   CreateButton("BTN_TAB_1", root_x + 154, tab_y, 128, 20, "2. MART & BE",
+                (g_form_tab == 1 ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG), (g_form_tab == 1 ? CLR_GOLD_NEON : CLR_TEXT_MED), (g_form_tab == 1 ? CLR_GOLD_NEON : CLR_BORDER_HARD));
+   CreateButton("BTN_TAB_2", root_x + 286, tab_y, 128, 20, "3. FILTERS",
+                (g_form_tab == 2 ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG), (g_form_tab == 2 ? CLR_GOLD_NEON : CLR_TEXT_MED), (g_form_tab == 2 ? CLR_GOLD_NEON : CLR_BORDER_HARD));
+   CreateButton("BTN_TAB_3", root_x + 418, tab_y, 138, 20, "4. PINGPONG & RE",
+                (g_form_tab == 3 ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG), (g_form_tab == 3 ? CLR_GOLD_NEON : CLR_TEXT_MED), (g_form_tab == 3 ? CLR_GOLD_NEON : CLR_BORDER_HARD));
+
+   int ry = upper_y + 54;
+   string cur = AccountCurrencySafe();
+
+   if(g_form_tab == 0)
+   {
    // Row A: Symbol & Direction
-   int ry = upper_y + 26;
+   ry = upper_y + 54;
    CreateLabel("LBL_SYM", root_x + 22, ry + 3, "SYMBOL:", CLR_TEXT_PURE, 8, true);
    CreateEdit("INP_SYM",  root_x + 84, ry, 86, 20, g_form_sym, CLR_CANVAS_BG, CLR_CYAN_NEON);
    CreateButton("BTN_DIR_BOTH", root_x + 178, ry, 114, 20, "BUY & SELL",
@@ -4176,7 +4193,7 @@ void CreateDashboardUI()
                 (g_form_direction == TRADE_DIR_SELL ? CLR_BEAR_NEON : CLR_BORDER_HARD));
 
    // Row B: Signals & Mode — ANY: ENG, HMR/SS, STOCH, N-BRK | COMBO: ENG+STCH+HA, HMR+STCH+HA, N-BRK+HA
-   ry = upper_y + 50;
+   ry = upper_y + 82;
    CreateLabel("LBL_SIGS", root_x + 22, ry + 3, "SIGNALS:", CLR_TEXT_PURE, 8, true);
    if(g_form_sig_mode == SIGNAL_MODE_COMBO)
    {
@@ -4202,7 +4219,7 @@ void CreateDashboardUI()
    }
 
    // Row C: SL Mode (ATR% 100% default / RANGE / TARGET)
-   ry = upper_y + 74;
+   ry = upper_y + 110;
    CreateLabel("LBL_SL", root_x + 22, ry + 3, "SL MODE:", CLR_TEXT_PURE, 8, true);
    string sl_lbl = (g_form_sl_mode == SL_MODE_RANGE ? "SL: RANGE" : (g_form_sl_mode == SL_MODE_TARGET ? "SL: TARGET" : "SL: ATR%"));
    color  sl_clr = (g_form_sl_mode == SL_MODE_RANGE ? CLR_GOLD_NEON : (g_form_sl_mode == SL_MODE_TARGET ? CLR_BULL_NEON : CLR_CYAN_NEON));
@@ -4223,7 +4240,7 @@ void CreateDashboardUI()
    }
 
    // Row D: TP Mode (RR 1:1 default / TARGET), TF & Max Cycles
-   ry = upper_y + 98;
+   ry = upper_y + 138;
    CreateLabel("LBL_TP", root_x + 22, ry + 3, "TP MODE:", CLR_TEXT_PURE, 8, true);
    CreateButton("BTN_TP_MODE", root_x + 84, ry, 90, 20, (g_form_tp_mode == TP_MODE_TARGET ? "TP: TARGET" : "TP: RR"),
                 CLR_CANVAS_BG, (g_form_tp_mode == TP_MODE_TARGET ? CLR_BULL_NEON : CLR_CYAN_NEON), CLR_BORDER_HARD);
@@ -4250,24 +4267,29 @@ void CreateDashboardUI()
       CreateButton("BTN_MAX_ORD", root_x + 490, ry, 42, 20, (g_form_max_orders <= 0 ? "UNL" : IntegerToString(g_form_max_orders) + "x"), CLR_PANEL_BG, CLR_CYAN_NEON, CLR_BORDER_HARD);
    }
 
-   // Row E: Risk Mode (% / Money / Fixed), Continuation Mode & BE Guard
-   ry = upper_y + 122;
+   // Row E1: Risk Mode (% / Money / Fixed)
+   ry = upper_y + 166;
    CreateLabel("LBL_RISK", root_x + 22, ry + 3, "RISK:", CLR_TEXT_PURE, 8, true);
-   string cur = AccountCurrencySafe();
    string lm_str = (g_form_lot_mode == LOT_RISK_PCT ? "% RISK" : (g_form_lot_mode == LOT_RISK_MONEY ? cur : "FIXED LOT"));
    color  lm_clr = (g_form_lot_mode == LOT_RISK_PCT ? CLR_GOLD_NEON : (g_form_lot_mode == LOT_RISK_MONEY ? CLR_BULL_NEON : CLR_CYAN_NEON));
-   CreateButton("BTN_LOT_MODE", root_x + 84, ry, 80, 20, lm_str, CLR_CANVAS_BG, lm_clr, CLR_BORDER_HARD);
-   CreateEdit("INP_LOT", root_x + 168, ry, 54, 20, FormatFloatClean(g_form_lot_val, 2), CLR_CANVAS_BG, CLR_TEXT_PURE);
-
-   CreateButton("BTN_CONT", root_x + 232, ry, 144, 20, g_form_continuation ? "CONT: ON (SL>PROFIT)" : "CONT: OFF (SEQ)",
+   CreateButton("BTN_LOT_MODE", root_x + 84, ry, 86, 20, lm_str, CLR_CANVAS_BG, lm_clr, CLR_BORDER_HARD);
+   CreateEdit("INP_LOT", root_x + 176, ry, 60, 20, FormatFloatClean(g_form_lot_val, 2), CLR_CANVAS_BG, CLR_TEXT_PURE);
+   CreateLabel("LBL_RISKH", root_x + 244, ry + 3, "(% Balance / Money / Fixed Lot)", CLR_TEXT_MED, 7, false);
+   }
+   else if(g_form_tab == 1)
+   {
+   // Row E2: Continuation Mode & BE Guard
+   ry = upper_y + 54;
+   CreateLabel("LBL_GUARDS", root_x + 22, ry + 3, "GUARDS:", CLR_TEXT_PURE, 8, true);
+   CreateButton("BTN_CONT", root_x + 84, ry, 150, 20, g_form_continuation ? "CONT: ON (SL>PROFIT)" : "CONT: OFF (SEQ)",
                 g_form_continuation ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG, g_form_continuation ? CLR_GOLD_NEON : CLR_TEXT_MED,
                 g_form_continuation ? CLR_GOLD_NEON : CLR_BORDER_HARD);
-   CreateButton("BTN_BE_GUARD", root_x + 382, ry, 150, 20, g_form_be_guard ? "BE GUARD: ON (3-PIL)" : "BE GUARD: OFF",
+   CreateButton("BTN_BE_GUARD", root_x + 242, ry, 160, 20, g_form_be_guard ? "BE GUARD: ON (3-PIL)" : "BE GUARD: OFF",
                 g_form_be_guard ? CLR_POWER_ON_BG : CLR_PANEL_BG, g_form_be_guard ? CLR_BULL_NEON : CLR_TEXT_MED,
                 g_form_be_guard ? CLR_BULL_NEON : CLR_BORDER_HARD);
 
    // Row F: Martingale Mult, Entry Split, Runner No TP Toggle, Max Loss
-   ry = upper_y + 146;
+   ry = upper_y + 82;
    CreateLabel("LBL_MART", root_x + 22, ry + 3, "MART x:", CLR_GOLD_NEON, 8, true);
    CreateEdit("INP_MART", root_x + 84, ry, 42, 20, FormatFloatClean(g_form_mart_mult, 1), CLR_CANVAS_BG, CLR_GOLD_NEON);
    CreateLabel("LBL_SPLIT", root_x + 134, ry + 3, "SPLIT:", CLR_TEXT_PURE, 8, true);
@@ -4280,8 +4302,43 @@ void CreateDashboardUI()
    CreateEdit("INP_MAXLOSS", root_x + 454, ry, 36, 20, IntegerToString(g_form_max_loss), CLR_CANVAS_BG, CLR_BEAR_NEON);
    CreateLabel("LBL_MAXL_U", root_x + 494, ry + 3, "x", CLR_TEXT_MED, 8, false);
 
+   // Row I3: BE Guard Details (Decay Bars, Kill-Switch) & Stepped Runner Lock + Runner RR
+   ry = upper_y + 110;
+   CreateLabel("LBL_BERUN", root_x + 22, ry + 3, "BE/RUN:", CLR_BULL_NEON, 8, true);
+   CreateLabel("LBL_DEC", root_x + 84, ry + 3, "DCY:", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_DECAY", root_x + 112, ry, 26, 20, IntegerToString(g_form_decay_bars), CLR_CANVAS_BG, CLR_CYAN_NEON);
+   CreateButton("BTN_KILLSW", root_x + 142, ry, 70, 20, g_form_kill_switch ? "KILLSW:ON" : "KILLSW:OFF",
+                g_form_kill_switch ? CLR_POWER_ON_BG : CLR_PANEL_BG, g_form_kill_switch ? CLR_BULL_NEON : CLR_TEXT_MED,
+                g_form_kill_switch ? CLR_BULL_NEON : CLR_BORDER_HARD);
+   CreateLabel("LBL_LK1", root_x + 216, ry + 3, "LK1:", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_LK1_TRG", root_x + 242, ry, 32, 20, FormatFloatClean(g_form_rn_lk1_trig, 1), CLR_CANVAS_BG, CLR_GOLD_NEON);
+   CreateLabel("LBL_LK1A", root_x + 275, ry + 3, ">", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_LK1_SL",  root_x + 286, ry, 32, 20, FormatFloatClean(g_form_rn_lk1_sl, 1), CLR_CANVAS_BG, CLR_BULL_NEON);
+   CreateLabel("LBL_LK2", root_x + 324, ry + 3, "LK2:", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_LK2_TRG", root_x + 350, ry, 32, 20, FormatFloatClean(g_form_rn_lk2_trig, 1), CLR_CANVAS_BG, CLR_GOLD_NEON);
+   CreateLabel("LBL_LK2A", root_x + 383, ry + 3, ">", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_LK2_SL",  root_x + 394, ry, 32, 20, FormatFloatClean(g_form_rn_lk2_sl, 1), CLR_CANVAS_BG, CLR_BULL_NEON);
+   CreateLabel("LBL_RNRR", root_x + 432, ry + 3, "RNx:", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_RN_RR", root_x + 460, ry, 36, 20, FormatFloatClean(g_form_runner_rr, 1), CLR_CANVAS_BG, CLR_CYAN_NEON);
+
+   // Row I4: Trailing TP + Cycle-Loss Session Pause Limit
+   ry = upper_y + 138;
+   CreateLabel("LBL_TRTP", root_x + 22, ry + 3, "TRAIL TP:", CLR_GOLD_NEON, 8, true);
+   CreateButton("BTN_TRAIL_TP", root_x + 84, ry, 50, 20, g_form_trail_tp ? "ON" : "OFF",
+                g_form_trail_tp ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG, g_form_trail_tp ? CLR_GOLD_NEON : CLR_TEXT_MED,
+                g_form_trail_tp ? CLR_GOLD_NEON : CLR_BORDER_HARD);
+   CreateLabel("LBL_EXTP", root_x + 140, ry + 3, "EXT%:", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_EXT_PCT", root_x + 176, ry, 36, 20, FormatFloatClean(g_form_ext_pct, 0), CLR_CANVAS_BG, CLR_GOLD_NEON);
+   CreateLabel("LBL_RV", root_x + 218, ry + 3, "RELVOL:", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_RELVOL", root_x + 268, ry, 40, 20, FormatFloatClean(g_form_relvol, 2), CLR_CANVAS_BG, CLR_CYAN_NEON);
+   CreateLabel("LBL_CYCL", root_x + 314, ry + 3, "CYC LIM:", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_CYC_LIM", root_x + 368, ry, 30, 20, IntegerToString(g_form_cyc_loss_lim), CLR_CANVAS_BG, CLR_BEAR_NEON);
+   CreateLabel("LBL_TRH", root_x + 404, ry + 3, "CycLoss->SessPause", CLR_TEXT_MED, 7, false);
+   }
+   else if(g_form_tab == 2)
+   {
    // Row G: Delay Mode (% TF Progress vs TF Close)
-   ry = upper_y + 170;
+   ry = upper_y + 54;
    CreateLabel("LBL_DELAY", root_x + 22, ry + 3, "DELAY:", CLR_TEXT_PURE, 8, true);
    CreateButton("BTN_DELAY_MODE", root_x + 84, ry, 120, 20, g_form_delay_close ? "TF CLOSE" : "% TF PROGRESS",
                 CLR_CANVAS_BG, g_form_delay_close ? CLR_GOLD_NEON : CLR_CYAN_NEON, CLR_BORDER_HARD);
@@ -4297,7 +4354,7 @@ void CreateDashboardUI()
    }
 
    // Row H: Start Guard (Timer vs WIB)
-   ry = upper_y + 194;
+   ry = upper_y + 82;
    CreateLabel("LBL_SG", root_x + 22, ry + 3, "START:", CLR_TEXT_PURE, 8, true);
    CreateButton("BTN_SG_MODE", root_x + 84, ry, 78, 20, (g_form_sg_mode == START_GUARD_WIB ? "JAM WIB" : "TIMER"),
                 CLR_CANVAS_BG, (g_form_sg_mode == START_GUARD_WIB ? CLR_GOLD_NEON : CLR_CYAN_NEON), CLR_BORDER_HARD);
@@ -4323,7 +4380,7 @@ void CreateDashboardUI()
    }
 
    // Row I: Point 8 Realtime Tick Orderflow Filter (1 Combined Unit, Toggleable in UI)
-   ry = upper_y + 218;
+   ry = upper_y + 110;
    CreateLabel("LBL_TFILT", root_x + 22, ry + 3, "TICK FLOW:", CLR_TEXT_PURE, 8, true);
    CreateButton("BTN_TICK_ON", root_x + 84, ry, 44, 20, g_form_tick_on ? "ON" : "OFF",
                 g_form_tick_on ? CLR_POWER_ON_BG : CLR_PANEL_BG, g_form_tick_on ? CLR_BULL_NEON : CLR_TEXT_MED,
@@ -4339,9 +4396,11 @@ void CreateDashboardUI()
    CreateLabel("LBL_TB", root_x + 394, ry + 3, "BST:", CLR_TEXT_MED, 7, true);
    CreateEdit("INP_TICK_BST", root_x + 422, ry, 28, 20, IntegerToString(g_form_tick_burst), CLR_CANVAS_BG, CLR_GOLD_NEON);
    CreateLabel("LBL_TH", root_x + 456, ry + 3, "(Imb+Vol+Spd+Bst)", CLR_TEXT_MED, 7, false);
-
+   }
+   else
+   {
    // Row I2: Anti-Pingpong & Spread Safety Guards
-   ry = upper_y + 242;
+   ry = upper_y + 54;
    CreateLabel("LBL_SAFE", root_x + 22, ry + 3, "SAFETY:", CLR_TEXT_PURE, 8, true);
    CreateLabel("LBL_SLSPD", root_x + 84, ry + 3, "MIN SL/SPD:", CLR_TEXT_MED, 7, true);
    CreateEdit("INP_MIN_SLSPD", root_x + 154, ry, 40, 20, FormatFloatClean(g_form_min_sl_spd, 1), CLR_CANVAS_BG, CLR_CYAN_NEON);
@@ -4351,41 +4410,8 @@ void CreateDashboardUI()
    CreateEdit("INP_ML_CD", root_x + 422, ry, 38, 20, IntegerToString(g_form_ml_cd_min), CLR_CANVAS_BG, CLR_BEAR_NEON);
    CreateLabel("LBL_SFH", root_x + 466, ry + 3, "(0 = Off)", CLR_TEXT_MED, 7, false);
 
-   // Row I3: BE Guard Details (Decay Bars, Kill-Switch) & Stepped Runner Lock + Runner RR
-   ry = upper_y + 266;
-   CreateLabel("LBL_BERUN", root_x + 22, ry + 3, "BE/RUN:", CLR_BULL_NEON, 8, true);
-   CreateLabel("LBL_DEC", root_x + 84, ry + 3, "DCY:", CLR_TEXT_MED, 7, true);
-   CreateEdit("INP_DECAY", root_x + 112, ry, 26, 20, IntegerToString(g_form_decay_bars), CLR_CANVAS_BG, CLR_CYAN_NEON);
-   CreateButton("BTN_KILLSW", root_x + 142, ry, 70, 20, g_form_kill_switch ? "KILLSW:ON" : "KILLSW:OFF",
-                g_form_kill_switch ? CLR_POWER_ON_BG : CLR_PANEL_BG, g_form_kill_switch ? CLR_BULL_NEON : CLR_TEXT_MED,
-                g_form_kill_switch ? CLR_BULL_NEON : CLR_BORDER_HARD);
-   CreateLabel("LBL_LK1", root_x + 216, ry + 3, "LK1:", CLR_TEXT_MED, 7, true);
-   CreateEdit("INP_LK1_TRG", root_x + 242, ry, 32, 20, FormatFloatClean(g_form_rn_lk1_trig, 1), CLR_CANVAS_BG, CLR_GOLD_NEON);
-   CreateLabel("LBL_LK1A", root_x + 275, ry + 3, ">", CLR_TEXT_MED, 7, true);
-   CreateEdit("INP_LK1_SL",  root_x + 286, ry, 32, 20, FormatFloatClean(g_form_rn_lk1_sl, 1), CLR_CANVAS_BG, CLR_BULL_NEON);
-   CreateLabel("LBL_LK2", root_x + 324, ry + 3, "LK2:", CLR_TEXT_MED, 7, true);
-   CreateEdit("INP_LK2_TRG", root_x + 350, ry, 32, 20, FormatFloatClean(g_form_rn_lk2_trig, 1), CLR_CANVAS_BG, CLR_GOLD_NEON);
-   CreateLabel("LBL_LK2A", root_x + 383, ry + 3, ">", CLR_TEXT_MED, 7, true);
-   CreateEdit("INP_LK2_SL",  root_x + 394, ry, 32, 20, FormatFloatClean(g_form_rn_lk2_sl, 1), CLR_CANVAS_BG, CLR_BULL_NEON);
-   CreateLabel("LBL_RNRR", root_x + 432, ry + 3, "RNx:", CLR_TEXT_MED, 7, true);
-   CreateEdit("INP_RN_RR", root_x + 460, ry, 36, 20, FormatFloatClean(g_form_runner_rr, 1), CLR_CANVAS_BG, CLR_CYAN_NEON);
-
-   // Row I4: Trailing TP + Cycle-Loss Session Pause Limit
-   ry = upper_y + 290;
-   CreateLabel("LBL_TRTP", root_x + 22, ry + 3, "TRAIL TP:", CLR_GOLD_NEON, 8, true);
-   CreateButton("BTN_TRAIL_TP", root_x + 84, ry, 50, 20, g_form_trail_tp ? "ON" : "OFF",
-                g_form_trail_tp ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG, g_form_trail_tp ? CLR_GOLD_NEON : CLR_TEXT_MED,
-                g_form_trail_tp ? CLR_GOLD_NEON : CLR_BORDER_HARD);
-   CreateLabel("LBL_EXTP", root_x + 140, ry + 3, "EXT%:", CLR_TEXT_MED, 7, true);
-   CreateEdit("INP_EXT_PCT", root_x + 176, ry, 36, 20, FormatFloatClean(g_form_ext_pct, 0), CLR_CANVAS_BG, CLR_GOLD_NEON);
-   CreateLabel("LBL_RV", root_x + 218, ry + 3, "RELVOL:", CLR_TEXT_MED, 7, true);
-   CreateEdit("INP_RELVOL", root_x + 268, ry, 40, 20, FormatFloatClean(g_form_relvol, 2), CLR_CANVAS_BG, CLR_CYAN_NEON);
-   CreateLabel("LBL_CYCL", root_x + 314, ry + 3, "CYC LIM:", CLR_TEXT_MED, 7, true);
-   CreateEdit("INP_CYC_LIM", root_x + 368, ry, 30, 20, IntegerToString(g_form_cyc_loss_lim), CLR_CANVAS_BG, CLR_BEAR_NEON);
-   CreateLabel("LBL_TRH", root_x + 404, ry + 3, "CycLoss->SessPause", CLR_TEXT_MED, 7, false);
-
-   // Row I5: Anti-Pingpong & Chop Regime Tuning (ADX + ATR Ratio, Stop Buffer, Quick-Exit W1+ TP, Rev Mode)
-   ry = upper_y + 314;
+   // Row I5: Anti-Pingpong & Chop Regime Tuning (ADX + ATR Ratio, Stop Buffer, Quick-Exit W1+ TP)
+   ry = upper_y + 82;
    CreateLabel("LBL_APING", root_x + 22, ry + 3, "PINGPONG:", CLR_CYAN_NEON, 8, true);
    CreateButton("BTN_ANTI_CHOP", root_x + 84, ry, 74, 20, g_form_anti_chop ? "CHOP: ON" : "CHOP: OFF",
                 g_form_anti_chop ? CLR_POWER_ON_BG : CLR_PANEL_BG, g_form_anti_chop ? CLR_BULL_NEON : CLR_TEXT_MED,
@@ -4401,7 +4427,7 @@ void CreateDashboardUI()
    CreateLabel("LBL_APING_H", root_x + 438, ry + 3, "(StopOrd Mode)", CLR_TEXT_MED, 7, false);
 
    // Row I6: Profit Re-Entry & Smart Re-Entry Guard
-   ry = upper_y + 338;
+   ry = upper_y + 110;
    CreateLabel("LBL_RE", root_x + 22, ry + 3, "RE-ENTRY:", CLR_GOLD_NEON, 8, true);
    CreateButton("BTN_REENTRY", root_x + 84, ry, 64, 20, g_form_profit_reentry ? "RE: ON" : "RE: OFF",
                 g_form_profit_reentry ? CLR_POWER_ON_BG : CLR_PANEL_BG, g_form_profit_reentry ? CLR_BULL_NEON : CLR_TEXT_MED,
@@ -4416,18 +4442,19 @@ void CreateDashboardUI()
    CreateLabel("LBL_RE_H", root_x + 428, ry + 3, "(xATR SameDir Win)", CLR_TEXT_MED, 7, false);
 
    // Row J: Price Bounds
-   ry = upper_y + 362;
+   ry = upper_y + 138;
    CreateLabel("LBL_BMAX", root_x + 22, ry + 3, "BUY BOUND:", CLR_BULL_NEON, 8, true);
    CreateEdit("INP_BULL_MAX", root_x + 104, ry, 160, 20, g_form_bmax, CLR_CANVAS_BG, CLR_TEXT_PURE);
    CreateLabel("LBL_SMIN", root_x + 278, ry + 3, "SELL BOUND:", CLR_BEAR_NEON, 8, true);
    CreateEdit("INP_BEAR_MIN", root_x + 364, ry, 168, 20, g_form_smin, CLR_CANVAS_BG, CLR_TEXT_PURE);
+   }
 
-   CreateLabel("LBL_HINT_FLOW", root_x + 22, upper_y + 388,
+   CreateLabel("LBL_HINT_FLOW", root_x + 22, upper_y + 200,
                "*Profit Re-Entry (EMA20+ADX) | Cycle Loss -> Next Session | Hardcode DD>=20% -> Withdraw 90%",
                CLR_TEXT_MED, 7, false);
 
    // Row K: Action Buttons
-   int btn_y = upper_y + 412;
+   int btn_y = upper_y + 224;
    if(g_editing_rule_idx >= 0)
    {
       CreateButton("BTN_SUBMIT_RULE", root_x + 22, btn_y, 310, 28, "UPDATE RULE #" + IntegerToString(g_editing_rule_idx + 1), CLR_TAB_ACTIVE_BG, CLR_GOLD_NEON, CLR_GOLD_NEON);
@@ -4445,8 +4472,8 @@ void CreateDashboardUI()
    string acc_note = is_hedging
                      ? StringFormat("Account: HEDGING OK | Magic: %I64u | Report: %s", InpMagicNumber, GetMonthlyReportFileName())
                      : "WARNING: Account NETTING terdeteksi! Split 2 Entri & Stop Reverse butuh akun HEDGING.";
-   CreateLabel("LBL_ACC_STATUS", root_x + 22, upper_y + 450, acc_note, is_hedging ? CLR_BULL_NEON : CLR_BEAR_NEON, 8, true);
-   CreateLabel("LBL_TICK_DIAG",  root_x + 22, upper_y + 472, "Last Tick Flow: " + g_last_tick_diag, CLR_TEXT_MED, 7, false);
+   CreateLabel("LBL_ACC_STATUS", root_x + 22, upper_y + 264, acc_note, is_hedging ? CLR_BULL_NEON : CLR_BEAR_NEON, 8, true);
+   CreateLabel("LBL_TICK_DIAG",  root_x + 22, upper_y + 286, "Last Tick Flow: " + g_last_tick_diag, CLR_TEXT_MED, 7, false);
 
    // --- 1B. RIGHT LIVE PREVIEW & MARTINGALE SIMULATOR ---
    CreateRect("CARD_SIM", prev_x, upper_y, prev_w, card_h, CLR_CANVAS_BG, CLR_BORDER_HARD);
@@ -4586,7 +4613,7 @@ void UpdateDashboardUI()
    ObjectsDeleteAll(0, g_prefix + "LBL_PAGE");
 
    int root_x  = 20;
-   int table_y = 20 + 44 + 512 + 8;
+   int table_y = 20 + 44 + 384 + 8;
    int total   = ArraySize(g_rules);
    int max_pg  = (total > 0) ? ((total - 1) / g_rows_per_page) : 0;
    if(g_rules_page > max_pg) g_rules_page = max_pg;
@@ -4695,6 +4722,11 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
 
    // Capture current text fields before any toggle rebuilds UI
    CaptureFormInputs();
+
+   if(btn == "BTN_TAB_0") { g_form_tab = 0; CreateDashboardUI(); return; }
+   if(btn == "BTN_TAB_1") { g_form_tab = 1; CreateDashboardUI(); return; }
+   if(btn == "BTN_TAB_2") { g_form_tab = 2; CreateDashboardUI(); return; }
+   if(btn == "BTN_TAB_3") { g_form_tab = 3; CreateDashboardUI(); return; }
 
    if(btn == "BTN_DIR_BOTH") { g_form_direction = TRADE_DIR_BOTH; CreateDashboardUI(); return; }
    if(btn == "BTN_DIR_BUY")  { g_form_direction = TRADE_DIR_BUY;  CreateDashboardUI(); return; }
