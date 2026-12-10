@@ -111,7 +111,8 @@ struct SRRule
    // Anti-Pingpong & Spread Safety Guards (applies to new initial entries only)
    double                min_sl_spread_mult;// Min SL distance >= N * Spread (default 3.0, 0 = off)
    double                max_spread_pips;   // Max Spread in Smart Pips (default 0.0 = off)
-   int                   max_loss_cooldown_min; // Cooldown minutes after hitting Max Loss (default 5, 0 = off)
+   int                   max_loss_cooldown_bars; // Cooldown bars (Rule TF) after Max Loss (default 3, 0 = off)
+   bool                  use_htf_bias;      // HTF Heiken Ashi Bias Filter (default true)
    int                   cycle_loss_limit;  // Consecutive Cycle Losses -> Session Pause (default 3)
    bool                  use_anti_chop;     // Anti-Chop Regime Filter (ADX + ATR ratio, W0 & Re-Entry only)
    double                min_adx;           // Anti-Chop & Smart Re-Entry Min ADX(14) Threshold (default 20)
@@ -314,7 +315,8 @@ input int                   InpTickMinBurst     = 5;                 // Min Tick
 input group "=== ANTI-PINGPONG & SPREAD SAFETY ==="
 input double                InpMinSLSpreadMult  = 3.0;               // Min SL Distance vs Spread (3x, 0 = Off)
 input double                InpMaxSpreadPips    = 0.0;               // Max Allowed Spread in Pips (0 = Off)
-input int                   InpMaxLossCooldownMin = 5;               // Post-Max-Loss Cooldown Minutes (0 = Off)
+input int                   InpMaxLossCooldownBars = 3;              // Post-Max-Loss Cooldown Bars (Rule TF, 0 = Off)
+input bool                  InpUseHTFBias          = true;           // Enable HTF Heiken Ashi Bias Filter
 input bool                  InpUseAntiChop      = true;              // Enable Anti-Chop Filter (ADX + ATR Ratio)
 input double                InpMinADX           = 20.0;              // Anti-Chop Min ADX(14) Threshold
 input double                InpMinATRRatio      = 0.85;              // Anti-Chop Min ATR(14)/ATR(50) Ratio
@@ -424,7 +426,8 @@ double                g_form_tick_spd      = 1.50;
 int                   g_form_tick_burst    = 5;
 double                g_form_min_sl_spd    = 3.0;
 double                g_form_max_spd_pips  = 0.0;
-int                   g_form_ml_cd_min     = 5;
+int                   g_form_ml_cd_bars    = 3;
+bool                  g_form_htf_bias      = true;
 int                   g_form_cyc_loss_lim  = 3;
 bool                  g_form_anti_chop     = true;
 double                g_form_min_adx       = 20.0;
@@ -3255,16 +3258,16 @@ void SyncActiveCycles()
                   sess_note = StringFormat(" | %dx CYCLE LOSS -> WAIT %s", cyc_lim, sess_lbl);
                }
 
-               string cd_note = (g_rules[r].max_loss_cooldown_min > 0 && sess_note == "")
-                                ? StringFormat(" | Cooldown %dm", g_rules[r].max_loss_cooldown_min) : "";
+               string cd_note = (g_rules[r].max_loss_cooldown_bars > 0 && sess_note == "")
+                                ? StringFormat(" | Cooldown %d bars", g_rules[r].max_loss_cooldown_bars) : "";
                string sl_sig  = (g_rules[r].wave_signal_name != "") ? g_rules[r].wave_signal_name : "STOP-REV";
                string sl_msg  = StringFormat("[MAX LOSS %d/%d] %s (%s) Rule #%d | Sig: %s | Total Loss: -%.2f %s | Risk Reset%s%s",
                                             losses_now, max_loss, sym, TimeframeToShortStr(g_rules[r].timeframe), r + 1,
                                             sl_sig, total_loss_abs, AccountCurrencySafe(), cd_note, sess_note);
                DispatchPushAndAlert(sl_msg, g_notif_sl);
                ResetRuleCycle(r);
-               if(g_rules[r].max_loss_cooldown_min > 0)
-                  g_rules[r].max_loss_cooldown_until = TimeGMT() + (g_rules[r].max_loss_cooldown_min * 60);
+               if(g_rules[r].max_loss_cooldown_bars > 0)
+                  g_rules[r].max_loss_cooldown_until = TimeGMT() + (g_rules[r].max_loss_cooldown_bars * PeriodSeconds(g_rules[r].timeframe));
                RecordCycleOutcome(r, false, -1);
                UpdateDashboardUI();
                continue;
@@ -3522,7 +3525,8 @@ void SaveStateToFile()
       FileWriteDouble(h,  g_rules[i].tick_speed_mult);
       FileWriteDouble(h,  g_rules[i].min_sl_spread_mult);
       FileWriteDouble(h,  g_rules[i].max_spread_pips);
-      FileWriteInteger(h, g_rules[i].max_loss_cooldown_min, INT_VALUE);
+      FileWriteInteger(h, g_rules[i].max_loss_cooldown_bars, INT_VALUE);
+      FileWriteInteger(h, g_rules[i].use_htf_bias ? 1 : 0, INT_VALUE);
       FileWriteInteger(h, g_rules[i].use_anti_chop ? 1 : 0, INT_VALUE);
       FileWriteDouble(h,  g_rules[i].stop_buf_atr_pct);
       FileWriteDouble(h,  g_rules[i].mart_primary_rr);
@@ -3691,7 +3695,8 @@ void LoadStateFromFile()
       g_rules[i].tick_speed_mult          = FileReadDouble(h);
       g_rules[i].min_sl_spread_mult       = FileReadDouble(h);
       g_rules[i].max_spread_pips          = FileReadDouble(h);
-      g_rules[i].max_loss_cooldown_min    = FileReadInteger(h, INT_VALUE);
+      g_rules[i].max_loss_cooldown_bars   = FileReadInteger(h, INT_VALUE);
+      g_rules[i].use_htf_bias             = (ver >= 8) ? (FileReadInteger(h, INT_VALUE) != 0) : InpUseHTFBias;
       if(ver >= 6)
       {
          g_rules[i].use_anti_chop    = (FileReadInteger(h, INT_VALUE) != 0);
@@ -3904,7 +3909,8 @@ void ResetFormDefaults()
    g_form_tick_burst    = InpTickMinBurst;
    g_form_min_sl_spd    = InpMinSLSpreadMult;
    g_form_max_spd_pips  = InpMaxSpreadPips;
-   g_form_ml_cd_min     = InpMaxLossCooldownMin;
+   g_form_ml_cd_bars    = InpMaxLossCooldownBars;
+   g_form_htf_bias      = InpUseHTFBias;
    g_form_cyc_loss_lim  = InpCycleLossLimit;
    g_form_anti_chop     = InpUseAntiChop;
    g_form_min_adx       = InpMinADX;
@@ -3972,7 +3978,8 @@ void LoadRuleIntoForm(const int idx)
    g_form_tick_burst    = g_rules[idx].tick_min_burst;
    g_form_min_sl_spd    = g_rules[idx].min_sl_spread_mult;
    g_form_max_spd_pips  = g_rules[idx].max_spread_pips;
-   g_form_ml_cd_min     = g_rules[idx].max_loss_cooldown_min;
+   g_form_ml_cd_bars    = g_rules[idx].max_loss_cooldown_bars;
+   g_form_htf_bias      = g_rules[idx].use_htf_bias;
    g_form_cyc_loss_lim  = g_rules[idx].cycle_loss_limit;
    g_form_anti_chop     = g_rules[idx].use_anti_chop;
    g_form_min_adx       = g_rules[idx].min_adx;
@@ -4076,8 +4083,8 @@ void CaptureFormInputs()
    g_form_min_sl_spd = MathMax(0.0, msl);
    double msp = ParseDoubleClean(GetEditTextSafe("INP_MAX_SPD", FormatFloatClean(g_form_max_spd_pips, 1)));
    g_form_max_spd_pips = MathMax(0.0, msp);
-   int mcd = (int)StringToInteger(GetEditTextSafe("INP_ML_CD", IntegerToString(g_form_ml_cd_min)));
-   g_form_ml_cd_min = MathMax(0, MathMin(1440, mcd));
+   int mcd = (int)StringToInteger(GetEditTextSafe("INP_ML_CD", IntegerToString(g_form_ml_cd_bars)));
+   g_form_ml_cd_bars = MathMax(0, MathMin(100, mcd));
 
    int db = (int)StringToInteger(GetEditTextSafe("INP_DECAY", IntegerToString(g_form_decay_bars)));
    g_form_decay_bars = MathMax(0, MathMin(100, db));
@@ -4406,9 +4413,11 @@ void CreateDashboardUI()
    CreateEdit("INP_MIN_SLSPD", root_x + 154, ry, 40, 20, FormatFloatClean(g_form_min_sl_spd, 1), CLR_CANVAS_BG, CLR_CYAN_NEON);
    CreateLabel("LBL_MAXSPD", root_x + 202, ry + 3, "MAX SPD(p):", CLR_TEXT_MED, 7, true);
    CreateEdit("INP_MAX_SPD", root_x + 276, ry, 42, 20, FormatFloatClean(g_form_max_spd_pips, 1), CLR_CANVAS_BG, CLR_GOLD_NEON);
-   CreateLabel("LBL_MLCD", root_x + 326, ry + 3, "MAXLOSS CD(m):", CLR_TEXT_MED, 7, true);
-   CreateEdit("INP_ML_CD", root_x + 422, ry, 38, 20, IntegerToString(g_form_ml_cd_min), CLR_CANVAS_BG, CLR_BEAR_NEON);
-   CreateLabel("LBL_SFH", root_x + 466, ry + 3, "(0 = Off)", CLR_TEXT_MED, 7, false);
+   CreateLabel("LBL_MLCD", root_x + 326, ry + 3, "MAXLOSS CD(b):", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_ML_CD", root_x + 422, ry, 38, 20, IntegerToString(g_form_ml_cd_bars), CLR_CANVAS_BG, CLR_BEAR_NEON);
+   CreateButton("BTN_HTF_BIAS", root_x + 466, ry, 74, 20, g_form_htf_bias ? "HTF HA: ON" : "HTF HA: OFF",
+                g_form_htf_bias ? CLR_POWER_ON_BG : CLR_PANEL_BG, g_form_htf_bias ? CLR_BULL_NEON : CLR_TEXT_MED,
+                g_form_htf_bias ? CLR_BULL_NEON : CLR_BORDER_HARD);
 
    // Row I5: Anti-Pingpong & Chop Regime Tuning (ADX + ATR Ratio, Stop Buffer, Quick-Exit W1+ TP)
    ry = upper_y + 82;
@@ -4573,7 +4582,7 @@ void UpdatePreviewTerminalBox()
 
    y += 2;
    CreateLabel("SIM_L_CUM", prev_x + 12, y, StringFormat("Max Streak (%d losses): -%.2f %s -> Reset 1x | CD: %dm",
-               g_form_max_loss, cum_risk, cur, g_form_ml_cd_min), CLR_BEAR_NEON, 8, true);
+               g_form_max_loss, cum_risk, cur, g_form_ml_cd_bars), CLR_BEAR_NEON, 8, true);
    y += lh + 3;
 
    CreateLabel("SIM_L_G1", prev_x + 12, y, StringFormat("Continuation: %s | BE Guard: %s (Dcy:%db Kill:%s)",
@@ -4777,6 +4786,7 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
    if(btn == "BTN_KILLSW")      { g_form_kill_switch    = !g_form_kill_switch;    CreateDashboardUI(); return; }
    if(btn == "BTN_TRAIL_TP")    { g_form_trail_tp       = !g_form_trail_tp;       CreateDashboardUI(); return; }
    if(btn == "BTN_ANTI_CHOP")   { g_form_anti_chop      = !g_form_anti_chop;      CreateDashboardUI(); return; }
+   if(btn == "BTN_HTF_BIAS")    { g_form_htf_bias       = !g_form_htf_bias;       CreateDashboardUI(); return; }
    if(btn == "BTN_REENTRY")     { g_form_profit_reentry = !g_form_profit_reentry; CreateDashboardUI(); return; }
    if(btn == "BTN_SMART_RE")    { g_form_reentry_smart  = !g_form_reentry_smart;  CreateDashboardUI(); return; }
    if(btn == "BTN_RUNNER_NOTP") { g_form_runner_no_tp = !g_form_runner_no_tp; CreateDashboardUI(); return; }
@@ -4853,7 +4863,8 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
       r_obj.tick_min_burst     = MathMax(1, g_form_tick_burst);
       r_obj.min_sl_spread_mult = MathMax(0.0, g_form_min_sl_spd);
       r_obj.max_spread_pips    = MathMax(0.0, g_form_max_spd_pips);
-      r_obj.max_loss_cooldown_min = MathMax(0, g_form_ml_cd_min);
+      r_obj.max_loss_cooldown_bars = MathMax(0, g_form_ml_cd_bars);
+      r_obj.use_htf_bias           = g_form_htf_bias;
       r_obj.cycle_loss_limit      = MathMax(1, g_form_cyc_loss_lim);
       r_obj.use_anti_chop         = g_form_anti_chop;
       r_obj.min_adx               = MathMax(0.0, g_form_min_adx);
@@ -5343,7 +5354,8 @@ int OnInit()
       g_rules[0].tick_min_burst     = InpTickMinBurst;
       g_rules[0].min_sl_spread_mult = InpMinSLSpreadMult;
       g_rules[0].max_spread_pips    = InpMaxSpreadPips;
-      g_rules[0].max_loss_cooldown_min = InpMaxLossCooldownMin;
+      g_rules[0].max_loss_cooldown_bars = InpMaxLossCooldownBars;
+      g_rules[0].use_htf_bias           = InpUseHTFBias;
       g_rules[0].cycle_loss_limit      = InpCycleLossLimit;
       g_rules[0].use_anti_chop         = InpUseAntiChop;
       g_rules[0].min_adx               = InpMinADX;
@@ -5380,6 +5392,66 @@ void OnDeinit(const int reason)
    ReleaseStochCache();
    ReleaseMarketBooks();
    DestroyDashboardUI();
+}
+
+//+------------------------------------------------------------------+
+//| HTF BIAS TIMEFRAME MAPPING & HEIKEN ASHI BIAS (SHIFT 1)          |
+//+------------------------------------------------------------------+
+ENUM_TIMEFRAMES GetHTFBiasTimeframe(const ENUM_TIMEFRAMES tf)
+{
+   switch(tf)
+   {
+      case PERIOD_M1:  return PERIOD_M15;
+      case PERIOD_M2:  return PERIOD_M15;
+      case PERIOD_M3:  return PERIOD_M15;
+      case PERIOD_M4:  return PERIOD_M30;
+      case PERIOD_M5:  return PERIOD_H1;
+      case PERIOD_M6:  return PERIOD_H1;
+      case PERIOD_M10: return PERIOD_H1;
+      case PERIOD_M12: return PERIOD_H1;
+      case PERIOD_M15: return PERIOD_H4;
+      case PERIOD_M20: return PERIOD_H4;
+      case PERIOD_M30: return PERIOD_H4;
+      case PERIOD_H1:  return PERIOD_D1;
+      case PERIOD_H2:  return PERIOD_D1;
+      case PERIOD_H3:  return PERIOD_D1;
+      case PERIOD_H4:  return PERIOD_W1;
+      case PERIOD_H6:  return PERIOD_W1;
+      case PERIOD_H8:  return PERIOD_W1;
+      case PERIOD_H12: return PERIOD_W1;
+      case PERIOD_D1:  return PERIOD_MN1;
+      case PERIOD_W1:  return PERIOD_MN1;
+      case PERIOD_MN1: return PERIOD_MN1;
+      default:         return PERIOD_H1;
+   }
+}
+
+// Returns +1 (Bullish HA), -1 (Bearish HA), 0 (Neutral/Insufficient data) on HTF shift 1
+int GetHTFHeikenAshiBias(const string sym, const ENUM_TIMEFRAMES rule_tf)
+{
+   ENUM_TIMEFRAMES htf = GetHTFBiasTimeframe(rule_tf);
+   const int lookback = 20;
+   if(Bars(sym, htf) < lookback + 2) return 0;
+
+   double ha_open = 0.0, ha_close = 0.0;
+   for(int s = lookback; s >= 1; s--)
+   {
+      double o = iOpen(sym, htf, s);
+      double h = iHigh(sym, htf, s);
+      double l = iLow(sym, htf, s);
+      double c = iClose(sym, htf, s);
+      if(o <= 0.0 || c <= 0.0) return 0;
+
+      ha_close = (o + h + l + c) * 0.25;
+      if(s == lookback)
+         ha_open = (o + c) * 0.5;
+      else
+         ha_open = (ha_open + ha_close) * 0.5;
+   }
+
+   if(ha_close > ha_open) return 1;
+   if(ha_close < ha_open) return -1;
+   return 0;
 }
 
 void ScanAllRules()
@@ -5536,6 +5608,14 @@ void ScanAllRules()
       {
          if(CountRuleOpenPositions(r, POSITION_TYPE_SELL) > 0) allow_buy  = false;
          if(CountRuleOpenPositions(r, POSITION_TYPE_BUY)  > 0) allow_sell = false;
+      }
+
+      // Gate 6: HTF Heiken Ashi Bias Filter (W0, Continuation, and Re-Entry; Stop Orders W1+ unaffected)
+      if(g_rules[r].use_htf_bias)
+      {
+         int htf_bias = GetHTFHeikenAshiBias(sym, g_rules[r].timeframe);
+         if(htf_bias != 1)  allow_buy  = false;
+         if(htf_bias != -1) allow_sell = false;
       }
 
       if(allow_buy)
