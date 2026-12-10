@@ -99,7 +99,7 @@ def check_experimental_features(src: str):
     # 1. Profit Re-Entry + Runner (1/3) non-blocking while respecting Continuation
     assert "CountRulePrimaryOpenPositions(" in src
     assert "CommentIsRunner(cmt)" in src
-    assert "bool reentry_mode = g_rules[r].last_cycle_won;" in src
+    assert "bool reentry_mode = (g_rules[r].enable_profit_reentry && g_rules[r].last_cycle_won);" in src
     assert "RE-ENTRY(WIN)" in src
     assert "CheckDirectionSignal(r, true, ask, bid, spread, digits, reentry_mode)" in src
     assert "CheckDirectionSignal(r, false, ask, bid, spread, digits, reentry_mode)" in src
@@ -170,7 +170,9 @@ def check_experimental_features(src: str):
     assert "stop_buf_atr_pct" in src and "mart_primary_rr" in src
     assert "SMART RE-ENTRY OFF" in src and "InpReentryRunnerClr" in src
     assert "BTN_ANTI_CHOP" in src and "INP_STOP_BUF" in src and "INP_MART_TP" in src
-    assert "RUNNER 1.5x TP LOCK" in src and "RUNNER 2.5x TP LOCK" in src
+    assert "ExecuteInstantReverseWave" not in src and "BTN_REV_MODE" not in src
+    assert "g_be_list[i].runner_lock1_trig" in src and "g_be_list[i].runner_lock2_trig" in src
+    assert "InpRunnerLock1Trig  = 1.5;" in src and "InpRunnerLock2Trig  = 2.5;" in src
 
     # Every Push notification (W0 Open, W1+ Open, TP Hit, Max Loss SL) must include '| Sig: %s'
     assert "| Sig: %s" in tx_blk and "[OPEN W%d %s]" in tx_blk and "[TP HIT]" in tx_blk
@@ -185,9 +187,46 @@ def check_ui_and_persistence_parity(src: str):
     ev_start = src.index("void OnChartEvent(")
     ev_blk = src[ev_start:src.index("void ExecuteInitialEntry(", ev_start)]
     buttons = set(re.findall(r'CreateButton\("([A-Z0-9_]+)"', ui_blk))
-    assert "BTN_TRAIL_TP" in buttons and "BTN_SIG_NBRK" in buttons and "BTN_ANTI_CHOP" in buttons
+    for req_btn in ("BTN_TRAIL_TP", "BTN_SIG_NBRK", "BTN_ANTI_CHOP",
+                    "BTN_KILLSW", "BTN_REENTRY", "BTN_SMART_RE"):
+        assert req_btn in buttons, f"Missing UI button: {req_btn}"
     for b in sorted(buttons):
         assert f'"{b}"' in ev_blk, f"UI Button '{b}' not handled in OnChartEvent!"
+
+    cap_start = src.index("void CaptureFormInputs()\n{")
+    cap_blk = src[cap_start:ui_start]
+    edits = set(re.findall(r'CreateEdit\("([A-Z0-9_]+)"', ui_blk))
+    for req_edit in ("INP_DECAY", "INP_LK1_TRG", "INP_LK1_SL", "INP_LK2_TRG", "INP_LK2_SL",
+                     "INP_RN_RR", "INP_CYC_LIM", "INP_MIN_ADX", "INP_ATR_RAT", "INP_TICK_BST",
+                     "INP_RE_EXT", "INP_RE_CLR", "INP_BULL_MAX", "INP_BEAR_MIN"):
+        assert req_edit in edits, f"Missing UI edit field: {req_edit}"
+    for e in sorted(edits):
+        assert f'"{e}"' in cap_blk, f"UI Edit '{e}' not read in CaptureFormInputs!"
+
+    reset_blk = src[src.index("void ResetFormDefaults()\n{"):src.index("void LoadRuleIntoForm(")]
+    load_form_blk = src[src.index("void LoadRuleIntoForm("):cap_start]
+    init_blk = src[src.index("int OnInit()\n{"):src.index("void OnDeinit(")]
+    for inp_name in (
+        "InpDecayBars", "InpEnableKillSwitch", "InpRunnerRRMult",
+        "InpRunnerLock1Trig", "InpRunnerLock1SL", "InpRunnerLock2Trig", "InpRunnerLock2SL",
+        "InpTickMinBurst", "InpCycleLossLimit", "InpMinADX", "InpMinATRRatio",
+        "InpEnableProfitReentry", "InpReentryUseTrend", "InpReentryMaxExtATR",
+        "InpReentryRunnerClr", "InpDefaultBuyBound", "InpDefaultSellBound",
+        "InpNotifOpen", "InpNotifSL", "InpNotifTP",
+    ):
+        assert inp_name in src, f"Missing input {inp_name}"
+        if not inp_name.startswith("InpNotif"):
+            assert inp_name in reset_blk, f"{inp_name} missing from ResetFormDefaults()"
+            assert inp_name in init_blk, f"{inp_name} missing from OnInit()"
+
+    for rule_field in (
+        "be_decay_bars", "be_kill_switch", "runner_rr_mult",
+        "runner_lock1_trig", "runner_lock1_sl", "runner_lock2_trig", "runner_lock2_sl",
+        "tick_min_burst", "cycle_loss_limit", "min_adx", "min_atr_ratio",
+        "enable_profit_reentry", "reentry_use_trend", "reentry_max_ext_atr", "reentry_runner_clr",
+    ):
+        assert f".{rule_field}" in load_form_blk, f"SRRule.{rule_field} missing from LoadRuleIntoForm()"
+        assert f"r_obj.{rule_field}" in ev_blk, f"r_obj.{rule_field} missing from BTN_SUBMIT_RULE!"
 
     save_start = src.index("void SaveStateToFile()\n{")
     load_start = src.index("void LoadStateFromFile()\n{", save_start)

@@ -85,6 +85,13 @@ struct SRRule
    // Modes & Guards
    bool                  continuation_mode; // True: allow entry ONLY if open positions have SL strictly in profit
    bool                  enable_be_guard;   // Safeguards from Multirule for positions already at BE
+   int                   be_decay_bars;     // Decaying Target Bars (when TP > 0, 0=Off)
+   bool                  be_kill_switch;    // Enable Bar-1 Rejection Kill-Switch (Works w/ No TP)
+   double                runner_rr_mult;    // Runner (1/3) RR Multiplier when No TP = OFF (default 2.0)
+   double                runner_lock1_trig; // Stepped No-TP Runner Lock Stage 1 Trigger (x TP1, default 1.5)
+   double                runner_lock1_sl;   // Stepped No-TP Runner Lock Stage 1 SL (x TP1, default 0.5)
+   double                runner_lock2_trig; // Stepped No-TP Runner Lock Stage 2 Trigger (x TP1, default 2.5)
+   double                runner_lock2_sl;   // Stepped No-TP Runner Lock Stage 2 SL (x TP1, default 1.0)
    bool                  enable_trail_tp;   // Multirule TP Extension (Trailing TP only, no Trail SL)
    double                trail_ext_pct;     // Remaining TP distance % to trigger Trail TP (default 20%)
    double                trail_relvol;      // Min RelVol threshold for Trail TP (default 1.25x)
@@ -100,13 +107,21 @@ struct SRRule
    double                tick_imb_ratio;    // Min Bid/Ask imbalance ratio
    double                tick_vol_mult;     // Min Tick Volume spike multiplier vs baseline
    double                tick_speed_mult;   // Min Tick Speed multiplier vs baseline
+   int                   tick_min_burst;    // Min ticks in burst window (default 5)
    // Anti-Pingpong & Spread Safety Guards (applies to new initial entries only)
    double                min_sl_spread_mult;// Min SL distance >= N * Spread (default 3.0, 0 = off)
    double                max_spread_pips;   // Max Spread in Smart Pips (default 0.0 = off)
    int                   max_loss_cooldown_min; // Cooldown minutes after hitting Max Loss (default 5, 0 = off)
+   int                   cycle_loss_limit;  // Consecutive Cycle Losses -> Session Pause (default 3)
    bool                  use_anti_chop;     // Anti-Chop Regime Filter (ADX + ATR ratio, W0 & Re-Entry only)
+   double                min_adx;           // Anti-Chop & Smart Re-Entry Min ADX(14) Threshold (default 20)
+   double                min_atr_ratio;     // Anti-Chop Min ATR(14)/ATR(50) Ratio (default 0.85)
    double                stop_buf_atr_pct;  // Trigger Buffer outside SL_0 for W1+ Stop Orders (% ATR, default 15%)
    double                mart_primary_rr;   // Quick-Exit TP multiplier for W1+ Primary 2/3 (default 0.80 x RR)
+   bool                  enable_profit_reentry; // Profit Re-Entry (same dir on TP hit, ignores 1/3 runner)
+   bool                  reentry_use_trend; // Smart Re-Entry Guard (ADX + EMA20 + <= MaxExt ATR)
+   double                reentry_max_ext_atr; // Smart Re-Entry Max Distance from EMA20 (x ATR)
+   double                reentry_runner_clr;// Smart Re-Entry Min Clearance Past Runner (x ATR)
    // Price Bounds & Limits
    string                bull_price_filter;
    string                bear_price_filter;
@@ -162,6 +177,12 @@ struct SBETracking
    ENUM_TIMEFRAMES    timeframe;
    string             signal_name;       // Signal type that opened this position (for TP/SL/BE notifications)
    bool               enable_be_guard;
+   int                be_decay_bars;
+   bool               be_kill_switch;
+   double             runner_lock1_trig;
+   double             runner_lock1_sl;
+   double             runner_lock2_trig;
+   double             runner_lock2_sl;
    bool               enable_trail_tp;
    double             trail_ext_pct;
    double             trail_relvol;
@@ -248,6 +269,7 @@ input double                InpLotValue         = 0.50;              // Default 
 input double                InpMartingaleMult   = 3.0;               // Default Martingale Risk Multiplier (3x)
 input int                   InpEntrySplit       = 2;                 // Default Stop-Order Entry Split (2 = 2/3 & 1/3)
 input bool                  InpRunnerNoTP       = true;              // Default No TP for Runner (1/3) Entry (ON)
+input double                InpRunnerRRMult     = 2.0;               // Default Runner (1/3) RR Multiplier (when No TP=OFF)
 input int                   InpMaxLoss          = 3;                 // Default Max Consecutive Losses (3x)
 input bool                  InpContinuationMode = true;              // Default Continuation Mode (ON: SL strictly in profit)
 
@@ -263,6 +285,10 @@ input group "=== BE SAFEGUARD & TRAILING TP (MULTIRULE EXTENSION, NO TRAIL SL) =
 input bool                  InpEnableBEGuard    = true;              // Default Enable BE Safeguards
 input int                   InpDecayBars        = 4;                 // Decaying Target Bars (when TP > 0, 0=Off)
 input bool                  InpEnableKillSwitch = true;              // Enable Bar-1 Rejection Kill-Switch (Works w/ No TP)
+input double                InpRunnerLock1Trig  = 1.5;               // No-TP Runner Lock Stage 1 Trigger (x TP1)
+input double                InpRunnerLock1SL    = 0.5;               // No-TP Runner Lock Stage 1 SL (x TP1)
+input double                InpRunnerLock2Trig  = 2.5;               // No-TP Runner Lock Stage 2 Trigger (x TP1)
+input double                InpRunnerLock2SL    = 1.0;               // No-TP Runner Lock Stage 2 SL (x TP1)
 input bool                  InpEnableTrailTP    = true;              // Default Enable Trailing TP (TP Extension)
 input double                InpTrailExtRemPct   = 20.0;              // Default Trail TP Remaining Distance % (20%)
 input double                InpRelVolThreshold  = 1.25;              // Default Trail TP RelVol Threshold (>= 1.25x)
@@ -294,9 +320,12 @@ input double                InpMinADX           = 20.0;              // Anti-Cho
 input double                InpMinATRRatio      = 0.85;              // Anti-Chop Min ATR(14)/ATR(50) Ratio
 input double                InpStopBufAtrPct    = 15.0;              // Stop-Order Trigger Buffer (% ATR outside SL, 0=Off)
 input double                InpMartPrimaryRRMult= 0.80;              // W1+ Primary Quick-Exit TP Multiplier (x RR)
+input bool                  InpEnableProfitReentry = true;           // Default Enable Profit Re-Entry (Same Dir on Win)
 input bool                  InpReentryUseTrend  = true;              // Smart Re-Entry Guard (ADX + EMA20 + <=2x ATR)
 input double                InpReentryMaxExtATR = 2.0;               // Smart Re-Entry Max Distance from EMA20 (x ATR)
 input double                InpReentryRunnerClr = 0.50;              // Smart Re-Entry Min Clearance Past Runner (x ATR)
+input string                InpDefaultBuyBound  = "ALL";             // Default Buy Price Bound (e.g. "ALL" or "<=2650")
+input string                InpDefaultSellBound = "ALL";             // Default Sell Price Bound (e.g. "ALL" or ">=2600")
 
 input group "=== PUSH NOTIFICATIONS & ALERTS ==="
 input bool                  InpNotifOpen        = true;              // Default Push Notif: Open Position
@@ -371,6 +400,13 @@ bool                  g_form_runner_no_tp  = true;
 int                   g_form_max_loss      = 3;
 bool                  g_form_continuation  = true;
 bool                  g_form_be_guard      = true;
+int                   g_form_decay_bars    = 4;
+bool                  g_form_kill_switch   = true;
+double                g_form_runner_rr     = 2.0;
+double                g_form_rn_lk1_trig   = 1.5;
+double                g_form_rn_lk1_sl     = 0.5;
+double                g_form_rn_lk2_trig   = 2.5;
+double                g_form_rn_lk2_sl     = 1.0;
 bool                  g_form_trail_tp      = true;
 double                g_form_ext_pct       = 20.0;
 double                g_form_relvol        = 1.25;
@@ -385,12 +421,20 @@ int                   g_form_tick_win      = 10;
 double                g_form_tick_imb      = 1.30;
 double                g_form_tick_vol      = 1.50;
 double                g_form_tick_spd      = 1.50;
+int                   g_form_tick_burst    = 5;
 double                g_form_min_sl_spd    = 3.0;
 double                g_form_max_spd_pips  = 0.0;
 int                   g_form_ml_cd_min     = 5;
+int                   g_form_cyc_loss_lim  = 3;
 bool                  g_form_anti_chop     = true;
+double                g_form_min_adx       = 20.0;
+double                g_form_min_atr_rat   = 0.85;
 double                g_form_stop_buf_pct  = 15.0;
 double                g_form_mart_tp_mult  = 0.80;
+bool                  g_form_profit_reentry= true;
+bool                  g_form_reentry_smart = true;
+double                g_form_reentry_ext   = 2.0;
+double                g_form_reentry_clr   = 0.50;
 string                g_form_bmax          = "ALL";
 string                g_form_smin          = "ALL";
 int                   g_form_max_orders    = 0;
@@ -1335,14 +1379,14 @@ double GetEma20Value(const string sym, const ENUM_TIMEFRAMES tf, const int shift
 }
 
 // Anti-Chop Filter (blocks NEW cycle opening ONLY if BOTH ADX < MinADX AND ATR(14) < MinRatio * ATR(50))
-bool IsDeadChopRegime(const string sym, const ENUM_TIMEFRAMES tf)
+bool IsDeadChopRegime(const string sym, const ENUM_TIMEFRAMES tf, const double min_adx, const double min_atr_ratio)
 {
    double adx = GetAdxValue(sym, tf, 0);
    if(adx < 0.0) return false; // Indicator still loading -> fail-open
    double atr14 = CalculateATR100(sym, tf, InpATRPeriod);
    double atr50 = CalculateATR100(sym, tf, 50);
    if(atr14 <= 0.0 || atr50 <= 0.0) return false;
-   return (adx < InpMinADX && atr14 < (atr50 * InpMinATRRatio));
+   return (adx < min_adx && atr14 < (atr50 * min_atr_ratio));
 }
 
 bool IsStochReady(const string sym, const ENUM_TIMEFRAMES tf, const int shift)
@@ -1568,9 +1612,10 @@ bool IsNPatternBreakout(const string sym, const ENUM_TIMEFRAMES tf, const int sh
 bool CheckRealtimeOrderflowBurst(const string sym, const bool is_buy,
                                  const int window_sec, const double imb_ratio,
                                  const double vol_mult, const double speed_mult,
-                                 string &out_diag)
+                                 const int min_burst_ticks, string &out_diag)
 {
    int w_sec = MathMax(3, window_sec);
+   int min_burst = MathMax(1, min_burst_ticks);
    int base_windows = 5;
    int total_sec = w_sec * (base_windows + 1);
 
@@ -1589,9 +1634,9 @@ bool CheckRealtimeOrderflowBurst(const string sym, const bool is_buy,
 
    MqlTick ticks[];
    int cnt = CopyTicksRange(sym, ticks, COPY_TICKS_ALL, from_ms, now_ms);
-   if(cnt < InpTickMinBurst)
+   if(cnt < min_burst)
    {
-      out_diag = StringFormat("Ticks=%d (<%d)", cnt, InpTickMinBurst);
+      out_diag = StringFormat("Ticks=%d (<%d)", cnt, min_burst);
       return false;
    }
 
@@ -1655,7 +1700,7 @@ bool CheckRealtimeOrderflowBurst(const string sym, const bool is_buy,
    // 2. Tick Volume Spike (burst window vs avg baseline window)
    double avg_base_vol = (base_vol > 0.0) ? (base_vol / (double)base_windows) : 1.0;
    double cur_vol_x    = burst_vol / avg_base_vol;
-   bool   vol_ok       = (burst_ticks >= InpTickMinBurst && cur_vol_x >= vol_mult);
+   bool   vol_ok       = (burst_ticks >= min_burst && cur_vol_x >= vol_mult);
 
    // 3. Tick Speed Acceleration (recent fast ticks/sec vs baseline ticks/sec)
    double base_sec   = (double)(w_sec * base_windows);
@@ -2116,11 +2161,18 @@ void RegisterBETracking(const ulong ticket, const int rule_idx, const string sym
                         const double open_p, const double tp1_ref_p, const double tp1_dist,
                         const string sig_name = "")
 {
-   bool   tr_tp_on = (rule_idx >= 0 && rule_idx < ArraySize(g_rules)) ? g_rules[rule_idx].enable_trail_tp : InpEnableTrailTP;
-   double tr_ext   = (rule_idx >= 0 && rule_idx < ArraySize(g_rules)) ? g_rules[rule_idx].trail_ext_pct   : InpTrailExtRemPct;
-   double tr_rv    = (rule_idx >= 0 && rule_idx < ArraySize(g_rules)) ? g_rules[rule_idx].trail_relvol    : InpRelVolThreshold;
+   bool   has_r    = (rule_idx >= 0 && rule_idx < ArraySize(g_rules));
+   int    decay_b  = has_r ? g_rules[rule_idx].be_decay_bars     : InpDecayBars;
+   bool   kill_sw  = has_r ? g_rules[rule_idx].be_kill_switch    : InpEnableKillSwitch;
+   double lk1_t    = has_r ? g_rules[rule_idx].runner_lock1_trig : InpRunnerLock1Trig;
+   double lk1_s    = has_r ? g_rules[rule_idx].runner_lock1_sl   : InpRunnerLock1SL;
+   double lk2_t    = has_r ? g_rules[rule_idx].runner_lock2_trig : InpRunnerLock2Trig;
+   double lk2_s    = has_r ? g_rules[rule_idx].runner_lock2_sl   : InpRunnerLock2SL;
+   bool   tr_tp_on = has_r ? g_rules[rule_idx].enable_trail_tp   : InpEnableTrailTP;
+   double tr_ext   = has_r ? g_rules[rule_idx].trail_ext_pct     : InpTrailExtRemPct;
+   double tr_rv    = has_r ? g_rules[rule_idx].trail_relvol      : InpRelVolThreshold;
    string eff_sig  = sig_name;
-   if(eff_sig == "" && rule_idx >= 0 && rule_idx < ArraySize(g_rules)) eff_sig = g_rules[rule_idx].wave_signal_name;
+   if(eff_sig == "" && has_r) eff_sig = g_rules[rule_idx].wave_signal_name;
    if(eff_sig == "") eff_sig = "SIGNAL";
    double init_tp_d = tp1_dist;
    if(m_position.SelectByTicket(ticket) && m_position.TakeProfit() > 0.0)
@@ -2133,7 +2185,13 @@ void RegisterBETracking(const ulong ticket, const int rule_idx, const string sym
          g_be_list[i].rule_idx        = rule_idx;
          if(sig_name != "") g_be_list[i].signal_name = sig_name;
          g_be_list[i].enable_be_guard = enable_be_guard;
-         g_be_list[i].enable_trail_tp = tr_tp_on;
+         g_be_list[i].be_decay_bars     = decay_b;
+         g_be_list[i].be_kill_switch    = kill_sw;
+         g_be_list[i].runner_lock1_trig = lk1_t;
+         g_be_list[i].runner_lock1_sl   = lk1_s;
+         g_be_list[i].runner_lock2_trig = lk2_t;
+         g_be_list[i].runner_lock2_sl   = lk2_s;
+         g_be_list[i].enable_trail_tp   = tr_tp_on;
          g_be_list[i].trail_ext_pct   = tr_ext;
          g_be_list[i].trail_relvol    = tr_rv;
          g_be_list[i].is_runner       = is_runner;
@@ -2154,6 +2212,12 @@ void RegisterBETracking(const ulong ticket, const int rule_idx, const string sym
    g_be_list[sz].timeframe                = tf;
    g_be_list[sz].signal_name              = eff_sig;
    g_be_list[sz].enable_be_guard          = enable_be_guard;
+   g_be_list[sz].be_decay_bars            = decay_b;
+   g_be_list[sz].be_kill_switch           = kill_sw;
+   g_be_list[sz].runner_lock1_trig        = lk1_t;
+   g_be_list[sz].runner_lock1_sl          = lk1_s;
+   g_be_list[sz].runner_lock2_trig        = lk2_t;
+   g_be_list[sz].runner_lock2_sl          = lk2_s;
    g_be_list[sz].enable_trail_tp          = tr_tp_on;
    g_be_list[sz].trail_ext_pct            = tr_ext;
    g_be_list[sz].trail_relvol             = tr_rv;
@@ -2206,11 +2270,17 @@ void SyncBEGuardConfigForRule(const int r)
    {
       if(g_be_list[i].active && g_be_list[i].rule_idx == r)
       {
-         g_be_list[i].enable_be_guard = g_rules[r].enable_be_guard;
-         g_be_list[i].enable_trail_tp = g_rules[r].enable_trail_tp;
-         g_be_list[i].trail_ext_pct   = g_rules[r].trail_ext_pct;
-         g_be_list[i].trail_relvol    = g_rules[r].trail_relvol;
-         g_be_list[i].timeframe       = g_rules[r].timeframe;
+         g_be_list[i].enable_be_guard   = g_rules[r].enable_be_guard;
+         g_be_list[i].be_decay_bars     = g_rules[r].be_decay_bars;
+         g_be_list[i].be_kill_switch    = g_rules[r].be_kill_switch;
+         g_be_list[i].runner_lock1_trig = g_rules[r].runner_lock1_trig;
+         g_be_list[i].runner_lock1_sl   = g_rules[r].runner_lock1_sl;
+         g_be_list[i].runner_lock2_trig = g_rules[r].runner_lock2_trig;
+         g_be_list[i].runner_lock2_sl   = g_rules[r].runner_lock2_sl;
+         g_be_list[i].enable_trail_tp   = g_rules[r].enable_trail_tp;
+         g_be_list[i].trail_ext_pct     = g_rules[r].trail_ext_pct;
+         g_be_list[i].trail_relvol      = g_rules[r].trail_relvol;
+         g_be_list[i].timeframe         = g_rules[r].timeframe;
       }
    }
 }
@@ -2299,18 +2369,21 @@ void ProcessBEProtection()
       }
 
       // STEP B (Point 3 + Stepped Runner Lock):
-      // Stage 1: At 1.5x TP1 -> lock SL at +0.5x TP1 (captures green equity spikes before BE!)
-      // Stage 2: At 2.5x TP1 -> lock SL at 1.0x TP1 (Entry #1 TP price)
+      // Configurable Stage 1 (default 1.5x TP1 -> +0.5x TP1) & Stage 2 (default 2.5x TP1 -> 1.0x TP1)
       if(g_be_list[i].is_runner && (g_be_list[i].is_no_tp || cur_tp <= 0.0) &&
          g_be_list[i].tp1_dist > 0.0 && g_be_list[i].tp1_ref_price > 0.0)
       {
          double gain_now = (ptype == POSITION_TYPE_BUY) ? (bid - open_p) : (open_p - ask);
+         double lk1_t = (g_be_list[i].runner_lock1_trig > 0.0) ? g_be_list[i].runner_lock1_trig : InpRunnerLock1Trig;
+         double lk1_s = MathMax(0.0, g_be_list[i].runner_lock1_sl);
+         double lk2_t = MathMax(lk1_t, (g_be_list[i].runner_lock2_trig > 0.0) ? g_be_list[i].runner_lock2_trig : InpRunnerLock2Trig);
+         double lk2_s = MathMax(lk1_s, (g_be_list[i].runner_lock2_sl > 0.0) ? g_be_list[i].runner_lock2_sl : InpRunnerLock2SL);
 
-         if(g_be_list[i].floor_stage == 0 && !g_be_list[i].tp1_be_locked && gain_now >= (g_be_list[i].tp1_dist * 1.5))
+         if(g_be_list[i].floor_stage == 0 && !g_be_list[i].tp1_be_locked && lk1_t > 0.0 && gain_now >= (g_be_list[i].tp1_dist * lk1_t))
          {
-            double half_tp1 = (ptype == POSITION_TYPE_BUY) ? (open_p + g_be_list[i].tp1_dist * 0.5)
-                                                           : (open_p - g_be_list[i].tp1_dist * 0.5);
-            double lock_sl = NormalizeDouble(half_tp1, digits);
+            double lock1_p = (ptype == POSITION_TYPE_BUY) ? (open_p + g_be_list[i].tp1_dist * lk1_s)
+                                                          : (open_p - g_be_list[i].tp1_dist * lk1_s);
+            double lock_sl = NormalizeDouble(lock1_p, digits);
             if(ptype == POSITION_TYPE_BUY  && (bid - lock_sl) < min_safe_dist) lock_sl = NormalizeDouble(bid - min_safe_dist, digits);
             if(ptype == POSITION_TYPE_SELL && (lock_sl - ask) < min_safe_dist) lock_sl = NormalizeDouble(ask + min_safe_dist, digits);
 
@@ -2320,15 +2393,18 @@ void ProcessBEProtection()
                cur_sl = lock_sl;
                g_be_list[i].be_applied      = true;
                g_be_list[i].floor_stage     = 1;
-               g_be_list[i].floor_ref_price = half_tp1;
-               PrintFormat("[RUNNER 1.5x TP LOCK] %s #%I64u reached 1.5x TP1 -> SL locked to +0.5x TP1 (%.5f)",
-                           sym, tkt, lock_sl);
+               g_be_list[i].floor_ref_price = lock1_p;
+               PrintFormat("[RUNNER %.2fx TP LOCK] %s #%I64u reached %.2fx TP1 -> SL locked to +%.2fx TP1 (%.5f)",
+                           lk1_t, sym, tkt, lk1_t, lk1_s, lock_sl);
             }
          }
 
-         if(!g_be_list[i].tp1_be_locked && gain_now >= (g_be_list[i].tp1_dist * 2.5))
+         if(!g_be_list[i].tp1_be_locked && lk2_t > 0.0 && gain_now >= (g_be_list[i].tp1_dist * lk2_t))
          {
-            double lock_sl = NormalizeDouble(g_be_list[i].tp1_ref_price, digits);
+            double lock2_p = (MathAbs(lk2_s - 1.0) < 1e-6) ? g_be_list[i].tp1_ref_price
+                             : ((ptype == POSITION_TYPE_BUY) ? (open_p + g_be_list[i].tp1_dist * lk2_s)
+                                                             : (open_p - g_be_list[i].tp1_dist * lk2_s));
+            double lock_sl = NormalizeDouble(lock2_p, digits);
             if(ptype == POSITION_TYPE_BUY  && (bid - lock_sl) < min_safe_dist) lock_sl = NormalizeDouble(bid - min_safe_dist, digits);
             if(ptype == POSITION_TYPE_SELL && (lock_sl - ask) < min_safe_dist) lock_sl = NormalizeDouble(ask + min_safe_dist, digits);
 
@@ -2338,10 +2414,10 @@ void ProcessBEProtection()
                cur_sl = lock_sl;
                g_be_list[i].tp1_be_locked   = true;
                g_be_list[i].be_applied      = true;
-               g_be_list[i].floor_ref_price = g_be_list[i].tp1_ref_price;
+               g_be_list[i].floor_ref_price = lock2_p;
                g_be_list[i].floor_stage     = 2;
-               PrintFormat("[RUNNER 2.5x TP LOCK] %s #%I64u reached 2.5x TP1 -> SL locked to TP1 price %.5f",
-                           sym, tkt, lock_sl);
+               PrintFormat("[RUNNER %.2fx TP LOCK] %s #%I64u reached %.2fx TP1 -> SL locked to +%.2fx TP1 (%.5f)",
+                           lk2_t, sym, tkt, lk2_t, lk2_s, lock_sl);
             }
          }
       }
@@ -2455,11 +2531,13 @@ void ProcessBEProtection()
          {
             if(g_be_list[i].tp1_be_locked)
             {
-               // Ensure full 100% lock at TP1 and step up every +1.0x TP1 beyond 2.5x (3.5x -> lock 2xTP1, 4.5x -> lock 3xTP1)
+               // Ensure full lock at Stage 2 SL and step up every +1.0x TP1 beyond Stage 2 trigger
+               double lk2_t = MathMax(0.1, (g_be_list[i].runner_lock2_trig > 0.0) ? g_be_list[i].runner_lock2_trig : InpRunnerLock2Trig);
+               double lk2_s = MathMax(0.1, (g_be_list[i].runner_lock2_sl > 0.0) ? g_be_list[i].runner_lock2_sl : InpRunnerLock2SL);
                double gain = (ptype == POSITION_TYPE_BUY) ? (bid - open_p) : (open_p - ask);
-               int extra_steps = (int)MathFloor((gain - (g_be_list[i].tp1_dist * 2.5)) / g_be_list[i].tp1_dist);
+               int extra_steps = (int)MathFloor((gain - (g_be_list[i].tp1_dist * lk2_t)) / g_be_list[i].tp1_dist);
                if(extra_steps < 0) extra_steps = 0;
-               double desired_mult = 1.0 + (double)extra_steps;
+               double desired_mult = lk2_s + (double)extra_steps;
                double milestone_p = (ptype == POSITION_TYPE_BUY)
                                     ? (open_p + g_be_list[i].tp1_dist * desired_mult)
                                     : (open_p - g_be_list[i].tp1_dist * desired_mult);
@@ -2514,11 +2592,12 @@ void ProcessBEProtection()
       datetime cur_bar_0 = iTime(sym, tf, 0);
 
       // --- PILLAR 2: DECAYING TARGET (Applies only when TP > 0; skipped gracefully on No TP) ---
-      if(cur_tp > 0.0 && InpDecayBars > 0)
+      int decay_bars = g_be_list[i].be_decay_bars;
+      if(cur_tp > 0.0 && decay_bars > 0)
       {
          if(g_be_list[i].be_bar_time == 0) g_be_list[i].be_bar_time = cur_bar_0;
          int bars_elapsed = iBarShift(sym, tf, g_be_list[i].be_bar_time, false);
-         if(bars_elapsed >= InpDecayBars && g_be_list[i].last_decay_bar_time != cur_bar_0)
+         if(bars_elapsed >= decay_bars && g_be_list[i].last_decay_bar_time != cur_bar_0)
          {
             if(ptype == POSITION_TYPE_BUY)
             {
@@ -2558,7 +2637,7 @@ void ProcessBEProtection()
       }
 
       // --- PILLAR 3: REJECTION KILL-SWITCH (Bar 1 Close Reversal Exit — WORKS 100% WITH NO TP!) ---
-      if(InpEnableKillSwitch && g_be_list[i].last_killswitch_bar_time != cur_bar_0)
+      if(g_be_list[i].be_kill_switch && g_be_list[i].last_killswitch_bar_time != cur_bar_0)
       {
          double b1_open  = iOpen(sym, tf, 1);
          double b1_close = iClose(sym, tf, 1);
@@ -2766,13 +2845,14 @@ void PlaceReverseStopOrders(const int r)
    if(tp1_p <= 0.0)
       tp1_p = ComputeTakeProfitPrice(sym, next_ptype, trigger_p, stop_sl, spread, digits,
                                      TP_MODE_RR, g_rules[r].risk_reward_ratio, "", "", prim_rr_m);
+   double rn_rr_m = (g_rules[r].runner_rr_mult > 0.0) ? g_rules[r].runner_rr_mult : InpRunnerRRMult;
    double tp2_p = g_rules[r].runner_no_tp ? 0.0
                   : ComputeTakeProfitPrice(sym, next_ptype, trigger_p, stop_sl, spread, digits,
                                            g_rules[r].tp_mode, g_rules[r].risk_reward_ratio,
-                                           g_rules[r].tp_target_buy, g_rules[r].tp_target_sell, 2.0);
+                                           g_rules[r].tp_target_buy, g_rules[r].tp_target_sell, rn_rr_m);
    if(!g_rules[r].runner_no_tp && tp2_p <= 0.0)
       tp2_p = ComputeTakeProfitPrice(sym, next_ptype, trigger_p, stop_sl, spread, digits,
-                                     TP_MODE_RR, g_rules[r].risk_reward_ratio, "", "", 2.0);
+                                     TP_MODE_RR, g_rules[r].risk_reward_ratio, "", "", rn_rr_m);
 
    int split_n = MathMax(1, MathMin(16, g_rules[r].entry_split));
    double min_lot = SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN);
@@ -2965,7 +3045,8 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,
          if(g_rules[r].tp_mode == TP_MODE_RR && pos_sl > 0.0 && !(is_runner && g_rules[r].runner_no_tp))
          {
             double prim_rr_m = (deal_wave > 0 && g_rules[r].mart_primary_rr > 0.0) ? g_rules[r].mart_primary_rr : 1.0;
-            double rr_m = is_runner ? 2.0 : prim_rr_m;
+            double rn_rr_m   = (g_rules[r].runner_rr_mult > 0.0) ? g_rules[r].runner_rr_mult : InpRunnerRRMult;
+            double rr_m      = is_runner ? rn_rr_m : prim_rr_m;
             double recalc_tp = ComputeTakeProfitPrice(sym, ptype, pos_open, pos_sl, spread, digits,
                                                       TP_MODE_RR, g_rules[r].risk_reward_ratio, "", "", rr_m);
             bool adverse_slip = (recalc_tp > 0.0) &&
@@ -3063,9 +3144,10 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,
                }
             }
 
-            // Exp Feature 1 & 2: Mark cycle WON -> next cycle re-enters SAME direction without signals & reset 3x cycle loss streak
+            // Exp Feature 1 & 2: Mark cycle WON -> next cycle re-enters SAME direction if enabled & reset cycle loss streak
+            bool keep_reentry = g_rules[r].enable_profit_reentry;
             ResetRuleCycle(r);
-            g_rules[r].last_cycle_won           = true;
+            g_rules[r].last_cycle_won           = keep_reentry;
             g_rules[r].last_win_dir             = won_dir;
             g_rules[r].consecutive_cycle_losses = 0;
             RecordCycleOutcome(r, true, won_wave);
@@ -3159,7 +3241,7 @@ void SyncActiveCycles()
                g_rules[r].last_cycle_won = false;
                g_rules[r].consecutive_cycle_losses++;
                string sess_note = "";
-               int cyc_lim = MathMax(1, InpCycleLossLimit);
+               int cyc_lim = MathMax(1, g_rules[r].cycle_loss_limit);
                if(g_rules[r].consecutive_cycle_losses >= cyc_lim)
                {
                   datetime resume_gmt = 0;
@@ -3169,7 +3251,7 @@ void SyncActiveCycles()
                   g_rules[r].session_pause_label      = sess_lbl;
                   g_rules[r].consecutive_cycle_losses = 0;
                   g_monthly.session_pause_count++;
-                  sess_note = StringFormat(" | 3x CYCLE LOSS -> WAIT %s", sess_lbl);
+                  sess_note = StringFormat(" | %dx CYCLE LOSS -> WAIT %s", cyc_lim, sess_lbl);
                }
 
                string cd_note = (g_rules[r].max_loss_cooldown_min > 0 && sess_note == "")
@@ -3186,7 +3268,7 @@ void SyncActiveCycles()
                UpdateDashboardUI();
                continue;
             }
-            // Loss streak < max_loss and no pending stop orders remain -> deactivate cycle so next signal resumes
+            // Stop Order mode and no pending stop orders remain -> deactivate cycle so next signal resumes
             if(CountRulePendingStopOrders(r) == 0)
             {
                g_rules[r].cycle_active = false;
@@ -3363,7 +3445,7 @@ void SaveStateToFile()
    int h = FileOpen(GetStateFileName(), FILE_WRITE | FILE_BIN);
    if(h == INVALID_HANDLE) return;
 
-   FileWriteInteger(h, 6, INT_VALUE); // Schema Version 6 (adds use_anti_chop, stop_buf_atr_pct, mart_primary_rr)
+   FileWriteInteger(h, 8, INT_VALUE); // Schema Version 8 (full input/UI parity fields)
    FileWriteInteger(h, g_master_power_enabled ? 1 : 0, INT_VALUE);
    FileWriteInteger(h, g_notif_open ? 1 : 0, INT_VALUE);
    FileWriteInteger(h, g_notif_sl   ? 1 : 0, INT_VALUE);
@@ -3443,6 +3525,22 @@ void SaveStateToFile()
       FileWriteInteger(h, g_rules[i].use_anti_chop ? 1 : 0, INT_VALUE);
       FileWriteDouble(h,  g_rules[i].stop_buf_atr_pct);
       FileWriteDouble(h,  g_rules[i].mart_primary_rr);
+      FileWriteInteger(h, 0, INT_VALUE); // Reserved slot (was reverse_mode)
+      FileWriteInteger(h, g_rules[i].tick_min_burst, INT_VALUE);
+      FileWriteInteger(h, g_rules[i].cycle_loss_limit, INT_VALUE);
+      FileWriteInteger(h, g_rules[i].enable_profit_reentry ? 1 : 0, INT_VALUE);
+      FileWriteInteger(h, g_rules[i].reentry_use_trend ? 1 : 0, INT_VALUE);
+      FileWriteDouble(h,  g_rules[i].reentry_max_ext_atr);
+      FileWriteDouble(h,  g_rules[i].reentry_runner_clr);
+      FileWriteDouble(h,  g_rules[i].min_adx);
+      FileWriteDouble(h,  g_rules[i].min_atr_ratio);
+      FileWriteInteger(h, g_rules[i].be_decay_bars, INT_VALUE);
+      FileWriteInteger(h, g_rules[i].be_kill_switch ? 1 : 0, INT_VALUE);
+      FileWriteDouble(h,  g_rules[i].runner_rr_mult);
+      FileWriteDouble(h,  g_rules[i].runner_lock1_trig);
+      FileWriteDouble(h,  g_rules[i].runner_lock1_sl);
+      FileWriteDouble(h,  g_rules[i].runner_lock2_trig);
+      FileWriteDouble(h,  g_rules[i].runner_lock2_sl);
       WriteBinString(h, g_rules[i].bull_price_filter);
       WriteBinString(h, g_rules[i].bear_price_filter);
       FileWriteInteger(h, g_rules[i].max_orders, INT_VALUE);
@@ -3512,7 +3610,7 @@ void LoadStateFromFile()
    if(h == INVALID_HANDLE) return;
 
    int ver = FileReadInteger(h, INT_VALUE);
-   if(ver < 3 || ver > 6) { FileClose(h); return; }
+   if(ver < 3 || ver > 8) { FileClose(h); return; }
 
    g_master_power_enabled      = (FileReadInteger(h, INT_VALUE) != 0);
    g_notif_open                = (FileReadInteger(h, INT_VALUE) != 0);
@@ -3598,12 +3696,43 @@ void LoadStateFromFile()
          g_rules[i].use_anti_chop    = (FileReadInteger(h, INT_VALUE) != 0);
          g_rules[i].stop_buf_atr_pct = FileReadDouble(h);
          g_rules[i].mart_primary_rr  = FileReadDouble(h);
+         int dummy_rev = (ver >= 7) ? FileReadInteger(h, INT_VALUE) : 0;
+      }
+      if(ver >= 8)
+      {
+         g_rules[i].tick_min_burst        = FileReadInteger(h, INT_VALUE);
+         g_rules[i].cycle_loss_limit      = FileReadInteger(h, INT_VALUE);
+         g_rules[i].enable_profit_reentry = (FileReadInteger(h, INT_VALUE) != 0);
+         g_rules[i].reentry_use_trend     = (FileReadInteger(h, INT_VALUE) != 0);
+         g_rules[i].reentry_max_ext_atr   = FileReadDouble(h);
+         g_rules[i].reentry_runner_clr    = FileReadDouble(h);
+         g_rules[i].min_adx               = FileReadDouble(h);
+         g_rules[i].min_atr_ratio         = FileReadDouble(h);
+         g_rules[i].be_decay_bars         = FileReadInteger(h, INT_VALUE);
+         g_rules[i].be_kill_switch        = (FileReadInteger(h, INT_VALUE) != 0);
+         g_rules[i].runner_rr_mult        = FileReadDouble(h);
+         g_rules[i].runner_lock1_trig     = FileReadDouble(h);
+         g_rules[i].runner_lock1_sl       = FileReadDouble(h);
+         g_rules[i].runner_lock2_trig     = FileReadDouble(h);
+         g_rules[i].runner_lock2_sl       = FileReadDouble(h);
       }
       else
       {
-         g_rules[i].use_anti_chop    = InpUseAntiChop;
-         g_rules[i].stop_buf_atr_pct = InpStopBufAtrPct;
-         g_rules[i].mart_primary_rr  = InpMartPrimaryRRMult;
+         g_rules[i].tick_min_burst        = InpTickMinBurst;
+         g_rules[i].cycle_loss_limit      = InpCycleLossLimit;
+         g_rules[i].enable_profit_reentry = InpEnableProfitReentry;
+         g_rules[i].reentry_use_trend     = InpReentryUseTrend;
+         g_rules[i].reentry_max_ext_atr   = InpReentryMaxExtATR;
+         g_rules[i].reentry_runner_clr    = InpReentryRunnerClr;
+         g_rules[i].min_adx               = InpMinADX;
+         g_rules[i].min_atr_ratio         = InpMinATRRatio;
+         g_rules[i].be_decay_bars         = InpDecayBars;
+         g_rules[i].be_kill_switch        = InpEnableKillSwitch;
+         g_rules[i].runner_rr_mult        = InpRunnerRRMult;
+         g_rules[i].runner_lock1_trig     = InpRunnerLock1Trig;
+         g_rules[i].runner_lock1_sl       = InpRunnerLock1SL;
+         g_rules[i].runner_lock2_trig     = InpRunnerLock2Trig;
+         g_rules[i].runner_lock2_sl       = InpRunnerLock2SL;
       }
       g_rules[i].bull_price_filter        = ReadBinString(h);
       g_rules[i].bear_price_filter        = ReadBinString(h);
@@ -3750,6 +3879,13 @@ void ResetFormDefaults()
    g_form_max_loss      = InpMaxLoss;
    g_form_continuation  = InpContinuationMode;
    g_form_be_guard      = InpEnableBEGuard;
+   g_form_decay_bars    = InpDecayBars;
+   g_form_kill_switch   = InpEnableKillSwitch;
+   g_form_runner_rr     = InpRunnerRRMult;
+   g_form_rn_lk1_trig   = InpRunnerLock1Trig;
+   g_form_rn_lk1_sl     = InpRunnerLock1SL;
+   g_form_rn_lk2_trig   = InpRunnerLock2Trig;
+   g_form_rn_lk2_sl     = InpRunnerLock2SL;
    g_form_trail_tp      = InpEnableTrailTP;
    g_form_ext_pct       = InpTrailExtRemPct;
    g_form_relvol        = InpRelVolThreshold;
@@ -3764,14 +3900,22 @@ void ResetFormDefaults()
    g_form_tick_imb      = InpTickImbRatio;
    g_form_tick_vol      = InpTickVolMult;
    g_form_tick_spd      = InpTickSpeedMult;
+   g_form_tick_burst    = InpTickMinBurst;
    g_form_min_sl_spd    = InpMinSLSpreadMult;
    g_form_max_spd_pips  = InpMaxSpreadPips;
    g_form_ml_cd_min     = InpMaxLossCooldownMin;
+   g_form_cyc_loss_lim  = InpCycleLossLimit;
    g_form_anti_chop     = InpUseAntiChop;
+   g_form_min_adx       = InpMinADX;
+   g_form_min_atr_rat   = InpMinATRRatio;
    g_form_stop_buf_pct  = InpStopBufAtrPct;
    g_form_mart_tp_mult  = InpMartPrimaryRRMult;
-   g_form_bmax          = "ALL";
-   g_form_smin          = "ALL";
+   g_form_profit_reentry= InpEnableProfitReentry;
+   g_form_reentry_smart = InpReentryUseTrend;
+   g_form_reentry_ext   = InpReentryMaxExtATR;
+   g_form_reentry_clr   = InpReentryRunnerClr;
+   g_form_bmax          = InpDefaultBuyBound;
+   g_form_smin          = InpDefaultSellBound;
    g_form_max_orders    = InpMaxOrders;
 }
 
@@ -3803,6 +3947,13 @@ void LoadRuleIntoForm(const int idx)
    g_form_max_loss      = g_rules[idx].max_loss;
    g_form_continuation  = g_rules[idx].continuation_mode;
    g_form_be_guard      = g_rules[idx].enable_be_guard;
+   g_form_decay_bars    = g_rules[idx].be_decay_bars;
+   g_form_kill_switch   = g_rules[idx].be_kill_switch;
+   g_form_runner_rr     = g_rules[idx].runner_rr_mult;
+   g_form_rn_lk1_trig   = g_rules[idx].runner_lock1_trig;
+   g_form_rn_lk1_sl     = g_rules[idx].runner_lock1_sl;
+   g_form_rn_lk2_trig   = g_rules[idx].runner_lock2_trig;
+   g_form_rn_lk2_sl     = g_rules[idx].runner_lock2_sl;
    g_form_trail_tp      = g_rules[idx].enable_trail_tp;
    g_form_ext_pct       = g_rules[idx].trail_ext_pct;
    g_form_relvol        = g_rules[idx].trail_relvol;
@@ -3817,12 +3968,20 @@ void LoadRuleIntoForm(const int idx)
    g_form_tick_imb      = g_rules[idx].tick_imb_ratio;
    g_form_tick_vol      = g_rules[idx].tick_vol_mult;
    g_form_tick_spd      = g_rules[idx].tick_speed_mult;
+   g_form_tick_burst    = g_rules[idx].tick_min_burst;
    g_form_min_sl_spd    = g_rules[idx].min_sl_spread_mult;
    g_form_max_spd_pips  = g_rules[idx].max_spread_pips;
    g_form_ml_cd_min     = g_rules[idx].max_loss_cooldown_min;
+   g_form_cyc_loss_lim  = g_rules[idx].cycle_loss_limit;
    g_form_anti_chop     = g_rules[idx].use_anti_chop;
+   g_form_min_adx       = g_rules[idx].min_adx;
+   g_form_min_atr_rat   = g_rules[idx].min_atr_ratio;
    g_form_stop_buf_pct  = g_rules[idx].stop_buf_atr_pct;
    g_form_mart_tp_mult  = g_rules[idx].mart_primary_rr;
+   g_form_profit_reentry= g_rules[idx].enable_profit_reentry;
+   g_form_reentry_smart = g_rules[idx].reentry_use_trend;
+   g_form_reentry_ext   = g_rules[idx].reentry_max_ext_atr;
+   g_form_reentry_clr   = g_rules[idx].reentry_runner_clr;
    g_form_bmax          = g_rules[idx].bull_price_filter;
    g_form_smin          = g_rules[idx].bear_price_filter;
    g_form_max_orders    = g_rules[idx].max_orders;
@@ -3909,6 +4068,8 @@ void CaptureFormInputs()
    if(tv >= 1.0) g_form_tick_vol = tv;
    double ts = ParseDoubleClean(GetEditTextSafe("INP_TICK_SPD", FormatFloatClean(g_form_tick_spd, 2)));
    if(ts >= 1.0) g_form_tick_spd = ts;
+   int tb = (int)StringToInteger(GetEditTextSafe("INP_TICK_BST", IntegerToString(g_form_tick_burst)));
+   if(tb >= 1 && tb <= 500) g_form_tick_burst = tb;
 
    double msl = ParseDoubleClean(GetEditTextSafe("INP_MIN_SLSPD", FormatFloatClean(g_form_min_sl_spd, 1)));
    g_form_min_sl_spd = MathMax(0.0, msl);
@@ -3917,15 +4078,39 @@ void CaptureFormInputs()
    int mcd = (int)StringToInteger(GetEditTextSafe("INP_ML_CD", IntegerToString(g_form_ml_cd_min)));
    g_form_ml_cd_min = MathMax(0, MathMin(1440, mcd));
 
+   int db = (int)StringToInteger(GetEditTextSafe("INP_DECAY", IntegerToString(g_form_decay_bars)));
+   g_form_decay_bars = MathMax(0, MathMin(100, db));
+   double rn_rr = ParseDoubleClean(GetEditTextSafe("INP_RN_RR", FormatFloatClean(g_form_runner_rr, 2)));
+   if(rn_rr >= 0.5 && rn_rr <= 20.0) g_form_runner_rr = rn_rr;
+   double l1t = ParseDoubleClean(GetEditTextSafe("INP_LK1_TRG", FormatFloatClean(g_form_rn_lk1_trig, 2)));
+   if(l1t >= 0.0) g_form_rn_lk1_trig = l1t;
+   double l1s = ParseDoubleClean(GetEditTextSafe("INP_LK1_SL", FormatFloatClean(g_form_rn_lk1_sl, 2)));
+   if(l1s >= 0.0) g_form_rn_lk1_sl = l1s;
+   double l2t = ParseDoubleClean(GetEditTextSafe("INP_LK2_TRG", FormatFloatClean(g_form_rn_lk2_trig, 2)));
+   if(l2t >= g_form_rn_lk1_trig) g_form_rn_lk2_trig = l2t;
+   double l2s = ParseDoubleClean(GetEditTextSafe("INP_LK2_SL", FormatFloatClean(g_form_rn_lk2_sl, 2)));
+   if(l2s >= g_form_rn_lk1_sl) g_form_rn_lk2_sl = l2s;
+
    double ep = ParseDoubleClean(GetEditTextSafe("INP_EXT_PCT", FormatFloatClean(g_form_ext_pct, 0)));
    if(ep >= 5.0 && ep <= 80.0) g_form_ext_pct = ep;
    double rv = ParseDoubleClean(GetEditTextSafe("INP_RELVOL", FormatFloatClean(g_form_relvol, 2)));
    if(rv >= 1.0) g_form_relvol = rv;
+   int cl = (int)StringToInteger(GetEditTextSafe("INP_CYC_LIM", IntegerToString(g_form_cyc_loss_lim)));
+   if(cl >= 1 && cl <= 20) g_form_cyc_loss_lim = cl;
 
+   double madx = ParseDoubleClean(GetEditTextSafe("INP_MIN_ADX", FormatFloatClean(g_form_min_adx, 1)));
+   if(madx >= 0.0 && madx <= 100.0) g_form_min_adx = madx;
+   double arat = ParseDoubleClean(GetEditTextSafe("INP_ATR_RAT", FormatFloatClean(g_form_min_atr_rat, 2)));
+   if(arat >= 0.1 && arat <= 3.0) g_form_min_atr_rat = arat;
    double sb = ParseDoubleClean(GetEditTextSafe("INP_STOP_BUF", FormatFloatClean(g_form_stop_buf_pct, 0)));
    g_form_stop_buf_pct = MathMax(0.0, MathMin(100.0, sb));
    double mt = ParseDoubleClean(GetEditTextSafe("INP_MART_TP", FormatFloatClean(g_form_mart_tp_mult, 2)));
    if(mt >= 0.5 && mt <= 2.0) g_form_mart_tp_mult = mt;
+
+   double re_ext = ParseDoubleClean(GetEditTextSafe("INP_RE_EXT", FormatFloatClean(g_form_reentry_ext, 1)));
+   if(re_ext >= 0.2 && re_ext <= 10.0) g_form_reentry_ext = re_ext;
+   double re_clr = ParseDoubleClean(GetEditTextSafe("INP_RE_CLR", FormatFloatClean(g_form_reentry_clr, 2)));
+   if(re_clr >= 0.0 && re_clr <= 5.0) g_form_reentry_clr = re_clr;
 
    g_form_bmax = GetEditTextSafe("INP_BULL_MAX", g_form_bmax);
    g_form_smin = GetEditTextSafe("INP_BEAR_MIN", g_form_smin);
@@ -3939,7 +4124,7 @@ void CreateDashboardUI()
    DestroyDashboardUI();
 
    int root_x = 20, root_y = 20;
-   int win_w  = 1080, win_h = 812;
+   int win_w  = 1080, win_h = 860;
 
    CreateRect("WIN_BG",  root_x, root_y, win_w, win_h, CLR_PANEL_BG, CLR_BORDER_HARD);
    CreateRect("WIN_TOP", root_x, root_y, win_w, 36,    CLR_CARD_BG,  CLR_BORDER_HARD);
@@ -3963,7 +4148,7 @@ void CreateDashboardUI()
 
    int upper_y = root_y + 44;
    int form_w  = 570;
-   int card_h  = 464;
+   int card_h  = 512;
    int prev_x  = root_x + form_w + 22;
    int prev_w  = win_w - form_w - 36;
 
@@ -4087,7 +4272,8 @@ void CreateDashboardUI()
    CreateEdit("INP_MART", root_x + 84, ry, 42, 20, FormatFloatClean(g_form_mart_mult, 1), CLR_CANVAS_BG, CLR_GOLD_NEON);
    CreateLabel("LBL_SPLIT", root_x + 134, ry + 3, "SPLIT:", CLR_TEXT_PURE, 8, true);
    CreateEdit("INP_SPLIT", root_x + 174, ry, 34, 20, IntegerToString(g_form_entry_split), CLR_CANVAS_BG, CLR_CYAN_NEON);
-   CreateButton("BTN_RUNNER_NOTP", root_x + 216, ry, 156, 20, g_form_runner_no_tp ? "RUNNER 1/3: NO TP" : "RUNNER 1/3: 2x RR",
+   CreateButton("BTN_RUNNER_NOTP", root_x + 216, ry, 156, 20,
+                g_form_runner_no_tp ? "RUNNER 1/3: NO TP" : ("RUNNER 1/3: " + FormatFloatClean(g_form_runner_rr, 1) + "xRR"),
                 g_form_runner_no_tp ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG, g_form_runner_no_tp ? CLR_GOLD_NEON : CLR_CYAN_NEON,
                 g_form_runner_no_tp ? CLR_GOLD_NEON : CLR_BORDER_HARD);
    CreateLabel("LBL_MAXL", root_x + 382, ry + 3, "MAX LOSS:", CLR_BEAR_NEON, 8, true);
@@ -4139,18 +4325,20 @@ void CreateDashboardUI()
    // Row I: Point 8 Realtime Tick Orderflow Filter (1 Combined Unit, Toggleable in UI)
    ry = upper_y + 218;
    CreateLabel("LBL_TFILT", root_x + 22, ry + 3, "TICK FLOW:", CLR_TEXT_PURE, 8, true);
-   CreateButton("BTN_TICK_ON", root_x + 84, ry, 58, 20, g_form_tick_on ? "ON" : "OFF",
+   CreateButton("BTN_TICK_ON", root_x + 84, ry, 44, 20, g_form_tick_on ? "ON" : "OFF",
                 g_form_tick_on ? CLR_POWER_ON_BG : CLR_PANEL_BG, g_form_tick_on ? CLR_BULL_NEON : CLR_TEXT_MED,
                 g_form_tick_on ? CLR_BULL_NEON : CLR_BORDER_HARD);
-   CreateLabel("LBL_TW", root_x + 148, ry + 3, "WIN(s):", CLR_TEXT_MED, 7, true);
-   CreateEdit("INP_TICK_WIN", root_x + 190, ry, 34, 20, IntegerToString(g_form_tick_win), CLR_CANVAS_BG, CLR_CYAN_NEON);
-   CreateLabel("LBL_TI", root_x + 230, ry + 3, "IMB:", CLR_TEXT_MED, 7, true);
-   CreateEdit("INP_TICK_IMB", root_x + 258, ry, 40, 20, FormatFloatClean(g_form_tick_imb, 2), CLR_CANVAS_BG, CLR_GOLD_NEON);
-   CreateLabel("LBL_TV", root_x + 304, ry + 3, "VOLx:", CLR_TEXT_MED, 7, true);
-   CreateEdit("INP_TICK_VOL", root_x + 340, ry, 40, 20, FormatFloatClean(g_form_tick_vol, 2), CLR_CANVAS_BG, CLR_BULL_NEON);
-   CreateLabel("LBL_TS", root_x + 386, ry + 3, "SPDx:", CLR_TEXT_MED, 7, true);
-   CreateEdit("INP_TICK_SPD", root_x + 422, ry, 40, 20, FormatFloatClean(g_form_tick_spd, 2), CLR_CANVAS_BG, CLR_CYAN_NEON);
-   CreateLabel("LBL_TH", root_x + 468, ry + 3, "(Imb+Vol+Spd)", CLR_TEXT_MED, 7, false);
+   CreateLabel("LBL_TW", root_x + 134, ry + 3, "W:", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_TICK_WIN", root_x + 150, ry, 28, 20, IntegerToString(g_form_tick_win), CLR_CANVAS_BG, CLR_CYAN_NEON);
+   CreateLabel("LBL_TI", root_x + 184, ry + 3, "IMB:", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_TICK_IMB", root_x + 212, ry, 36, 20, FormatFloatClean(g_form_tick_imb, 2), CLR_CANVAS_BG, CLR_GOLD_NEON);
+   CreateLabel("LBL_TV", root_x + 254, ry + 3, "VOL:", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_TICK_VOL", root_x + 282, ry, 36, 20, FormatFloatClean(g_form_tick_vol, 2), CLR_CANVAS_BG, CLR_BULL_NEON);
+   CreateLabel("LBL_TS", root_x + 324, ry + 3, "SPD:", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_TICK_SPD", root_x + 352, ry, 36, 20, FormatFloatClean(g_form_tick_spd, 2), CLR_CANVAS_BG, CLR_CYAN_NEON);
+   CreateLabel("LBL_TB", root_x + 394, ry + 3, "BST:", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_TICK_BST", root_x + 422, ry, 28, 20, IntegerToString(g_form_tick_burst), CLR_CANVAS_BG, CLR_GOLD_NEON);
+   CreateLabel("LBL_TH", root_x + 456, ry + 3, "(Imb+Vol+Spd+Bst)", CLR_TEXT_MED, 7, false);
 
    // Row I2: Anti-Pingpong & Spread Safety Guards
    ry = upper_y + 242;
@@ -4163,43 +4351,83 @@ void CreateDashboardUI()
    CreateEdit("INP_ML_CD", root_x + 422, ry, 38, 20, IntegerToString(g_form_ml_cd_min), CLR_CANVAS_BG, CLR_BEAR_NEON);
    CreateLabel("LBL_SFH", root_x + 466, ry + 3, "(0 = Off)", CLR_TEXT_MED, 7, false);
 
-   // Row I3: Experimental Trailing TP (TP Extension Only, NO Trail SL!)
+   // Row I3: BE Guard Details (Decay Bars, Kill-Switch) & Stepped Runner Lock + Runner RR
    ry = upper_y + 266;
+   CreateLabel("LBL_BERUN", root_x + 22, ry + 3, "BE/RUN:", CLR_BULL_NEON, 8, true);
+   CreateLabel("LBL_DEC", root_x + 84, ry + 3, "DCY:", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_DECAY", root_x + 112, ry, 26, 20, IntegerToString(g_form_decay_bars), CLR_CANVAS_BG, CLR_CYAN_NEON);
+   CreateButton("BTN_KILLSW", root_x + 142, ry, 70, 20, g_form_kill_switch ? "KILLSW:ON" : "KILLSW:OFF",
+                g_form_kill_switch ? CLR_POWER_ON_BG : CLR_PANEL_BG, g_form_kill_switch ? CLR_BULL_NEON : CLR_TEXT_MED,
+                g_form_kill_switch ? CLR_BULL_NEON : CLR_BORDER_HARD);
+   CreateLabel("LBL_LK1", root_x + 216, ry + 3, "LK1:", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_LK1_TRG", root_x + 242, ry, 32, 20, FormatFloatClean(g_form_rn_lk1_trig, 1), CLR_CANVAS_BG, CLR_GOLD_NEON);
+   CreateLabel("LBL_LK1A", root_x + 275, ry + 3, ">", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_LK1_SL",  root_x + 286, ry, 32, 20, FormatFloatClean(g_form_rn_lk1_sl, 1), CLR_CANVAS_BG, CLR_BULL_NEON);
+   CreateLabel("LBL_LK2", root_x + 324, ry + 3, "LK2:", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_LK2_TRG", root_x + 350, ry, 32, 20, FormatFloatClean(g_form_rn_lk2_trig, 1), CLR_CANVAS_BG, CLR_GOLD_NEON);
+   CreateLabel("LBL_LK2A", root_x + 383, ry + 3, ">", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_LK2_SL",  root_x + 394, ry, 32, 20, FormatFloatClean(g_form_rn_lk2_sl, 1), CLR_CANVAS_BG, CLR_BULL_NEON);
+   CreateLabel("LBL_RNRR", root_x + 432, ry + 3, "RNx:", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_RN_RR", root_x + 460, ry, 36, 20, FormatFloatClean(g_form_runner_rr, 1), CLR_CANVAS_BG, CLR_CYAN_NEON);
+
+   // Row I4: Trailing TP + Cycle-Loss Session Pause Limit
+   ry = upper_y + 290;
    CreateLabel("LBL_TRTP", root_x + 22, ry + 3, "TRAIL TP:", CLR_GOLD_NEON, 8, true);
-   CreateButton("BTN_TRAIL_TP", root_x + 84, ry, 58, 20, g_form_trail_tp ? "ON" : "OFF",
+   CreateButton("BTN_TRAIL_TP", root_x + 84, ry, 50, 20, g_form_trail_tp ? "ON" : "OFF",
                 g_form_trail_tp ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG, g_form_trail_tp ? CLR_GOLD_NEON : CLR_TEXT_MED,
                 g_form_trail_tp ? CLR_GOLD_NEON : CLR_BORDER_HARD);
-   CreateLabel("LBL_EXTP", root_x + 150, ry + 3, "EXT%:", CLR_TEXT_MED, 7, true);
-   CreateEdit("INP_EXT_PCT", root_x + 186, ry, 40, 20, FormatFloatClean(g_form_ext_pct, 0), CLR_CANVAS_BG, CLR_GOLD_NEON);
-   CreateLabel("LBL_RV", root_x + 234, ry + 3, "RELVOL:", CLR_TEXT_MED, 7, true);
-   CreateEdit("INP_RELVOL", root_x + 286, ry, 44, 20, FormatFloatClean(g_form_relvol, 2), CLR_CANVAS_BG, CLR_CYAN_NEON);
-   CreateLabel("LBL_TRH", root_x + 338, ry + 3, "2/3+1/3->BE & Del Stops", CLR_TEXT_MED, 7, false);
+   CreateLabel("LBL_EXTP", root_x + 140, ry + 3, "EXT%:", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_EXT_PCT", root_x + 176, ry, 36, 20, FormatFloatClean(g_form_ext_pct, 0), CLR_CANVAS_BG, CLR_GOLD_NEON);
+   CreateLabel("LBL_RV", root_x + 218, ry + 3, "RELVOL:", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_RELVOL", root_x + 268, ry, 40, 20, FormatFloatClean(g_form_relvol, 2), CLR_CANVAS_BG, CLR_CYAN_NEON);
+   CreateLabel("LBL_CYCL", root_x + 314, ry + 3, "CYC LIM:", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_CYC_LIM", root_x + 368, ry, 30, 20, IntegerToString(g_form_cyc_loss_lim), CLR_CANVAS_BG, CLR_BEAR_NEON);
+   CreateLabel("LBL_TRH", root_x + 404, ry + 3, "CycLoss->SessPause", CLR_TEXT_MED, 7, false);
 
-   // Row I4: Anti-Pingpong Regime & Recovery Tuning (ADX+ATR Chop Filter, Stop Trigger Buffer, Quick-Exit W1+ TP)
-   ry = upper_y + 290;
+   // Row I5: Anti-Pingpong & Chop Regime Tuning (ADX + ATR Ratio, Stop Buffer, Quick-Exit W1+ TP, Rev Mode)
+   ry = upper_y + 314;
    CreateLabel("LBL_APING", root_x + 22, ry + 3, "PINGPONG:", CLR_CYAN_NEON, 8, true);
-   CreateButton("BTN_ANTI_CHOP", root_x + 84, ry, 108, 20, g_form_anti_chop ? "ANTI-CHOP: ON" : "ANTI-CHOP: OFF",
+   CreateButton("BTN_ANTI_CHOP", root_x + 84, ry, 74, 20, g_form_anti_chop ? "CHOP: ON" : "CHOP: OFF",
                 g_form_anti_chop ? CLR_POWER_ON_BG : CLR_PANEL_BG, g_form_anti_chop ? CLR_BULL_NEON : CLR_TEXT_MED,
                 g_form_anti_chop ? CLR_BULL_NEON : CLR_BORDER_HARD);
-   CreateLabel("LBL_SBUF", root_x + 200, ry + 3, "STOP BUF%:", CLR_TEXT_MED, 7, true);
-   CreateEdit("INP_STOP_BUF", root_x + 266, ry, 38, 20, FormatFloatClean(g_form_stop_buf_pct, 0), CLR_CANVAS_BG, CLR_GOLD_NEON);
-   CreateLabel("LBL_MTP", root_x + 312, ry + 3, "W1+ TPx:", CLR_TEXT_MED, 7, true);
-   CreateEdit("INP_MART_TP", root_x + 366, ry, 42, 20, FormatFloatClean(g_form_mart_tp_mult, 2), CLR_CANVAS_BG, CLR_CYAN_NEON);
-   CreateLabel("LBL_APH", root_x + 414, ry + 3, "(ADX+ATR & QuickExit)", CLR_TEXT_MED, 7, false);
+   CreateLabel("LBL_MADX", root_x + 162, ry + 3, "ADX:", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_MIN_ADX", root_x + 190, ry, 34, 20, FormatFloatClean(g_form_min_adx, 1), CLR_CANVAS_BG, CLR_CYAN_NEON);
+   CreateLabel("LBL_ATRR", root_x + 228, ry + 3, "RAT:", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_ATR_RAT", root_x + 254, ry, 36, 20, FormatFloatClean(g_form_min_atr_rat, 2), CLR_CANVAS_BG, CLR_GOLD_NEON);
+   CreateLabel("LBL_SBUF", root_x + 294, ry + 3, "BUF%:", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_STOP_BUF", root_x + 328, ry, 32, 20, FormatFloatClean(g_form_stop_buf_pct, 0), CLR_CANVAS_BG, CLR_GOLD_NEON);
+   CreateLabel("LBL_MTP", root_x + 364, ry + 3, "W1TP:", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_MART_TP", root_x + 396, ry, 36, 20, FormatFloatClean(g_form_mart_tp_mult, 2), CLR_CANVAS_BG, CLR_CYAN_NEON);
+   CreateLabel("LBL_APING_H", root_x + 438, ry + 3, "(StopOrd Mode)", CLR_TEXT_MED, 7, false);
+
+   // Row I6: Profit Re-Entry & Smart Re-Entry Guard
+   ry = upper_y + 338;
+   CreateLabel("LBL_RE", root_x + 22, ry + 3, "RE-ENTRY:", CLR_GOLD_NEON, 8, true);
+   CreateButton("BTN_REENTRY", root_x + 84, ry, 64, 20, g_form_profit_reentry ? "RE: ON" : "RE: OFF",
+                g_form_profit_reentry ? CLR_POWER_ON_BG : CLR_PANEL_BG, g_form_profit_reentry ? CLR_BULL_NEON : CLR_TEXT_MED,
+                g_form_profit_reentry ? CLR_BULL_NEON : CLR_BORDER_HARD);
+   CreateButton("BTN_SMART_RE", root_x + 152, ry, 86, 20, g_form_reentry_smart ? "SMART: ON" : "SMART: OFF",
+                g_form_reentry_smart ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG, g_form_reentry_smart ? CLR_GOLD_NEON : CLR_TEXT_MED,
+                g_form_reentry_smart ? CLR_GOLD_NEON : CLR_BORDER_HARD);
+   CreateLabel("LBL_RE_EXT", root_x + 244, ry + 3, "EMA EXT:", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_RE_EXT", root_x + 296, ry, 36, 20, FormatFloatClean(g_form_reentry_ext, 1), CLR_CANVAS_BG, CLR_CYAN_NEON);
+   CreateLabel("LBL_RE_CLR", root_x + 338, ry + 3, "RN CLR:", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_RE_CLR", root_x + 384, ry, 38, 20, FormatFloatClean(g_form_reentry_clr, 2), CLR_CANVAS_BG, CLR_GOLD_NEON);
+   CreateLabel("LBL_RE_H", root_x + 428, ry + 3, "(xATR SameDir Win)", CLR_TEXT_MED, 7, false);
 
    // Row J: Price Bounds
-   ry = upper_y + 314;
+   ry = upper_y + 362;
    CreateLabel("LBL_BMAX", root_x + 22, ry + 3, "BUY BOUND:", CLR_BULL_NEON, 8, true);
    CreateEdit("INP_BULL_MAX", root_x + 104, ry, 160, 20, g_form_bmax, CLR_CANVAS_BG, CLR_TEXT_PURE);
    CreateLabel("LBL_SMIN", root_x + 278, ry + 3, "SELL BOUND:", CLR_BEAR_NEON, 8, true);
    CreateEdit("INP_BEAR_MIN", root_x + 364, ry, 168, 20, g_form_smin, CLR_CANVAS_BG, CLR_TEXT_PURE);
 
-   CreateLabel("LBL_HINT_FLOW", root_x + 22, upper_y + 340,
-               "*Profit Re-Entry (EMA20+ADX) | 3x Cycle Loss -> Next Session | Hardcode DD>=20% -> Withdraw 90%",
+   CreateLabel("LBL_HINT_FLOW", root_x + 22, upper_y + 388,
+               "*Profit Re-Entry (EMA20+ADX) | Cycle Loss -> Next Session | Hardcode DD>=20% -> Withdraw 90%",
                CLR_TEXT_MED, 7, false);
 
    // Row K: Action Buttons
-   int btn_y = upper_y + 364;
+   int btn_y = upper_y + 412;
    if(g_editing_rule_idx >= 0)
    {
       CreateButton("BTN_SUBMIT_RULE", root_x + 22, btn_y, 310, 28, "UPDATE RULE #" + IntegerToString(g_editing_rule_idx + 1), CLR_TAB_ACTIVE_BG, CLR_GOLD_NEON, CLR_GOLD_NEON);
@@ -4217,8 +4445,8 @@ void CreateDashboardUI()
    string acc_note = is_hedging
                      ? StringFormat("Account: HEDGING OK | Magic: %I64u | Report: %s", InpMagicNumber, GetMonthlyReportFileName())
                      : "WARNING: Account NETTING terdeteksi! Split 2 Entri & Stop Reverse butuh akun HEDGING.";
-   CreateLabel("LBL_ACC_STATUS", root_x + 22, upper_y + 402, acc_note, is_hedging ? CLR_BULL_NEON : CLR_BEAR_NEON, 8, true);
-   CreateLabel("LBL_TICK_DIAG",  root_x + 22, upper_y + 424, "Last Tick Flow: " + g_last_tick_diag, CLR_TEXT_MED, 7, false);
+   CreateLabel("LBL_ACC_STATUS", root_x + 22, upper_y + 450, acc_note, is_hedging ? CLR_BULL_NEON : CLR_BEAR_NEON, 8, true);
+   CreateLabel("LBL_TICK_DIAG",  root_x + 22, upper_y + 472, "Last Tick Flow: " + g_last_tick_diag, CLR_TEXT_MED, 7, false);
 
    // --- 1B. RIGHT LIVE PREVIEW & MARTINGALE SIMULATOR ---
    CreateRect("CARD_SIM", prev_x, upper_y, prev_w, card_h, CLR_CANVAS_BG, CLR_BORDER_HARD);
@@ -4309,7 +4537,7 @@ void UpdatePreviewTerminalBox()
       {
          double p_lot = (g_form_entry_split >= 2) ? NormalizeLotSize(sym, w_lot * (2.0 / 3.0)) : w_lot;
          double r_lot = (g_form_entry_split >= 2) ? NormalizeLotSize(sym, MathMax(0.0, w_lot - p_lot)) : 0.0;
-         string r_tp  = g_form_runner_no_tp ? "NoTP" : FormatRR(rr_eff * 2.0);
+         string r_tp  = g_form_runner_no_tp ? "NoTP" : FormatRR(rr_eff * MathMax(0.5, g_form_runner_rr));
          line = StringFormat("W%d(%.0fx @%.2fx): %.2f+%.2f(%s) | %s", w, mult, w_rr_m, p_lot, r_lot, r_tp, rec_tag);
       }
       CreateLabel("SIM_L_W" + IntegerToString(w), prev_x + 12, y, line, line_clr, 8, false);
@@ -4321,15 +4549,15 @@ void UpdatePreviewTerminalBox()
                g_form_max_loss, cum_risk, cur, g_form_ml_cd_min), CLR_BEAR_NEON, 8, true);
    y += lh + 6;
 
-   CreateLabel("SIM_L_G1", prev_x + 12, y, StringFormat("Continuation: %s | BE Guard: %s",
-               (g_form_continuation ? "ON (Wajib SL di Zona Profit)" : "OFF (Sequential)"),
-               (g_form_be_guard ? "ON (Floor + KillSwitch + Decay)" : "OFF")), CLR_CYAN_NEON, 8, false);
+   CreateLabel("SIM_L_G1", prev_x + 12, y, StringFormat("Continuation: %s | BE Guard: %s (Dcy:%db Kill:%s)",
+               (g_form_continuation ? "ON (SL>Profit)" : "OFF (Seq)"),
+               (g_form_be_guard ? "ON" : "OFF"), g_form_decay_bars, (g_form_kill_switch ? "ON" : "OFF")), CLR_CYAN_NEON, 8, false);
    y += lh;
-   CreateLabel("SIM_L_G2", prev_x + 12, y, StringFormat("Tick Flow: %s | Win %ds | Imb>=%.2f Vol>=%.2fx Spd>=%.2fx",
-               (g_form_tick_on ? "ON" : "OFF"), g_form_tick_win, g_form_tick_imb, g_form_tick_vol, g_form_tick_spd), CLR_GOLD_NEON, 8, false);
+   CreateLabel("SIM_L_G2", prev_x + 12, y, StringFormat("Tick Flow: %s | W:%ds Imb>=%.2f Vol>=%.2fx Spd>=%.2fx Bst>=%d",
+               (g_form_tick_on ? "ON" : "OFF"), g_form_tick_win, g_form_tick_imb, g_form_tick_vol, g_form_tick_spd, g_form_tick_burst), CLR_GOLD_NEON, 8, false);
    y += lh;
-   CreateLabel("SIM_L_G3", prev_x + 12, y, StringFormat("Trail TP: %s (EXT %.0f%% | RV %.2fx) | Push O:%s SL:%s TP:%s",
-               (g_form_trail_tp ? "ON" : "OFF"), g_form_ext_pct, g_form_relvol,
+   CreateLabel("SIM_L_G3", prev_x + 12, y, StringFormat("Trail TP: %s (EXT %.0f%% | RV %.2fx) | CycLim: %dx | Push O:%s SL:%s TP:%s",
+               (g_form_trail_tp ? "ON" : "OFF"), g_form_ext_pct, g_form_relvol, g_form_cyc_loss_lim,
                (g_notif_open ? "Y" : "N"), (g_notif_sl ? "Y" : "N"), (g_notif_tp ? "Y" : "N")), CLR_BULL_NEON, 8, false);
    y += lh;
    double cur_eq = AccountInfoDouble(ACCOUNT_EQUITY);
@@ -4338,8 +4566,13 @@ void UpdatePreviewTerminalBox()
                dd_ref, g_monthly.total_cycles, g_monthly.win_cycles, g_monthly.loss_cycles),
                (dd_ref >= 15.0 ? CLR_BEAR_NEON : CLR_TEXT_MED), 8, false);
    y += lh;
-   CreateLabel("SIM_L_G5", prev_x + 12, y, StringFormat("AntiChop: %s | StopBuf: %.0f%% | W1+TP: %.2fx | %s",
-               (g_form_anti_chop ? "ON" : "OFF"), g_form_stop_buf_pct, g_form_mart_tp_mult, GetMonthlyReportFileName()), CLR_CYAN_NEON, 7, false);
+   CreateLabel("SIM_L_G5", prev_x + 12, y, StringFormat("Rev: STOP ORDER | Chop:%s (ADX%.0f/R%.2f) | Buf:%.0f%% | W1TP:%.2fx",
+               (g_form_anti_chop ? "ON" : "OFF"), g_form_min_adx, g_form_min_atr_rat, g_form_stop_buf_pct, g_form_mart_tp_mult), CLR_CYAN_NEON, 7, false);
+   y += lh;
+   CreateLabel("SIM_L_G6", prev_x + 12, y, StringFormat("Runner Lock: %.1fx->%.1fx | %.1fx->%.1fx | ReEntry:%s Smart:%s Ext:%.1fx Clr:%.2fx",
+               g_form_rn_lk1_trig, g_form_rn_lk1_sl, g_form_rn_lk2_trig, g_form_rn_lk2_sl,
+               (g_form_profit_reentry ? "ON" : "OFF"), (g_form_reentry_smart ? "ON" : "OFF"),
+               g_form_reentry_ext, g_form_reentry_clr), CLR_GOLD_NEON, 7, false);
 
    if(ObjectFind(0, g_prefix + "LBL_TICK_DIAG") >= 0)
       ObjectSetString(0, g_prefix + "LBL_TICK_DIAG", OBJPROP_TEXT, "Last Tick Flow: " + g_last_tick_diag);
@@ -4353,7 +4586,7 @@ void UpdateDashboardUI()
    ObjectsDeleteAll(0, g_prefix + "LBL_PAGE");
 
    int root_x  = 20;
-   int table_y = 20 + 44 + 464 + 8;
+   int table_y = 20 + 44 + 512 + 8;
    int total   = ArraySize(g_rules);
    int max_pg  = (total > 0) ? ((total - 1) / g_rows_per_page) : 0;
    if(g_rules_page > max_pg) g_rules_page = max_pg;
@@ -4507,10 +4740,13 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
       CreateDashboardUI();
       return;
    }
-   if(btn == "BTN_CONT")        { g_form_continuation = !g_form_continuation; CreateDashboardUI(); return; }
-   if(btn == "BTN_BE_GUARD")    { g_form_be_guard     = !g_form_be_guard;     CreateDashboardUI(); return; }
-   if(btn == "BTN_TRAIL_TP")    { g_form_trail_tp     = !g_form_trail_tp;     CreateDashboardUI(); return; }
-   if(btn == "BTN_ANTI_CHOP")   { g_form_anti_chop    = !g_form_anti_chop;    CreateDashboardUI(); return; }
+   if(btn == "BTN_CONT")        { g_form_continuation   = !g_form_continuation;   CreateDashboardUI(); return; }
+   if(btn == "BTN_BE_GUARD")    { g_form_be_guard       = !g_form_be_guard;       CreateDashboardUI(); return; }
+   if(btn == "BTN_KILLSW")      { g_form_kill_switch    = !g_form_kill_switch;    CreateDashboardUI(); return; }
+   if(btn == "BTN_TRAIL_TP")    { g_form_trail_tp       = !g_form_trail_tp;       CreateDashboardUI(); return; }
+   if(btn == "BTN_ANTI_CHOP")   { g_form_anti_chop      = !g_form_anti_chop;      CreateDashboardUI(); return; }
+   if(btn == "BTN_REENTRY")     { g_form_profit_reentry = !g_form_profit_reentry; CreateDashboardUI(); return; }
+   if(btn == "BTN_SMART_RE")    { g_form_reentry_smart  = !g_form_reentry_smart;  CreateDashboardUI(); return; }
    if(btn == "BTN_RUNNER_NOTP") { g_form_runner_no_tp = !g_form_runner_no_tp; CreateDashboardUI(); return; }
    if(btn == "BTN_DELAY_MODE")  { g_form_delay_close  = !g_form_delay_close;  CreateDashboardUI(); return; }
    if(btn == "BTN_SG_MODE")
@@ -4561,6 +4797,13 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
       r_obj.max_loss           = MathMax(1, g_form_max_loss);
       r_obj.continuation_mode  = g_form_continuation;
       r_obj.enable_be_guard    = g_form_be_guard;
+      r_obj.be_decay_bars      = MathMax(0, g_form_decay_bars);
+      r_obj.be_kill_switch     = g_form_kill_switch;
+      r_obj.runner_rr_mult     = MathMax(0.5, g_form_runner_rr);
+      r_obj.runner_lock1_trig  = MathMax(0.0, g_form_rn_lk1_trig);
+      r_obj.runner_lock1_sl    = MathMax(0.0, g_form_rn_lk1_sl);
+      r_obj.runner_lock2_trig  = MathMax(r_obj.runner_lock1_trig, g_form_rn_lk2_trig);
+      r_obj.runner_lock2_sl    = MathMax(r_obj.runner_lock1_sl, g_form_rn_lk2_sl);
       r_obj.enable_trail_tp    = g_form_trail_tp;
       r_obj.trail_ext_pct      = MathMax(5.0, MathMin(80.0, g_form_ext_pct));
       r_obj.trail_relvol       = MathMax(1.0, g_form_relvol);
@@ -4575,12 +4818,20 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
       r_obj.tick_imb_ratio     = MathMax(1.0, g_form_tick_imb);
       r_obj.tick_vol_mult      = MathMax(1.0, g_form_tick_vol);
       r_obj.tick_speed_mult    = MathMax(1.0, g_form_tick_spd);
+      r_obj.tick_min_burst     = MathMax(1, g_form_tick_burst);
       r_obj.min_sl_spread_mult = MathMax(0.0, g_form_min_sl_spd);
       r_obj.max_spread_pips    = MathMax(0.0, g_form_max_spd_pips);
       r_obj.max_loss_cooldown_min = MathMax(0, g_form_ml_cd_min);
+      r_obj.cycle_loss_limit      = MathMax(1, g_form_cyc_loss_lim);
       r_obj.use_anti_chop         = g_form_anti_chop;
+      r_obj.min_adx               = MathMax(0.0, g_form_min_adx);
+      r_obj.min_atr_ratio         = MathMax(0.1, g_form_min_atr_rat);
       r_obj.stop_buf_atr_pct      = MathMax(0.0, MathMin(100.0, g_form_stop_buf_pct));
       r_obj.mart_primary_rr       = MathMax(0.5, MathMin(2.0, g_form_mart_tp_mult));
+      r_obj.enable_profit_reentry = g_form_profit_reentry;
+      r_obj.reentry_use_trend     = g_form_reentry_smart;
+      r_obj.reentry_max_ext_atr   = MathMax(0.2, g_form_reentry_ext);
+      r_obj.reentry_runner_clr    = MathMax(0.0, g_form_reentry_clr);
       r_obj.bull_price_filter     = (g_form_bmax == "" ? "ALL" : g_form_bmax);
       r_obj.bear_price_filter  = (g_form_smin == "" ? "ALL" : g_form_smin);
       r_obj.max_orders         = g_form_max_orders;
@@ -4978,7 +5229,7 @@ void CheckDirectionSignal(const int r, const bool is_buy, const double ask, cons
       string diag = "";
       if(!CheckRealtimeOrderflowBurst(sym, is_buy, g_rules[r].tick_window_sec,
                                       g_rules[r].tick_imb_ratio, g_rules[r].tick_vol_mult,
-                                      g_rules[r].tick_speed_mult, diag))
+                                      g_rules[r].tick_speed_mult, g_rules[r].tick_min_burst, diag))
          return; // In TF CLOSE confirm window, marker stays unconsumed until burst fires or window expires
    }
 
@@ -5036,6 +5287,13 @@ int OnInit()
       g_rules[0].max_loss           = InpMaxLoss;
       g_rules[0].continuation_mode  = InpContinuationMode;
       g_rules[0].enable_be_guard    = InpEnableBEGuard;
+      g_rules[0].be_decay_bars      = InpDecayBars;
+      g_rules[0].be_kill_switch     = InpEnableKillSwitch;
+      g_rules[0].runner_rr_mult     = InpRunnerRRMult;
+      g_rules[0].runner_lock1_trig  = InpRunnerLock1Trig;
+      g_rules[0].runner_lock1_sl    = InpRunnerLock1SL;
+      g_rules[0].runner_lock2_trig  = InpRunnerLock2Trig;
+      g_rules[0].runner_lock2_sl    = InpRunnerLock2SL;
       g_rules[0].enable_trail_tp    = InpEnableTrailTP;
       g_rules[0].trail_ext_pct      = InpTrailExtRemPct;
       g_rules[0].trail_relvol       = InpRelVolThreshold;
@@ -5050,14 +5308,22 @@ int OnInit()
       g_rules[0].tick_imb_ratio     = InpTickImbRatio;
       g_rules[0].tick_vol_mult      = InpTickVolMult;
       g_rules[0].tick_speed_mult    = InpTickSpeedMult;
+      g_rules[0].tick_min_burst     = InpTickMinBurst;
       g_rules[0].min_sl_spread_mult = InpMinSLSpreadMult;
       g_rules[0].max_spread_pips    = InpMaxSpreadPips;
       g_rules[0].max_loss_cooldown_min = InpMaxLossCooldownMin;
+      g_rules[0].cycle_loss_limit      = InpCycleLossLimit;
       g_rules[0].use_anti_chop         = InpUseAntiChop;
+      g_rules[0].min_adx               = InpMinADX;
+      g_rules[0].min_atr_ratio         = InpMinATRRatio;
       g_rules[0].stop_buf_atr_pct      = InpStopBufAtrPct;
       g_rules[0].mart_primary_rr       = InpMartPrimaryRRMult;
-      g_rules[0].bull_price_filter     = "ALL";
-      g_rules[0].bear_price_filter  = "ALL";
+      g_rules[0].enable_profit_reentry = InpEnableProfitReentry;
+      g_rules[0].reentry_use_trend     = InpReentryUseTrend;
+      g_rules[0].reentry_max_ext_atr   = InpReentryMaxExtATR;
+      g_rules[0].reentry_runner_clr    = InpReentryRunnerClr;
+      g_rules[0].bull_price_filter     = InpDefaultBuyBound;
+      g_rules[0].bear_price_filter     = InpDefaultSellBound;
       g_rules[0].max_orders         = InpMaxOrders;
       g_rules[0].orders_opened_count= 0;
       g_rules[0].active             = true;
@@ -5134,7 +5400,9 @@ void ScanAllRules()
       // - Normal Signal Mode (first cycle or after loss): checks ALL open positions of rule
       // - Profit Re-Entry Mode (last_cycle_won == true): surviving 1/3 Runner does NOT block as an active primary cycle,
       //   only Primary (2/3 or W0) positions block — AND if any open position (including 1/3) exists, its SL MUST be in profit (Continuation)!
-      bool reentry_mode = g_rules[r].last_cycle_won;
+      bool reentry_mode = (g_rules[r].enable_profit_reentry && g_rules[r].last_cycle_won);
+      if(!g_rules[r].enable_profit_reentry && g_rules[r].last_cycle_won)
+         g_rules[r].last_cycle_won = false;
       int  open_all     = CountRuleOpenPositions(r);
       int  open_primary = CountRulePrimaryOpenPositions(r);
       bool blocked_open = false;
@@ -5170,7 +5438,7 @@ void ScanAllRules()
       g_rules[r].was_entry_blocked = false;
 
       // Gate 4: Anti-Chop Regime Filter (blocks NEW W0/Re-Entry ONLY if BOTH ADX < MinADX AND ATR(14) < MinRatio*ATR(50))
-      if(g_rules[r].use_anti_chop && IsDeadChopRegime(sym, g_rules[r].timeframe))
+      if(g_rules[r].use_anti_chop && IsDeadChopRegime(sym, g_rules[r].timeframe, g_rules[r].min_adx, g_rules[r].min_atr_ratio))
       {
          ResetRuleRealtimeState(r);
          continue;
@@ -5178,7 +5446,7 @@ void ScanAllRules()
 
       // Gate 5: Smart Re-Entry Guard (EMA20 alignment + ADX >= MinADX + Not Overextended + Runner Clearance)
       // If trend stalled/exhausted or reversed against EMA20, automatically exit Re-Entry back to 4-signal mode!
-      if(reentry_mode && InpReentryUseTrend)
+      if(reentry_mode && g_rules[r].reentry_use_trend)
       {
          double ema20 = GetEma20Value(sym, g_rules[r].timeframe, 0);
          double atr14 = CalculateATR100(sym, g_rules[r].timeframe, InpATRPeriod);
@@ -5188,8 +5456,8 @@ void ScanAllRules()
             bool buy_win  = (g_rules[r].last_win_dir == POSITION_TYPE_BUY);
             double ref_p  = buy_win ? bid : ask;
             bool trend_ok = buy_win ? (ref_p > ema20) : (ref_p < ema20);
-            bool adx_ok   = (adx14 < 0.0 || adx14 >= InpMinADX);
-            bool ext_ok   = (MathAbs(ref_p - ema20) <= (atr14 * InpReentryMaxExtATR));
+            bool adx_ok   = (adx14 < 0.0 || adx14 >= g_rules[r].min_adx);
+            bool ext_ok   = (MathAbs(ref_p - ema20) <= (atr14 * g_rules[r].reentry_max_ext_atr));
 
             if(!trend_ok || !adx_ok || !ext_ok)
             {
@@ -5201,7 +5469,7 @@ void ScanAllRules()
             }
             else if(open_all > 0 && open_primary == 0)
             {
-               // Ensure >= 0.5x ATR clearance past any surviving 1/3 Runner so new W0 doesn't overlap Runner BE
+               // Ensure >= Runner Clearance x ATR past any surviving 1/3 Runner so new W0 doesn't overlap Runner BE
                bool runner_clear = true;
                for(int p = PositionsTotal() - 1; p >= 0; p--)
                {
@@ -5210,7 +5478,7 @@ void ScanAllRules()
                   string pcmt = m_position.Comment();
                   if(StringFind(pcmt, "SX|R") == 0 && !CommentMatchesRule(pcmt, g_rules[r].rule_id)) continue;
                   double dist_r = buy_win ? (bid - m_position.PriceOpen()) : (m_position.PriceOpen() - ask);
-                  if(dist_r < atr14 * InpReentryRunnerClr) { runner_clear = false; break; }
+                  if(dist_r < atr14 * g_rules[r].reentry_runner_clr) { runner_clear = false; break; }
                }
                if(!runner_clear) continue;
             }
