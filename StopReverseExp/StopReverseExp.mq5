@@ -263,7 +263,7 @@ input bool                  InpDefaultSigEng    = true;              // Default 
 input bool                  InpDefaultSigHmrSS  = true;              // Default Enable Hammer / Shooting Star
 input bool                  InpDefaultSigStochHA= true;              // Default Enable Stoch + Heikin Ashi
 input bool                  InpDefaultSigNBreak = true;              // Default Enable Breakout Pola N (N-BRK)
-input ENUM_SIGNAL_MODE      InpDefaultSigMode   = SIGNAL_MODE_ANY;   // Default Signal Mode (ANY / COMBO)
+input ENUM_SIGNAL_MODE      InpDefaultSigMode   = SIGNAL_MODE_COMBO; // Default Signal Mode (ANY / COMBO)
 input int                   InpATRPeriod        = 14;                // ATR Period (Rule TF strictly, M1=M1)
 input double                InpBodyRatioMult    = 1.0;               // Min Engulfing Body Ratio vs Prev Bar
 input int                   InpStochLength      = 14;                // Stochastic Length
@@ -273,11 +273,11 @@ input double                InpStochOB          = 80.0;              // Stochast
 input double                InpStochOS          = 20.0;              // Stochastic Oversold
 
 input group "=== STOP-REVERSE MARTINGALE & SPLIT ==="
-input ENUM_LOT_MODE         InpLotMode          = LOT_RISK_PCT;      // Default Risk Mode (% Balance for Compounding & Margin Safety)
-input double                InpLotValue         = 0.50;              // Default Risk Value (0.5% Balance / Currency / Fixed Lot)
+input ENUM_LOT_MODE         InpLotMode          = LOT_RISK_MONEY;    // Default Risk Mode (Money)
+input double                InpLotValue         = 50.0;              // Default Risk Value (50 Money)
 input double                InpMartingaleMult   = 3.0;               // Default Martingale Risk Multiplier (3x)
-input int                   InpEntrySplit       = 2;                 // Default Stop-Order Entry Split (2 = 2/3 & 1/3)
-input bool                  InpRunnerNoTP       = true;              // Default No TP for Runner (1/3) Entry (ON)
+input int                   InpEntrySplit       = 1;                 // Default Stop-Order Entry Split (1)
+input bool                  InpRunnerNoTP       = false;             // Default No TP for Runner (OFF -> 2x TP)
 input double                InpRunnerRRMult     = 2.0;               // Default Runner (1/3) RR Multiplier (when No TP=OFF)
 input int                   InpMaxLoss          = 3;                 // Default Max Consecutive Losses (3x)
 input bool                  InpContinuationMode = true;              // Default Continuation Mode (ON: SL strictly in profit)

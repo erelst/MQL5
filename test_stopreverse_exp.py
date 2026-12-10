@@ -159,9 +159,9 @@ def check_experimental_features(src: str):
 
     # 8. Defaults: Max Loss=3, Risk=% Balance 0.50 (no Deposit Load 120% cap!), Runner NoTP=true, Continuation=true
     assert re.search(r"InpMaxLoss\s*=\s*3;", src), "Default Max Loss must be 3"
-    assert re.search(r"InpLotMode\s*=\s*LOT_RISK_PCT;", src), "Default Risk Mode must be % Risk (LOT_RISK_PCT)"
-    assert re.search(r"InpLotValue\s*=\s*0\.50;", src), "Default Risk Value must be 0.50%"
-    assert re.search(r"InpRunnerNoTP\s*=\s*true;", src), "Default Runner No TP must be ON (true)"
+    assert re.search(r"InpLotMode\s*=\s*LOT_RISK_MONEY;", src), "Default Risk Mode must be Money (LOT_RISK_MONEY)"
+    assert re.search(r"InpLotValue\s*=\s*50\.0;", src), "Default Risk Value must be 50.0"
+    assert re.search(r"InpRunnerNoTP\s*=\s*false;", src), "Default Runner No TP must be OFF (false -> 2x TP)"
     assert re.search(r"InpContinuationMode\s*=\s*true;", src), "Default Continuation Mode must be ON (true)"
 
     # 9. Anti-Pingpong 4-part upgrade (NO news blackout so directional news spikes keep boosting profit!)
