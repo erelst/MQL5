@@ -107,6 +107,6 @@ File dipisahkan **hanya berdasarkan tahun dan bulan** sehingga otomatis membuat 
 * **Statistik Trade:** **Total Trades** (Win/Loss/BE), **Winrate Trade (%)**, pemisahan *Long vs Short Trades*, *Average Win/Loss*, rasio *Actual RR*, *Largest Win/Loss*, serta *Max Consecutive Wins & Losses*.
 * **Statistik Siklus:** **Total Siklus** (Profit vs Loss/MaxLoss), **Winrate Siklus (%)**, distribusi kemenangan per gelombang (`W0`, `W1`, `W2`, `W3+`), rekor beruntun siklus profit/loss, jumlah pemicu Jeda Sesi (3× Loss Siklus), jumlah Alert DD `>= 20%`, serta ringkasan performa per simbol & timeframe.
 
-## Pembaruan Terbaru: HTF Heiken Ashi Bias & Cooldown Berbasis Bar
-- **HTF Heiken Ashi Bias Filter (`InpUseHTFBias` / tombol `HTF HA: ON/OFF` di Tab `4. PINGPONG & RE`):** Memfilter entri awal siklus (`W0`), *Continuation*, dan *Profit Re-Entry* agar searah dengan warna candle Heiken Ashi *closed* (`shift 1`) pada timeframe lebih tinggi (`M1->M15`, `M5->H1`, `M15->H4`, `H1->D1`, `H4->W1`, `D1->MN1`). Stop Order pembalik (`W1+`) tetap berjalan normal.
+## Pembaruan Terbaru: Filter Ekspansi Volatilitas & Cooldown Berbasis Bar
+- **Filter Ekspansi Volatilitas (`InpUseVolExpansion` / tombol `VOLEXP: ON/OFF` di Tab `4. PINGPONG & RE`):** Memfilter entri awal siklus (`W0`), *Continuation*, dan *Profit Re-Entry* agar hanya masuk saat ukuran candle tertutup terakhir (`shift 1`) minimal `0.8 × ATR`. Stop Order pembalik (`W1+`) tetap berjalan normal.
 - **Post-Max-Loss Cooldown Berbasis Bar (`InpMaxLossCooldownBars` / `MAXLOSS CD(b)`):** Menggantikan jeda menit tetap dengan jeda dalam satuan jumlah bar TF Rule (default `3` bar, `0 = Off`) setelah siklus menyentuh Max Loss.
