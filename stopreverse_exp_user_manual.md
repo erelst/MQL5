@@ -113,4 +113,5 @@ File dipisahkan **hanya berdasarkan tahun dan bulan** sehingga otomatis membuat 
   - `TF: BST ANY` (`TICK_FLOW_ANY`): Cukup **salah satu** syarat **Burst/Spike** terpenuhi (`OR`), selama jumlah tick minimum dalam window (`BST`) tercapai.
   - `TF: CLM ALL` (`TICK_FLOW_CALM_ALL`): Mode kebalikan (*Calm Before the Storm*) — ketiga syarat **Tenang** (`Imb <`, `Vol <`, `Spd <`) terpenuhi **bersamaan** (`AND`).
   - `TF: CLM ANY` (`TICK_FLOW_CALM_ANY`): Cukup **salah satu** syarat **Tenang** (`Imb <`, `Vol <`, atau `Spd <`) terpenuhi (`OR`).
+  - *Catatan Eksperimen (`CALM` vs `Anti-Chop`):* Jika menguji mode `TF: CLM ALL` di market yang sangat sepi, filter **Anti-Chop (`CHOP: ON`)** dapat ikut memblokir entri karena kondisi `ADX < 20` dan `ATR(14) < 0.85 × ATR(50)`. Coba bandingkan hasil backtest dengan **`CHOP: ON`** maupun **`CHOP: OFF`** di Tab `4. PINGPONG & RE`.
 - **Post-Max-Loss Cooldown Berbasis Bar (`InpMaxLossCooldownBars` / `MAXLOSS CD(b)`):** Menggantikan jeda menit tetap dengan jeda dalam satuan jumlah bar TF Rule (default `3` bar, `0 = Off`) setelah siklus menyentuh Max Loss.
