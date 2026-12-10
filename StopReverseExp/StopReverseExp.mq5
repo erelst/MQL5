@@ -3030,8 +3030,9 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,
    // Find rule index from comment (or fallback via tracked pending/wave tickets)
    int r = -1, deal_wave = -1;
    bool is_runner = false;
-   if(!ParseSRComment(cmt, r, deal_wave, is_runner))
+   if(!ParseSRComment(cmt, r, deal_wave, is_runner) || r < 0 || r >= ArraySize(g_rules))
    {
+      r = -1;
       for(int i = 0; i < ArraySize(g_rules); i++)
       {
          if(g_rules[i].symbol != sym) continue;
