@@ -55,6 +55,12 @@ enum ENUM_START_GUARD_MODE
    START_GUARD_WIB   = 1  // Schedule Clock (HH:MM:SS WIB / UTC+7)
 };
 
+enum ENUM_TICK_FLOW_LOGIC
+{
+   TICK_FLOW_ALL = 0, // ALL (AND: Imb + Vol + Spd)
+   TICK_FLOW_ANY = 1  // ANY (OR: Imb | Vol | Spd)
+};
+
 struct SRRule
 {
    int                   rule_id;           // Immutable unique rule ID (survives rule deletion/restart)
@@ -112,7 +118,7 @@ struct SRRule
    double                min_sl_spread_mult;// Min SL distance >= N * Spread (default 3.0, 0 = off)
    double                max_spread_pips;   // Max Spread in Smart Pips (default 0.0 = off)
    int                   max_loss_cooldown_bars; // Cooldown bars (Rule TF) after Max Loss (default 3, 0 = off)
-   bool                  use_vol_exp;       // Volatility Expansion Filter (Candle[1] >= 0.8*ATR, default true)
+   int                   tick_flow_logic;   // 0 = ALL (AND), 1 = ANY (OR)
    int                   cycle_loss_limit;  // Consecutive Cycle Losses -> Session Pause (default 3)
    bool                  use_anti_chop;     // Anti-Chop Regime Filter (ADX + ATR ratio, W0 & Re-Entry only)
    double                min_adx;           // Anti-Chop & Smart Re-Entry Min ADX(14) Threshold (default 20)
@@ -316,7 +322,7 @@ input group "=== ANTI-PINGPONG & SPREAD SAFETY ==="
 input double                InpMinSLSpreadMult  = 0.0;               // Min SL Distance vs Spread (0 = Off)
 input double                InpMaxSpreadPips    = 0.0;               // Max Allowed Spread in Pips (0 = Off)
 input int                   InpMaxLossCooldownBars = 3;              // Post-Max-Loss Cooldown Bars (Rule TF, 0 = Off)
-input bool                  InpUseVolExpansion     = true;           // Enable Volatility Expansion Filter (Candle >= 0.8*ATR)
+input ENUM_TICK_FLOW_LOGIC  InpTickFlowLogic       = TICK_FLOW_ALL;  // Tick Flow Logic (ALL=AND, ANY=OR)
 input bool                  InpUseAntiChop      = true;              // Enable Anti-Chop Filter (ADX + ATR Ratio)
 input double                InpMinADX           = 20.0;              // Anti-Chop Min ADX(14) Threshold
 input double                InpMinATRRatio      = 0.85;              // Anti-Chop Min ATR(14)/ATR(50) Ratio
@@ -427,7 +433,7 @@ int                   g_form_tick_burst    = 5;
 double                g_form_min_sl_spd    = 3.0;
 double                g_form_max_spd_pips  = 0.0;
 int                   g_form_ml_cd_bars    = 3;
-bool                  g_form_vol_exp       = true;
+int                   g_form_tf_logic      = TICK_FLOW_ALL;
 int                   g_form_cyc_loss_lim  = 3;
 bool                  g_form_anti_chop     = true;
 double                g_form_min_adx       = 20.0;
@@ -1616,7 +1622,8 @@ bool IsNPatternBreakout(const string sym, const ENUM_TIMEFRAMES tf, const int sh
 bool CheckRealtimeOrderflowBurst(const string sym, const bool is_buy,
                                  const int window_sec, const double imb_ratio,
                                  const double vol_mult, const double speed_mult,
-                                 const int min_burst_ticks, string &out_diag)
+                                 const int min_burst_ticks, const int tick_flow_logic,
+                                 string &out_diag)
 {
    int w_sec = MathMax(3, window_sec);
    int min_burst = MathMax(1, min_burst_ticks);
@@ -1717,6 +1724,8 @@ bool CheckRealtimeOrderflowBurst(const string sym, const bool is_buy,
                            use_dom ? "DOM" : "TCK", cur_imb, imb_ratio, cur_vol_x, vol_mult, cur_spd_x, speed_mult);
    g_last_tick_diag = out_diag;
 
+   if(tick_flow_logic == TICK_FLOW_ANY)
+      return (burst_ticks >= min_burst && (imb_ok || vol_ok || speed_ok));
    return (imb_ok && vol_ok && speed_ok);
 }
 
@@ -3526,7 +3535,7 @@ void SaveStateToFile()
       FileWriteDouble(h,  g_rules[i].min_sl_spread_mult);
       FileWriteDouble(h,  g_rules[i].max_spread_pips);
       FileWriteInteger(h, g_rules[i].max_loss_cooldown_bars, INT_VALUE);
-      FileWriteInteger(h, g_rules[i].use_vol_exp ? 1 : 0, INT_VALUE);
+      FileWriteInteger(h, g_rules[i].tick_flow_logic, INT_VALUE);
       FileWriteInteger(h, g_rules[i].use_anti_chop ? 1 : 0, INT_VALUE);
       FileWriteDouble(h,  g_rules[i].stop_buf_atr_pct);
       FileWriteDouble(h,  g_rules[i].mart_primary_rr);
@@ -3696,7 +3705,7 @@ void LoadStateFromFile()
       g_rules[i].min_sl_spread_mult       = FileReadDouble(h);
       g_rules[i].max_spread_pips          = FileReadDouble(h);
       g_rules[i].max_loss_cooldown_bars   = FileReadInteger(h, INT_VALUE);
-      g_rules[i].use_vol_exp              = (ver >= 8) ? (FileReadInteger(h, INT_VALUE) != 0) : InpUseVolExpansion;
+      g_rules[i].tick_flow_logic          = (ver >= 8) ? FileReadInteger(h, INT_VALUE) : (int)InpTickFlowLogic;
       if(ver >= 6)
       {
          g_rules[i].use_anti_chop    = (FileReadInteger(h, INT_VALUE) != 0);
@@ -3910,7 +3919,7 @@ void ResetFormDefaults()
    g_form_min_sl_spd    = InpMinSLSpreadMult;
    g_form_max_spd_pips  = InpMaxSpreadPips;
    g_form_ml_cd_bars    = InpMaxLossCooldownBars;
-   g_form_vol_exp       = InpUseVolExpansion;
+   g_form_tf_logic      = (int)InpTickFlowLogic;
    g_form_cyc_loss_lim  = InpCycleLossLimit;
    g_form_anti_chop     = InpUseAntiChop;
    g_form_min_adx       = InpMinADX;
@@ -3979,7 +3988,7 @@ void LoadRuleIntoForm(const int idx)
    g_form_min_sl_spd    = g_rules[idx].min_sl_spread_mult;
    g_form_max_spd_pips  = g_rules[idx].max_spread_pips;
    g_form_ml_cd_bars    = g_rules[idx].max_loss_cooldown_bars;
-   g_form_vol_exp       = g_rules[idx].use_vol_exp;
+   g_form_tf_logic      = g_rules[idx].tick_flow_logic;
    g_form_cyc_loss_lim  = g_rules[idx].cycle_loss_limit;
    g_form_anti_chop     = g_rules[idx].use_anti_chop;
    g_form_min_adx       = g_rules[idx].min_adx;
@@ -4402,7 +4411,10 @@ void CreateDashboardUI()
    CreateEdit("INP_TICK_SPD", root_x + 352, ry, 36, 20, FormatFloatClean(g_form_tick_spd, 2), CLR_CANVAS_BG, CLR_CYAN_NEON);
    CreateLabel("LBL_TB", root_x + 394, ry + 3, "BST:", CLR_TEXT_MED, 7, true);
    CreateEdit("INP_TICK_BST", root_x + 422, ry, 28, 20, IntegerToString(g_form_tick_burst), CLR_CANVAS_BG, CLR_GOLD_NEON);
-   CreateLabel("LBL_TH", root_x + 456, ry + 3, "(Imb+Vol+Spd+Bst)", CLR_TEXT_MED, 7, false);
+   CreateButton("BTN_TF_LOGIC", root_x + 456, ry, 74, 20, (g_form_tf_logic == TICK_FLOW_ANY) ? "TF: ANY" : "TF: ALL",
+                (g_form_tf_logic == TICK_FLOW_ANY) ? CLR_POWER_ON_BG : CLR_PANEL_BG,
+                (g_form_tf_logic == TICK_FLOW_ANY) ? CLR_GOLD_NEON : CLR_CYAN_NEON,
+                (g_form_tf_logic == TICK_FLOW_ANY) ? CLR_GOLD_NEON : CLR_BORDER_HARD);
    }
    else
    {
@@ -4415,9 +4427,7 @@ void CreateDashboardUI()
    CreateEdit("INP_MAX_SPD", root_x + 276, ry, 42, 20, FormatFloatClean(g_form_max_spd_pips, 1), CLR_CANVAS_BG, CLR_GOLD_NEON);
    CreateLabel("LBL_MLCD", root_x + 326, ry + 3, "MAXLOSS CD(b):", CLR_TEXT_MED, 7, true);
    CreateEdit("INP_ML_CD", root_x + 422, ry, 38, 20, IntegerToString(g_form_ml_cd_bars), CLR_CANVAS_BG, CLR_BEAR_NEON);
-   CreateButton("BTN_VOL_EXP", root_x + 466, ry, 74, 20, g_form_vol_exp ? "VOLEXP: ON" : "VOLEXP: OFF",
-                g_form_vol_exp ? CLR_POWER_ON_BG : CLR_PANEL_BG, g_form_vol_exp ? CLR_BULL_NEON : CLR_TEXT_MED,
-                g_form_vol_exp ? CLR_BULL_NEON : CLR_BORDER_HARD);
+   CreateLabel("LBL_SFH", root_x + 466, ry + 3, "(0 = Off)", CLR_TEXT_MED, 7, false);
 
    // Row I5: Anti-Pingpong & Chop Regime Tuning (ADX + ATR Ratio, Stop Buffer, Quick-Exit W1+ TP)
    ry = upper_y + 82;
@@ -4786,7 +4796,7 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
    if(btn == "BTN_KILLSW")      { g_form_kill_switch    = !g_form_kill_switch;    CreateDashboardUI(); return; }
    if(btn == "BTN_TRAIL_TP")    { g_form_trail_tp       = !g_form_trail_tp;       CreateDashboardUI(); return; }
    if(btn == "BTN_ANTI_CHOP")   { g_form_anti_chop      = !g_form_anti_chop;      CreateDashboardUI(); return; }
-   if(btn == "BTN_VOL_EXP")     { g_form_vol_exp        = !g_form_vol_exp;        CreateDashboardUI(); return; }
+   if(btn == "BTN_TF_LOGIC")    { g_form_tf_logic = (g_form_tf_logic == TICK_FLOW_ALL) ? TICK_FLOW_ANY : TICK_FLOW_ALL; CreateDashboardUI(); return; }
    if(btn == "BTN_REENTRY")     { g_form_profit_reentry = !g_form_profit_reentry; CreateDashboardUI(); return; }
    if(btn == "BTN_SMART_RE")    { g_form_reentry_smart  = !g_form_reentry_smart;  CreateDashboardUI(); return; }
    if(btn == "BTN_RUNNER_NOTP") { g_form_runner_no_tp = !g_form_runner_no_tp; CreateDashboardUI(); return; }
@@ -4864,7 +4874,7 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
       r_obj.min_sl_spread_mult = MathMax(0.0, g_form_min_sl_spd);
       r_obj.max_spread_pips    = MathMax(0.0, g_form_max_spd_pips);
       r_obj.max_loss_cooldown_bars = MathMax(0, g_form_ml_cd_bars);
-      r_obj.use_vol_exp            = g_form_vol_exp;
+      r_obj.tick_flow_logic          = g_form_tf_logic;
       r_obj.cycle_loss_limit      = MathMax(1, g_form_cyc_loss_lim);
       r_obj.use_anti_chop         = g_form_anti_chop;
       r_obj.min_adx               = MathMax(0.0, g_form_min_adx);
@@ -5272,7 +5282,8 @@ void CheckDirectionSignal(const int r, const bool is_buy, const double ask, cons
       string diag = "";
       if(!CheckRealtimeOrderflowBurst(sym, is_buy, g_rules[r].tick_window_sec,
                                       g_rules[r].tick_imb_ratio, g_rules[r].tick_vol_mult,
-                                      g_rules[r].tick_speed_mult, g_rules[r].tick_min_burst, diag))
+                                      g_rules[r].tick_speed_mult, g_rules[r].tick_min_burst,
+                                      g_rules[r].tick_flow_logic, diag))
          return; // In TF CLOSE confirm window, marker stays unconsumed until burst fires or window expires
    }
 
@@ -5355,7 +5366,7 @@ int OnInit()
       g_rules[0].min_sl_spread_mult = InpMinSLSpreadMult;
       g_rules[0].max_spread_pips    = InpMaxSpreadPips;
       g_rules[0].max_loss_cooldown_bars = InpMaxLossCooldownBars;
-      g_rules[0].use_vol_exp            = InpUseVolExpansion;
+      g_rules[0].tick_flow_logic          = (int)InpTickFlowLogic;
       g_rules[0].cycle_loss_limit      = InpCycleLossLimit;
       g_rules[0].use_anti_chop         = InpUseAntiChop;
       g_rules[0].min_adx               = InpMinADX;
@@ -5392,19 +5403,6 @@ void OnDeinit(const int reason)
    ReleaseStochCache();
    ReleaseMarketBooks();
    DestroyDashboardUI();
-}
-
-//+------------------------------------------------------------------+
-//| VOLATILITY EXPANSION FILTER (CANDLE[1] RANGE >= 0.8 * ATR)       |
-//+------------------------------------------------------------------+
-bool IsVolatilityExpanded(const string sym, const ENUM_TIMEFRAMES tf)
-{
-   double atr = CalculateATR100(sym, tf, InpATRPeriod);
-   if(atr <= 0.0) return true;
-   double h1 = iHigh(sym, tf, 1);
-   double l1 = iLow(sym, tf, 1);
-   if(h1 <= 0.0 || l1 <= 0.0) return true;
-   return ((h1 - l1) >= (0.8 * atr));
 }
 
 void ScanAllRules()
@@ -5563,12 +5561,7 @@ void ScanAllRules()
          if(CountRuleOpenPositions(r, POSITION_TYPE_BUY)  > 0) allow_sell = false;
       }
 
-      // Gate 6: Volatility Expansion Filter (W0, Continuation, and Re-Entry; Stop Orders W1+ unaffected)
-      if(g_rules[r].use_vol_exp && !IsVolatilityExpanded(sym, g_rules[r].timeframe))
-      {
-         allow_buy  = false;
-         allow_sell = false;
-      }
+
 
       if(allow_buy)
       {

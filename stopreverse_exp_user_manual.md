@@ -107,6 +107,8 @@ File dipisahkan **hanya berdasarkan tahun dan bulan** sehingga otomatis membuat 
 * **Statistik Trade:** **Total Trades** (Win/Loss/BE), **Winrate Trade (%)**, pemisahan *Long vs Short Trades*, *Average Win/Loss*, rasio *Actual RR*, *Largest Win/Loss*, serta *Max Consecutive Wins & Losses*.
 * **Statistik Siklus:** **Total Siklus** (Profit vs Loss/MaxLoss), **Winrate Siklus (%)**, distribusi kemenangan per gelombang (`W0`, `W1`, `W2`, `W3+`), rekor beruntun siklus profit/loss, jumlah pemicu Jeda Sesi (3× Loss Siklus), jumlah Alert DD `>= 20%`, serta ringkasan performa per simbol & timeframe.
 
-## Pembaruan Terbaru: Filter Ekspansi Volatilitas & Cooldown Berbasis Bar
-- **Filter Ekspansi Volatilitas (`InpUseVolExpansion` / tombol `VOLEXP: ON/OFF` di Tab `4. PINGPONG & RE`):** Memfilter entri awal siklus (`W0`), *Continuation*, dan *Profit Re-Entry* agar hanya masuk saat ukuran candle tertutup terakhir (`shift 1`) minimal `0.8 × ATR`. Stop Order pembalik (`W1+`) tetap berjalan normal.
+## Pembaruan Terbaru: Mode Tick Flow (`TF: ALL` / `TF: ANY`) & Cooldown Berbasis Bar
+- **Tick Flow Logic (`InpTickFlowLogic` / tombol `TF: ALL` atau `TF: ANY` di Tab `3. FILTERS`):**
+  - `TF: ALL` (`TICK_FLOW_ALL`): Ketiga syarat (*Bid/Ask Imbalance*, *Tick Volume Spike*, dan *Tick Speed*) harus terpenuhi **bersamaan** (`AND`).
+  - `TF: ANY` (`TICK_FLOW_ANY`): Cukup **salah satu** dari ketiga syarat tersebut terpenuhi (`OR`), selama jumlah tick minimum dalam window (`BST`) tercapai.
 - **Post-Max-Loss Cooldown Berbasis Bar (`InpMaxLossCooldownBars` / `MAXLOSS CD(b)`):** Menggantikan jeda menit tetap dengan jeda dalam satuan jumlah bar TF Rule (default `3` bar, `0 = Off`) setelah siklus menyentuh Max Loss.
