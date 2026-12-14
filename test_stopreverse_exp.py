@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Self-check for StopReverseExp.mq5 (syntax, contracts & all 6 experimental features).
+"""Self-check for StopReverse_v1.mq5 (syntax, contracts, unified Exp+ExpP features & UI parity).
 
 Run: python3 test_stopreverse_exp.py
 """
@@ -7,7 +7,7 @@ import os
 import re
 
 SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                   "StopReverseExp", "StopReverseExp.mq5")
+                   "StopReverse", "StopReverse_v1.mq5")
 
 
 def strip_comments_and_strings(code: str) -> str:
@@ -87,11 +87,11 @@ def check_syntax_and_isolation(src: str):
             assert pairs[op] == ch, f"Mismatched '{op}' (line {op_line}) vs '{ch}' (line {line})"
     assert not stack, f"Unclosed delimiter(s): {stack[:5]}"
 
-    # Must be isolated from StopReverseAutoTrader
-    assert "InpMagicNumber      = 883401;" in src
-    assert 'g_prefix = "SREX_";' in src
-    assert "SR|R" not in src, "Found stale 'SR|R' comment tag in StopReverseExp.mq5!"
-    assert "SX|R" in src
+    # Must be isolated from StopReverse_base
+    assert "InpMagicNumber      = 883402;" in src
+    assert 'g_prefix = "SREXP_";' in src
+    assert "SR|R" not in src, "Found stale 'SR|R' comment tag in StopReverse_v1.mq5!"
+    assert "SXP|R" in src
     assert "AtrBaseTF" not in src
 
 
@@ -128,25 +128,25 @@ def check_experimental_features(src: str):
     assert "MarkRunnerForImmediateBE(r_tk);" in be_blk, "Opsi A must also move surviving 1/3 Runner to BE on Trail TP!"
     assert "MoveRulePendingStopsToBE" not in src, "Old MoveRulePendingStopsToBE should be removed!"
 
-    # 7. Signal #4: Breakout Pola N (N-BRK) + ANY (ENG, HMR/SS, STOCH, N-BRK) vs COMBO (ENG+STOCH+HA, HMR+STOCH+HA, N-BRK+HA; NO standalone STOCH+HA!)
-    assert "bool IsNPatternBreakout(" in src and "bool CheckStochOnly(" in src and "bool CheckHeikinAshi(" in src
-    assert "CheckStochHA" not in src and "IsHeikinAshiAligned" not in src
-    for tag in ['"ENG"', '"STOCH"', '"N-BRK"', '"COMBO[ENG+STOCH+HA]"', '"COMBO[HAMMER+STOCH+HA]"', '"COMBO[SHOOTING+STOCH+HA]"', '"COMBO[N-BRK+HA]"']:
+    # 7. Signals: SMC+POI, HL-BRK, ENG, HMR/SS, STOCH + Non-SMC EMA 200 (Default COUNTER_TREND)
+    assert "bool CheckNonSMCEmaFilter(" in src and "bool CheckHeikinAshi(" in src
+    assert re.search(r"InpNonSMCEmaMode\s*=\s*NONSMC_EMA_COUNTER_TREND;", src), "Default Non-SMC EMA mode must be NONSMC_EMA_COUNTER_TREND"
+    assert "SMC_ENGINE_FULL" in src and "SMC_ENGINE_INCREMENTAL" in src
+    assert "wave_loss_counted" in src, "Must guard against double-counting wave loss while pending stop order waits"
+    for tag in ['"ENG"', '"STOCH"', '"HL-BRK"', '"COMBO[ENG+STOCH+HA]"', '"COMBO[HAMMER+STOCH+HA]"', '"COMBO[SHOOTING+STOCH+HA]"', '"COMBO[HL-BRK+HA]"']:
         assert tag in src, f"Missing expected signal tag: {tag}"
     assert "COMBO[STOCH+HA]" not in src, "Standalone STOCH+HA must be removed from COMBO mode!"
     assert "CheckHeikinAshi(sym, tf, shift, is_buy, true)" in src, "Reversal COMBO signals must use allow_smaller_bar=true!"
-    assert "CheckHeikinAshi(sym, tf, shift, is_buy, false)" in src, "Breakout COMBO N-BRK+HA must use allow_smaller_bar=false!"
-    assert "BTN_SIG_NBRK" in src
-    nbrk_call_blk = src[src.index("if(g_rules[r].sig_n_breakout)"):src.index("if(g_rules[r].signal_mode == SIGNAL_MODE_COMBO)")]
-    assert "ComputeStopLossPrice(sym, tf, ptype, entry_p, entry_p" in nbrk_call_blk, "N-BRK must use uniform entry_p SL anchor!"
+    assert "CheckHeikinAshi(sym, tf, shift, is_buy, false)" in src, "Breakout COMBO HL-BRK+HA must use allow_smaller_bar=false!"
+    assert "BTN_SIG_HLBRK" in src and "BTN_SIG_SMC" in src
 
     # Ensure BE SL close after Trail TP does NOT delete the moved Pending Stop Order
     tx_start = src.index("void OnTradeTransaction(")
     tx_blk = src[tx_start:src.index("void SyncActiveCycles()\n{", tx_start)]
-    assert "bool is_profit_win = (reason == DEAL_REASON_TP) || (reason != DEAL_REASON_SL && net_money > 0.0);" in tx_blk
+    assert "bool is_profit_win       = (reason == DEAL_REASON_TP) || (reason != DEAL_REASON_SL && net_money > 0.0001) || is_locked_profit_sl;" in tx_blk
 
     # 6. Monthly TXT Report separated by Year & Month ONLY with Symbol & TF + all backtest metrics
-    assert 'return StringFormat("SREX_Report_%04d-%02d.txt", g_monthly.year, g_monthly.month);' in src
+    assert 'return StringFormat("SREXP_Report_%04d-%02d.txt", g_monthly.year, g_monthly.month);' in src
     rep_start = src.index("void WriteMonthlyReportTxt(")
     rep_blk = src[rep_start:src.index("double ComputeStopLossPrice(", rep_start)]
     for metric in [
@@ -167,15 +167,15 @@ def check_experimental_features(src: str):
     # 9. Anti-Pingpong 4-part upgrade (NO news blackout so directional news spikes keep boosting profit!)
     assert "CalendarValueHistory" not in src, "Must NOT block news with CalendarValueHistory!"
     assert "bool IsDeadChopRegime(" in src and "iADX(" in src and "iMA(" in src
-    assert "stop_buf_atr_pct" in src and "mart_primary_rr" in src
+    assert "Exact SL Stop: HC" in src and "mart_primary_rr" in src
     assert "SMART RE-ENTRY OFF" in src and "InpReentryRunnerClr" in src
-    assert "BTN_ANTI_CHOP" in src and "INP_STOP_BUF" in src and "INP_MART_TP" in src
+    assert "BTN_ANTI_CHOP" in src and "INP_MART_TP" in src
     assert "ExecuteInstantReverseWave" not in src and "BTN_REV_MODE" not in src
     assert "g_be_list[i].runner_lock1_trig" in src and "g_be_list[i].runner_lock2_trig" in src
     assert "InpRunnerLock1Trig  = 1.5;" in src and "InpRunnerLock2Trig  = 2.5;" in src
 
     # Every Push notification (W0 Open, W1+ Open, TP Hit, Max Loss SL) must include '| Sig: %s'
-    assert "| Sig: %s" in tx_blk and "[OPEN W%d %s]" in tx_blk and "[TP HIT]" in tx_blk
+    assert "| Sig: %s" in tx_blk and "[OPEN W%d %s]" in tx_blk and '"TP HIT"' in tx_blk and '"PROFIT SL"' in tx_blk
     sync_start = src.index("void SyncActiveCycles()\n{")
     sync_blk = src[sync_start:src.index("void AdoptOpenEAPositions()", sync_start)]
     assert "| Sig: %s" in sync_blk and "[MAX LOSS %d/%d]" in sync_blk
@@ -187,7 +187,7 @@ def check_ui_and_persistence_parity(src: str):
     ev_start = src.index("void OnChartEvent(")
     ev_blk = src[ev_start:src.index("void ExecuteInitialEntry(", ev_start)]
     buttons = set(re.findall(r'CreateButton\("([A-Z0-9_]+)"', ui_blk))
-    for req_btn in ("BTN_TRAIL_TP", "BTN_SIG_NBRK", "BTN_ANTI_CHOP",
+    for req_btn in ("BTN_TRAIL_TP", "BTN_SIG_HLBRK", "BTN_SIG_SMC", "BTN_ANTI_CHOP",
                     "BTN_KILLSW", "BTN_REENTRY", "BTN_SMART_RE"):
         assert req_btn in buttons, f"Missing UI button: {req_btn}"
     for b in sorted(buttons):
@@ -365,4 +365,4 @@ if __name__ == "__main__":
     check_experimental_features(source)
     check_ui_and_persistence_parity(source)
     check_format_and_session_math()
-    print(f"ALL EXP CHECKS PASSED ({len(source.splitlines())} lines verified in {os.path.basename(SRC)})")
+    print(f"ALL V1 CHECKS PASSED ({len(source.splitlines())} lines verified in {os.path.basename(SRC)})")

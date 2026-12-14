@@ -1,5 +1,5 @@
 //+------------------------------------------------------------------+
-//|                                   StopReverseAutoTrader.mq5      |
+//|                                   StopReverse_base.mq5           |
 //|                             Copyright 2026, Multi-Symbol Manager |
 //|                                  https://github.com/1jehuang/jcode|
 //+------------------------------------------------------------------+

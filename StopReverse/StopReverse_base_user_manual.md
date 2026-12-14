@@ -1,6 +1,6 @@
 # Panduan Pengguna Stop-Reverse Auto Trader (User Manual)
 
-Dokumen ini menjelaskan cara kerja **Stop-Reverse Auto Trader** (`StopReverseAutoTrader.mq5`) secara menyeluruh, mulai dari pemasangan pada MetaTrader 5, penyusunan aturan di dasbor interaktif, syarat sinyal dan filter tick real-time, alur Stop Order kebalikan dengan Martingale terbagi, pengelolaan Entri Sisa (*Runner*), pengaman posisi Break-Even, hingga notifikasi ke MT5 Mobile.
+Dokumen ini menjelaskan cara kerja **Stop-Reverse Base Trader** (`StopReverse_base.mq5`) secara menyeluruh, mulai dari pemasangan pada MetaTrader 5, penyusunan aturan di dasbor interaktif, syarat sinyal dan filter tick real-time, alur Stop Order kebalikan dengan Martingale terbagi, pengelolaan Entri Sisa (*Runner*), pengaman posisi Break-Even, hingga notifikasi ke MT5 Mobile.
 
 ---
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Self-check for StopReverseAutoTrader.mq5 (syntax, contracts & core trading logic).
+"""Self-check for StopReverse_base.mq5 (syntax, contracts & core trading logic).
 
 Run: python3 test_stopreverse.py
 """
@@ -8,7 +8,7 @@ import re
 import sys
 
 SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                   "StopReverseAutoTrader", "StopReverseAutoTrader.mq5")
+                   "StopReverse", "StopReverse_base.mq5")
 
 
 def strip_comments_and_strings(code: str) -> str:

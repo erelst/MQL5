@@ -1,12 +1,12 @@
 //+------------------------------------------------------------------+
-//|                                   StopReverseExp.mq5             |
+//|                                   StopReverse_v1.mq5             |
 //|                             Copyright 2026, Multi-Symbol Manager |
 //|                                  https://github.com/1jehuang/jcode|
 //+------------------------------------------------------------------+
 #property copyright "Copyright 2026, Multi-Symbol Manager"
 #property link      "https://github.com/1jehuang/jcode"
 #property version   "1.00"
-#property description "Experimental Stop-Reverse EA: Profit Re-Entry, 3x Cycle-Loss Session Pause, Hardcoded 20% DD Withdrawal Alert, Multirule Trail TP (2/3 BE + Stop->BE) & Realtime Monthly Report"
+#property description "Stop-Reverse v1 (Default M1): Unified Exp + ExpP | Per-Signal Max-Loss Session Pause, Full/Incremental SMC+POI + IDM Rules, Non-SMC EMA200 (Default Counter Trend), Spread-Synced Stop Orders & Realtime Monthly Report"
 
 #include <Trade\Trade.mqh>
 #include <Trade\PositionInfo.mqh>
@@ -32,8 +32,21 @@ enum ENUM_LOT_MODE
 
 enum ENUM_SIGNAL_MODE
 {
-   SIGNAL_MODE_ANY   = 0, // ANY (OR): ENG, HMR/SS, STOCH, N-BRK (tanpa HA)
-   SIGNAL_MODE_COMBO = 1  // COMBO (AND): ENG+STOCH+HA, HMR/SS+STOCH+HA, N-BRK+HA
+   SIGNAL_MODE_ANY   = 0, // ANY (OR): ENG, HMR/SS, STOCH, HL-BRK, SMC+POI (OHLC tanpa HA)
+   SIGNAL_MODE_COMBO = 1  // COMBO (AND + HA): ENG+S+HA, HMR+S+HA, HL-BRK+HA, SMC+HA
+};
+
+enum ENUM_NONSMC_EMA_MODE
+{
+   NONSMC_EMA_WITH_TREND    = 0, // Searah Tren EMA (>EMA BUY / <EMA SELL)
+   NONSMC_EMA_COUNTER_TREND = 1, // Counter Trend EMA (Default: <EMA BUY / >EMA SELL)
+   NONSMC_EMA_OFF           = 2  // Tanpa Filter EMA (Bebas)
+};
+
+enum ENUM_SMC_ENGINE_MODE
+{
+   SMC_ENGINE_FULL        = 0, // Full Scan per Bar Baru (Default, Non-Incremental)
+   SMC_ENGINE_INCREMENTAL = 1  // Incremental O(1) Cache
 };
 
 enum ENUM_SL_MODE
@@ -79,11 +92,17 @@ struct SRRule
    double                risk_reward_ratio; // Default 1.0 (1:1)
    string                tp_target_buy;
    string                tp_target_sell;
-   // Signal Selection
+   // Signal Selection — ANY (OR) Mode (OHLC biasa, tanpa HA)
    bool                  sig_engulfing;
    bool                  sig_hammer_ss;
-   bool                  sig_stoch_ha;
-   bool                  sig_n_breakout;    // Breakout Pola N (Bullish N / Inverted N)
+   bool                  sig_stoch_ha;      // ANY: Stochastic Murni
+   bool                  sig_hl_breakout;   // ANY: Break High/Low Terdekat (HL-BRK, filter EMA 200 + Compression)
+   bool                  sig_smc_poi;       // ANY: SMC+POI (Retracement POI + Breakout BOS/CHoCH)
+   // Signal Selection — COMBO (AND + HA) Mode (terpisah agar mudah di-toggle di Inputs & UI)
+   bool                  combo_sig_eng;     // COMBO: ENG + STOCH + HA
+   bool                  combo_sig_hmr;     // COMBO: HMR/SS + STOCH + HA
+   bool                  combo_sig_hlbrk;   // COMBO: HL-BRK + HA (Warna HA searah)
+   bool                  combo_sig_smc;     // COMBO: SMC+POI + HA
    ENUM_SIGNAL_MODE      signal_mode;
    // Stop-Reverse Martingale & Split Entry
    double                martingale_mult;   // Default 3.0 (3x last position risk)
@@ -143,9 +162,12 @@ struct SRRule
    datetime              max_loss_cooldown_until; // UTC timestamp when post-Max-Loss cooldown expires
    bool                  last_cycle_won;          // True after last cycle won at TP -> next cycle re-enters same dir
    ENUM_POSITION_TYPE    last_win_dir;            // Direction of last winning cycle for re-entry
-   int                   consecutive_cycle_losses;// Counts consecutive full cycles hitting Max Loss (3 -> session pause)
-   datetime              session_pause_until;     // UTC timestamp when 3x cycle-loss session pause expires
+   int                   consecutive_cycle_losses;// Counts consecutive full cycles hitting Max Loss (3 -> rule session pause)
+   datetime              session_pause_until;     // UTC timestamp when 3x cycle-loss rule session pause expires
    string                session_pause_label;     // Label: LDN / NY / ASIA / NEXTDAY
+   int                   sig_consec_losses[5];    // Per-signal consecutive losing cycles (0=SMC, 1=HL-BRK, 2=ENG, 3=HMR/SS, 4=STOCH)
+   datetime              sig_pause_until[5];      // Per-signal session pause expiry UTC (limited to that signal only)
+   string                sig_pause_label[5];      // Per-signal session pause label: LDN / NY / ASIA / NEXTDAY
    bool                  was_entry_blocked;
    datetime              bull_bound_entered_time;
    datetime              bear_bound_entered_time;
@@ -173,6 +195,7 @@ struct SRRule
    bool                  wave_pos_is_runner[16]; // True for 1/3 runner slot
    int                   wave_pos_cnt;
    bool                  wave_stop_placed;       // True once opposite pending stop order(s) placed for current wave
+   bool                  wave_loss_counted;      // True once current closed wave's loss has been counted (prevents double-count while waiting for Stop Order)
    ulong                 pending_stop_tickets[16];
    bool                  pending_stop_is_runner[16];
    int                   pending_stop_cnt;
@@ -223,6 +246,43 @@ struct StochHandleCache
    int             handle;
 };
 
+struct SSMCPoiZone
+{
+   double   top;
+   double   bottom;
+   bool     is_bull;
+   bool     is_mitigated;
+   datetime bar_time;
+   int      poi_kind;       // 1=OB, 2=FVG, 3=RBR, 4=DBD, 5=DBR, 6=RBD, 7=BB, 8=IFVG
+};
+
+struct SSMCStructureCache
+{
+   string          sym;
+   ENUM_TIMEFRAMES tf;
+   int             shift;
+   datetime        bar0_time;
+   datetime        last_closed_bar_time; // Incremental O(1) cursor: last bar already replayed into base state
+   double          idm_mult;
+   bool            idm_req_pivot;
+   bool            idm_no_inside;
+   bool            valid;
+   int             trend;          // 1 = Bullish, -1 = Bearish, 0 = None
+   double          bos_target;
+   double          choch_target;
+   double          leg_high;
+   double          leg_low;
+   datetime        ext_time;       // Timestamp of current leg extreme
+   datetime        leg_start_time; // Timestamp of current leg origin
+   double          atr_val;        // Running Wilder ATR(14)
+   bool            idm_valid;
+   bool            idm_taken;
+   double          idm_level;
+   datetime        idm_confirm_time; // Bar timestamp when active IDM was confirmed (sweep allowed strictly after)
+   int             zone_cnt;
+   SSMCPoiZone     zones[64];
+};
+
 struct SMonthlyReportStats
 {
    int      year;
@@ -244,26 +304,70 @@ struct SMonthlyReportStats
    int      dd20_alert_count;
 };
 
+struct STesterDiag
+{
+   long     anti_chop_blocks;
+   long     ema_pass;
+   long     ema_fail;
+   long     eng_hits;
+   long     hmr_hits;
+   long     stoch_hits;
+   long     hlbrk_hits;
+   long     smc_hits;
+   long     combo_ha_fails;
+   long     trigger_hits;
+   long     spread_blocks;
+   long     tick_pass;
+   long     tick_fail;
+   long     tick_low_ticks;
+   long     entries_opened;
+   long     entries_by_sig[6]; // 0=SMC, 1=HL-BRK, 2=ENG, 3=HMR/SS, 4=STOCH, 5=RE-ENTRY
+   long     entries_cont;
+   long     smart_reentry_reverts;
+   bool     warned_low_ticks;
+};
+
 //+------------------------------------------------------------------+
 //| INPUTS                                                           |
 //+------------------------------------------------------------------+
 input group "=== DEFAULT RULE & STRATEGY SETTINGS ==="
 input ENUM_TRADE_DIRECTION  InpTradeDirection   = TRADE_DIR_BOTH;    // Default Direction
-input ENUM_TIMEFRAMES       InpTimeframe        = PERIOD_M5;         // Default Timeframe
+input ENUM_TIMEFRAMES       InpTimeframe        = PERIOD_M1;         // Default Timeframe (1 Minute)
 input ENUM_SL_MODE          InpDefaultSLMode    = SL_MODE_ATR_PCT;   // Default Stop Loss Mode
 input double                InpDefaultSLVal     = 100.0;             // Default SL Value (100% ATR / Pips)
 input ENUM_TP_MODE          InpDefaultTPMode    = TP_MODE_RR;        // Default Take Profit Mode
 input double                InpRiskRewardRatio  = 1.0;               // Default RR Ratio (1:1)
 input int                   InpMaxOrders        = 0;                 // Default Max Cycles (0 = Unlimited)
 input int                   InpSlippage         = 10;                // Max Slippage (Points)
-input ulong                 InpMagicNumber      = 883401;            // Magic Number (Exp Isolated)
+input ulong                 InpMagicNumber      = 883402;            // Magic Number (StopReverse v1 Isolated)
 
 input group "=== SIGNALS & ATR SETTINGS ==="
-input bool                  InpDefaultSigEng    = true;              // Default Enable Engulfing Reversal
-input bool                  InpDefaultSigHmrSS  = true;              // Default Enable Hammer / Shooting Star
-input bool                  InpDefaultSigStochHA= true;              // Default Enable Stoch + Heikin Ashi
-input bool                  InpDefaultSigNBreak = true;              // Default Enable Breakout Pola N (N-BRK)
 input ENUM_SIGNAL_MODE      InpDefaultSigMode   = SIGNAL_MODE_COMBO; // Default Signal Mode (ANY / COMBO)
+// --- Sinyal Mode ANY (OR) — Hanya aktif jika Signal Mode = ANY (OHLC tanpa HA) ---
+input bool                  InpAnySigEng        = true;              // [ANY] Enable Engulfing Reversal (ENG)
+input bool                  InpAnySigHmrSS      = true;              // [ANY] Enable Hammer / Shooting Star (HMR/SS)
+input bool                  InpAnySigStoch      = true;              // [ANY] Enable Stochastic Murni (STOCH)
+input bool                  InpAnySigHLBreak    = true;              // [ANY] Enable Break High/Low Terdekat (HL-BRK)
+input bool                  InpAnySigSMC        = true;              // [ANY] Enable SMC+POI (Retrace POI + BOS/CHoCH)
+// --- Sinyal Mode COMBO (AND + HA) — Hanya aktif jika Signal Mode = COMBO ---
+input bool                  InpComboSigEng      = true;              // [COMBO] Enable ENG + STOCH + HA (ENG+S+HA)
+input bool                  InpComboSigHmrSS    = true;              // [COMBO] Enable HMR/SS + STOCH + HA (HMR+S+HA)
+input bool                  InpComboSigHLBreak  = true;              // [COMBO] Enable HL-BRK + HA (Warna HA Searah)
+input bool                  InpComboSigSMC      = true;              // [COMBO] Enable SMC+POI + HA (SMC+HA)
+// --- Filter Tren EMA untuk SELURUH Sinyal Non-SMC (ENG, HMR/SS, STOCH, HL-BRK — Tanpa SMC/Fibo) ---
+input ENUM_NONSMC_EMA_MODE  InpNonSMCEmaMode    = NONSMC_EMA_COUNTER_TREND; // [NON-SMC] Mode Filter EMA (Default Counter Trend / Searah / OFF)
+input int                   InpNonSMCEmaPeriod  = 200;               // [NON-SMC] Periode EMA Filter Tren (Default 200)
+// --- Parameter Break High/Low Terdekat (HL-BRK), SMC, ATR & Stochastic ---
+input int                   InpHLBreakSwingBars = 4;                 // HL-BRK: Jumlah Bar Kiri-Kanan Swing High/Low Terdekat
+input int                   InpHLBreakLookback  = 50;                // HL-BRK: Batas Lookback Cari High/Low Terdekat (Bar)
+input bool                  InpHLBreakUseComp   = true;              // HL-BRK: Aktifkan Filter Compression/Squeeze Sebelum Breakout
+input int                   InpHLBreakCompBars  = 4;                 // HL-BRK: Jumlah Bar Compression Sebelum Breakout (3-5)
+input double                InpHLBreakCompAtrMult = 0.70;            // HL-BRK: Max Rata-rata Range Compression (x ATR Rule TF)
+input ENUM_SMC_ENGINE_MODE  InpSMCEngineMode    = SMC_ENGINE_FULL;   // SMC: Mode Mesin Struktur (FULL = Default, INCREMENTAL)
+input double                InpSMCIdmAtrMult    = 0.50;              // SMC: Min Jarak IDM (x ATR Rule TF, 0.0 = Off)
+input bool                  InpSMCIdmRequirePivot = false;           // SMC: Wajib Candle IDM Menonjol Kiri & Kanan (Default OFF)
+input bool                  InpSMCIdmNoInsideBar  = false;           // SMC: Larang Inside Bar Sebagai Candle IDM (Default OFF)
+input int                   InpSMCHistoryBars   = 1500;              // SMC: Max Lookback Struktur (Bar)
 input int                   InpATRPeriod        = 14;                // ATR Period (Rule TF strictly, M1=M1)
 input double                InpBodyRatioMult    = 1.0;               // Min Engulfing Body Ratio vs Prev Bar
 input int                   InpStochLength      = 14;                // Stochastic Length
@@ -271,6 +375,7 @@ input int                   InpStochK           = 1;                 // Stochast
 input int                   InpStochD           = 3;                 // Stochastic %D Smoothing
 input double                InpStochOB          = 80.0;              // Stochastic Overbought
 input double                InpStochOS          = 20.0;              // Stochastic Oversold
+input int                   InpStochRecentBars  = 3;                 // COMBO ENG/HMR: Lookback Bar Stoch Pernah OB/OS (1-5)
 
 input group "=== STOP-REVERSE MARTINGALE & SPLIT ==="
 input ENUM_LOT_MODE         InpLotMode          = LOT_RISK_MONEY;    // Default Risk Mode (Money)
@@ -321,14 +426,14 @@ input double                InpTickSpeedMult    = 1.50;              // Min Tick
 input int                   InpTickMinBurst     = 5;                 // Min Ticks in Burst Window
 
 input group "=== ANTI-PINGPONG & SPREAD SAFETY ==="
-input double                InpMinSLSpreadMult  = 0.0;               // Min SL Distance vs Spread (0 = Off)
+input double                InpMinSLSpreadMult  = 2.0;               // Min SL Distance vs Spread (Default 2.0, 0 = Off)
 input double                InpMaxSpreadPips    = 0.0;               // Max Allowed Spread in Pips (0 = Off)
 input int                   InpMaxLossCooldownBars = 3;              // Post-Max-Loss Cooldown Bars (Rule TF, 0 = Off)
 input ENUM_TICK_FLOW_LOGIC  InpTickFlowLogic       = TICK_FLOW_ALL;  // Tick Flow Logic (ALL=AND, ANY=OR)
 input bool                  InpUseAntiChop      = true;              // Enable Anti-Chop Filter (ADX + ATR Ratio)
 input double                InpMinADX           = 20.0;              // Anti-Chop Min ADX(14) Threshold
 input double                InpMinATRRatio      = 0.85;              // Anti-Chop Min ATR(14)/ATR(50) Ratio
-input double                InpStopBufAtrPct    = 15.0;              // Stop-Order Trigger Buffer (% ATR outside SL, 0=Off)
+// Stop-Order Spread Sync is hardcoded (0% extra ATR buffer; exact Bid/Ask SL trigger + spread-synced SL)
 input double                InpMartPrimaryRRMult= 0.80;              // W1+ Primary Quick-Exit TP Multiplier (x RR)
 input bool                  InpEnableProfitReentry = true;           // Default Enable Profit Re-Entry (Same Dir on Win)
 input bool                  InpReentryUseTrend  = true;              // Smart Re-Entry Guard (ADX + EMA20 + <=2x ATR)
@@ -369,7 +474,7 @@ CPositionInfo        m_position;
 COrderInfo           m_order;
 CSymbolInfo          m_symbol_info;
 
-string               g_prefix = "SREX_";
+string               g_prefix = "SREXP_";
 bool                 g_master_power_enabled = true;
 
 // Hardcoded 20% Drawdown Withdrawal Alert State (independent of UI notif toggles!)
@@ -379,6 +484,8 @@ bool                 g_dd20_alert_sent           = false;
 // Realtime Monthly Report State (persisted across restarts)
 SMonthlyReportStats  g_monthly;
 datetime             g_last_report_write_time    = 0;
+bool                 g_is_tester                 = false;
+STesterDiag          g_tdiag;
 
 // Global Interactive Push Notification Checkboxes (Point 9, default all ON)
 bool                 g_notif_open = true;
@@ -388,7 +495,7 @@ bool                 g_notif_tp   = true;
 // Active Form State
 string                g_form_sym           = "";
 ENUM_TRADE_DIRECTION  g_form_direction     = TRADE_DIR_BOTH;
-ENUM_TIMEFRAMES       g_form_tf            = PERIOD_M5;
+ENUM_TIMEFRAMES       g_form_tf            = PERIOD_M1;
 ENUM_LOT_MODE         g_form_lot_mode      = LOT_RISK_PCT;
 double                g_form_lot_val       = 0.50;
 ENUM_SL_MODE          g_form_sl_mode       = SL_MODE_ATR_PCT;
@@ -402,8 +509,13 @@ string                g_form_tp_tgt_s      = "";
 bool                  g_form_sig_eng       = true;
 bool                  g_form_sig_hmr       = true;
 bool                  g_form_sig_stoch     = true;
-bool                  g_form_sig_nbrk      = true;
-ENUM_SIGNAL_MODE      g_form_sig_mode      = SIGNAL_MODE_ANY;
+bool                  g_form_sig_hlbrk     = true;
+bool                  g_form_sig_smc       = true;
+bool                  g_form_combo_eng     = true;
+bool                  g_form_combo_hmr     = true;
+bool                  g_form_combo_hlbrk   = true;
+bool                  g_form_combo_smc     = true;
+ENUM_SIGNAL_MODE      g_form_sig_mode      = SIGNAL_MODE_COMBO;
 double                g_form_mart_mult     = 3.0;
 int                   g_form_entry_split   = 2;
 bool                  g_form_runner_no_tp  = true;
@@ -432,7 +544,7 @@ double                g_form_tick_imb      = 1.30;
 double                g_form_tick_vol      = 1.50;
 double                g_form_tick_spd      = 1.50;
 int                   g_form_tick_burst    = 5;
-double                g_form_min_sl_spd    = 3.0;
+double                g_form_min_sl_spd    = 2.0;
 double                g_form_max_spd_pips  = 0.0;
 int                   g_form_ml_cd_bars    = 3;
 int                   g_form_tf_logic      = TICK_FLOW_ALL;
@@ -440,7 +552,7 @@ int                   g_form_cyc_loss_lim  = 3;
 bool                  g_form_anti_chop     = true;
 double                g_form_min_adx       = 20.0;
 double                g_form_min_atr_rat   = 0.85;
-double                g_form_stop_buf_pct  = 15.0;
+double                g_form_stop_buf_pct  = 0.0;
 double                g_form_mart_tp_mult  = 0.80;
 bool                  g_form_profit_reentry= true;
 bool                  g_form_reentry_smart = true;
@@ -458,6 +570,8 @@ SBETracking           g_be_list[];
 StochHandleCache      g_stoch_cache[];
 StochHandleCache      g_adx_cache[];
 StochHandleCache      g_ema_cache[];
+StochHandleCache      g_nonsmc_ema_cache[];
+SSMCStructureCache    g_smc_cache[];
 string                g_book_subs[];
 ulong                 g_processed_deals[128];
 int                   g_processed_deal_head = 0;
@@ -740,9 +854,7 @@ void EnsureMonthlyRollover()
    if(g_monthly.year != dt.year || g_monthly.month != dt.mon || g_monthly.start_balance <= 0.0)
    {
       ResetMonthlyStats(dt.year, dt.mon);
-      for(int i = 0; i < ArraySize(g_rules); i++)
-      g_rules[i].rule_id = i + 1;
-   SaveStateToFile();
+      SyncRuleIdsAndSave();
       WriteMonthlyReportTxt(true);
    }
 }
@@ -777,9 +889,7 @@ void RecordCycleOutcome(const int r, const bool won, const int won_wave)
       if(g_monthly.cur_cyc_loss_streak > g_monthly.max_cyc_loss_streak)
          g_monthly.max_cyc_loss_streak = g_monthly.cur_cyc_loss_streak;
    }
-   for(int i = 0; i < ArraySize(g_rules); i++)
-      g_rules[i].rule_id = i + 1;
-   SaveStateToFile();
+   SyncRuleIdsAndSave();
    WriteMonthlyReportTxt(true);
 }
 
@@ -839,9 +949,7 @@ void CheckHardcodedDrawdownAlert()
       Print(msg);
       Alert(msg);
       SendNotification(msg);
-      for(int i = 0; i < ArraySize(g_rules); i++)
-      g_rules[i].rule_id = i + 1;
-   SaveStateToFile();
+      SyncRuleIdsAndSave();
       WriteMonthlyReportTxt(true);
       return;
    }
@@ -853,7 +961,7 @@ void CheckHardcodedDrawdownAlert()
 // REALTIME MONTHLY BACKTEST-STYLE REPORT (.TXT) SEPARATED BY YEAR & MONTH ONLY
 string GetMonthlyReportFileName()
 {
-   return StringFormat("SREX_Report_%04d-%02d.txt", g_monthly.year, g_monthly.month);
+   return StringFormat("SREXP_Report_%04d-%02d.txt", g_monthly.year, g_monthly.month);
 }
 
 void WriteMonthlyReportTxt(const bool force = false)
@@ -887,16 +995,62 @@ void WriteMonthlyReportTxt(const bool force = false)
    double sym_net[32];
    int    sym_cnt = 0;
 
-   if(HistorySelect(month_start, now_t))
+   // Select 45 days prior to month_start so opening deals (DEAL_ENTRY_IN) of positions carried into this month are also captured.
+   // Fixes brokers that set DEAL_MAGIC = 0 and overwrite DEAL_COMMENT ("[tp ...]"/"[sl ...]") on server-triggered closing deals!
+   datetime scan_from = (month_start > 45 * 86400) ? (month_start - 45 * 86400) : 0;
+   if(HistorySelect(scan_from, now_t))
    {
       int deals = HistoryDealsTotal();
+      ulong  ea_pos_ids[];
+      string ea_pos_cmts[];
+      int    ea_pos_cnt = 0;
+
+      // Pass 1: Collect all position IDs opened by this EA (DEAL_ENTRY_IN always carries our Magic & original Comment)
       for(int d = 0; d < deals; d++)
       {
          ulong dtkt = HistoryDealGetTicket(d);
          if(dtkt == 0) continue;
+         long entry = HistoryDealGetInteger(dtkt, DEAL_ENTRY);
+         if(entry != DEAL_ENTRY_IN && entry != DEAL_ENTRY_INOUT) continue;
          if((ulong)HistoryDealGetInteger(dtkt, DEAL_MAGIC) != InpMagicNumber) continue;
+         ulong pid = (ulong)HistoryDealGetInteger(dtkt, DEAL_POSITION_ID);
+         if(pid == 0) continue;
+         int sz = ea_pos_cnt;
+         ArrayResize(ea_pos_ids,  sz + 1, 256);
+         ArrayResize(ea_pos_cmts, sz + 1, 256);
+         ea_pos_ids[sz]  = pid;
+         ea_pos_cmts[sz] = HistoryDealGetString(dtkt, DEAL_COMMENT);
+         ea_pos_cnt++;
+      }
+
+      // Pass 2: Evaluate all closing deals inside the current month belonging to this EA
+      for(int d = 0; d < deals; d++)
+      {
+         ulong dtkt = HistoryDealGetTicket(d);
+         if(dtkt == 0) continue;
+         datetime dtime = (datetime)HistoryDealGetInteger(dtkt, DEAL_TIME);
+         if(dtime < month_start) continue;
          long entry = HistoryDealGetInteger(dtkt, DEAL_ENTRY);
          if(entry != DEAL_ENTRY_OUT && entry != DEAL_ENTRY_OUT_BY) continue;
+
+         ulong dmagic = (ulong)HistoryDealGetInteger(dtkt, DEAL_MAGIC);
+         ulong dpos   = (ulong)HistoryDealGetInteger(dtkt, DEAL_POSITION_ID);
+         string dcmt  = HistoryDealGetString(dtkt, DEAL_COMMENT);
+
+         bool belongs_to_ea = (dmagic == InpMagicNumber);
+         if(dpos > 0)
+         {
+            for(int p = ea_pos_cnt - 1; p >= 0; p--)
+            {
+               if(ea_pos_ids[p] == dpos)
+               {
+                  belongs_to_ea = true;
+                  if(ea_pos_cmts[p] != "") dcmt = ea_pos_cmts[p];
+                  break;
+               }
+            }
+         }
+         if(!belongs_to_ea) continue;
 
          double prof = HistoryDealGetDouble(dtkt, DEAL_PROFIT);
          double swp  = HistoryDealGetDouble(dtkt, DEAL_SWAP);
@@ -904,7 +1058,6 @@ void WriteMonthlyReportTxt(const bool force = false)
          double net  = prof + swp + com;
          long   dtype= HistoryDealGetInteger(dtkt, DEAL_TYPE); // Closing deal: SELL closes LONG, BUY closes SHORT
          string dsym = HistoryDealGetString(dtkt, DEAL_SYMBOL);
-         string dcmt = HistoryDealGetString(dtkt, DEAL_COMMENT);
          string dtf_str = TimeframeToShortStr(_Period);
          int dr = -1, dw = -1; bool drn = false;
          if(ParseSRComment(dcmt, dr, dw, drn) && dr >= 0 && dr < ArraySize(g_rules))
@@ -994,7 +1147,7 @@ void WriteMonthlyReportTxt(const bool force = false)
    if(h == INVALID_HANDLE) return;
 
    FileWriteString(h, "======================================================================\r\n");
-   FileWriteString(h, StringFormat("  STOP-REVERSE EXP — REALTIME MONTHLY REPORT (%04d-%02d)\r\n", g_monthly.year, g_monthly.month));
+   FileWriteString(h, StringFormat("  STOP-REVERSE V1 — REALTIME MONTHLY REPORT (%04d-%02d)\r\n", g_monthly.year, g_monthly.month));
    FileWriteString(h, "======================================================================\r\n");
    FileWriteString(h, StringFormat("Account       : %I64d (%s) | Magic: %I64u\r\n", AccountInfoInteger(ACCOUNT_LOGIN), cur, InpMagicNumber));
    FileWriteString(h, StringFormat("Chart Context : %s (%s)\r\n", _Symbol, TimeframeToShortStr(_Period)));
@@ -1348,6 +1501,7 @@ int GetCachedIndicator(StochHandleCache &cache[], const string sym, const ENUM_T
    if(kind == 0)      h = iStochastic(sym, tf, InpStochLength, InpStochD, InpStochK, MODE_SMA, STO_LOWHIGH);
    else if(kind == 1) h = iADX(sym, tf, 14);
    else if(kind == 2) h = iMA(sym, tf, 20, 0, MODE_EMA, PRICE_CLOSE);
+   else if(kind == 3) h = iMA(sym, tf, MathMax(2, InpNonSMCEmaPeriod), 0, MODE_EMA, PRICE_CLOSE);
 
    if(h != INVALID_HANDLE)
    {
@@ -1359,9 +1513,10 @@ int GetCachedIndicator(StochHandleCache &cache[], const string sym, const ENUM_T
    return h;
 }
 
-int GetStochHandle(const string sym, const ENUM_TIMEFRAMES tf) { return GetCachedIndicator(g_stoch_cache, sym, tf, 0); }
-int GetAdxHandle(const string sym, const ENUM_TIMEFRAMES tf)   { return GetCachedIndicator(g_adx_cache,   sym, tf, 1); }
-int GetEmaHandle(const string sym, const ENUM_TIMEFRAMES tf)   { return GetCachedIndicator(g_ema_cache,   sym, tf, 2); }
+int GetStochHandle(const string sym, const ENUM_TIMEFRAMES tf)     { return GetCachedIndicator(g_stoch_cache,     sym, tf, 0); }
+int GetAdxHandle(const string sym, const ENUM_TIMEFRAMES tf)       { return GetCachedIndicator(g_adx_cache,       sym, tf, 1); }
+int GetEmaHandle(const string sym, const ENUM_TIMEFRAMES tf)       { return GetCachedIndicator(g_ema_cache,       sym, tf, 2); }
+int GetNonSMCEmaHandle(const string sym, const ENUM_TIMEFRAMES tf) { return GetCachedIndicator(g_nonsmc_ema_cache, sym, tf, 3); }
 
 void ReleaseHandleArray(StochHandleCache &cache[])
 {
@@ -1376,6 +1531,7 @@ void ReleaseStochCache()
    ReleaseHandleArray(g_stoch_cache);
    ReleaseHandleArray(g_adx_cache);
    ReleaseHandleArray(g_ema_cache);
+   ReleaseHandleArray(g_nonsmc_ema_cache);
 }
 
 double GetAdxValue(const string sym, const ENUM_TIMEFRAMES tf, const int shift = 0)
@@ -1396,6 +1552,15 @@ double GetEma20Value(const string sym, const ENUM_TIMEFRAMES tf, const int shift
    return buf[0];
 }
 
+double GetNonSMCEmaValue(const string sym, const ENUM_TIMEFRAMES tf, const int shift = 0)
+{
+   int h = GetNonSMCEmaHandle(sym, tf);
+   if(h == INVALID_HANDLE || BarsCalculated(h) < (shift + 2)) return 0.0;
+   double buf[];
+   if(CopyBuffer(h, 0, shift, 1, buf) < 1) return 0.0;
+   return buf[0];
+}
+
 // Anti-Chop Filter (blocks NEW cycle opening ONLY if BOTH ADX < MinADX AND ATR(14) < MinRatio * ATR(50))
 bool IsDeadChopRegime(const string sym, const ENUM_TIMEFRAMES tf, const double min_adx, const double min_atr_ratio)
 {
@@ -1407,14 +1572,22 @@ bool IsDeadChopRegime(const string sym, const ENUM_TIMEFRAMES tf, const double m
    return (adx < min_adx && atr14 < (atr50 * min_atr_ratio));
 }
 
+int GetM1StochLookbackBars(const ENUM_TIMEFRAMES tf)
+{
+   int tf_mins = TimeframeToMinutes(tf);
+   return MathMax(6, MathMin(60, tf_mins * 2 + 2));
+}
+
 bool IsStochReady(const string sym, const ENUM_TIMEFRAMES tf, const int shift)
 {
+   int need_tf = shift + MathMax(3, MathMin(5, InpStochRecentBars) + 2);
    int h = GetStochHandle(sym, tf);
-   if(h == INVALID_HANDLE || BarsCalculated(h) < (shift + 3)) return false;
+   if(h == INVALID_HANDLE || BarsCalculated(h) < need_tf) return false;
    if(tf >= PERIOD_M5)
    {
+      int need_m1 = GetM1StochLookbackBars(tf) + 2;
       int h1 = GetStochHandle(sym, PERIOD_M1);
-      if(h1 == INVALID_HANDLE || BarsCalculated(h1) < (shift + 3)) return false;
+      if(h1 == INVALID_HANDLE || BarsCalculated(h1) < need_m1) return false;
    }
    return true;
 }
@@ -1424,8 +1597,8 @@ void PrewarmStochAndBooks()
    for(int r = 0; r < ArraySize(g_rules); r++)
    {
       string sym = g_rules[r].symbol;
-      bool needs_stoch = g_rules[r].sig_stoch_ha ||
-                         (g_rules[r].signal_mode == SIGNAL_MODE_COMBO && (g_rules[r].sig_engulfing || g_rules[r].sig_hammer_ss));
+      bool needs_stoch = (g_rules[r].signal_mode == SIGNAL_MODE_ANY && (g_rules[r].sig_stoch_ha || g_rules[r].sig_smc_poi)) ||
+                         (g_rules[r].signal_mode == SIGNAL_MODE_COMBO && (g_rules[r].combo_sig_eng || g_rules[r].combo_sig_hmr || g_rules[r].combo_sig_smc));
       if(needs_stoch)
       {
          GetStochHandle(sym, g_rules[r].timeframe);
@@ -1434,6 +1607,10 @@ void PrewarmStochAndBooks()
       }
       if(g_rules[r].use_anti_chop) GetAdxHandle(sym, g_rules[r].timeframe);
       GetEmaHandle(sym, g_rules[r].timeframe);
+      bool has_nonsmc = (g_rules[r].signal_mode == SIGNAL_MODE_ANY && (g_rules[r].sig_engulfing || g_rules[r].sig_hammer_ss || g_rules[r].sig_stoch_ha || g_rules[r].sig_hl_breakout)) ||
+                        (g_rules[r].signal_mode == SIGNAL_MODE_COMBO && (g_rules[r].combo_sig_eng || g_rules[r].combo_sig_hmr || g_rules[r].combo_sig_hlbrk));
+      if(InpNonSMCEmaMode != NONSMC_EMA_OFF && has_nonsmc)
+         GetNonSMCEmaHandle(sym, g_rules[r].timeframe);
       if(g_rules[r].enable_tick_filter)
       {
          bool exists = false;
@@ -1456,14 +1633,20 @@ void ReleaseMarketBooks()
    ArrayResize(g_book_subs, 0);
 }
 
-// Pure Stochastic Reversal Check (M5+ still requires M1 OB/OS in last 3 bars)
-bool CheckStochOnly(const string sym, const ENUM_TIMEFRAMES tf, const int shift, const bool check_buy)
+// Stochastic Reversal Check (OHLC biasa)
+// allow_recent_obos = false -> Sinyal STOCH mandiri (ANY): %K wajib masih di <OS / >OB saat bar sinyal & berbelok
+// allow_recent_obos = true  -> COMBO ENG+S+HA / HMR+S+HA & POI SMC: cukup %K pernah di <OS / >OB dlm 1..InpStochRecentBars bar terakhir + berbelok searah
+// Untuk TF >= M5, jendela pengecekan M1 OB/OS diskalakan proporsional terhadap TF rule (min 2 candle TF rule)
+bool CheckStochOnly(const string sym, const ENUM_TIMEFRAMES tf, const int shift, const bool check_buy,
+                    const bool allow_recent_obos = false)
 {
+   int recent_n = allow_recent_obos ? MathMax(1, MathMin(5, InpStochRecentBars)) : 0;
+   int need_cnt = shift + MathMax(3, recent_n + 2);
    int stoch_handle = GetStochHandle(sym, tf);
-   if(stoch_handle == INVALID_HANDLE || BarsCalculated(stoch_handle) < (shift + 3)) return false;
+   if(stoch_handle == INVALID_HANDLE || BarsCalculated(stoch_handle) < need_cnt) return false;
 
    double k_val[];
-   if(CopyBuffer(stoch_handle, 0, 0, shift + 3, k_val) < (shift + 3)) return false;
+   if(CopyBuffer(stoch_handle, 0, 0, need_cnt, k_val) < need_cnt) return false;
    ArraySetAsSeries(k_val, true);
 
    double cur_k   = k_val[shift];
@@ -1473,37 +1656,97 @@ bool CheckStochOnly(const string sym, const ENUM_TIMEFRAMES tf, const int shift,
    if(check_buy)
    {
       bool stoch_turn = (tf == PERIOD_M1) ? (cur_k > prev_k || cur_k > prev2_k) : (cur_k > prev_k);
-      if(!(cur_k < InpStochOS && stoch_turn)) return false;
+      if(!stoch_turn) return false;
+
+      bool os_hit = false;
+      for(int k = 0; k <= recent_n; k++)
+      {
+         if(k_val[shift + k] < InpStochOS) { os_hit = true; break; }
+      }
+      if(!os_hit) return false;
 
       if(tf >= PERIOD_M5)
       {
+         int m1_bars = GetM1StochLookbackBars(tf);
          int m1_h = GetStochHandle(sym, PERIOD_M1);
-         if(m1_h == INVALID_HANDLE || BarsCalculated(m1_h) < (shift + 3)) return false;
+         if(m1_h == INVALID_HANDLE || BarsCalculated(m1_h) < (m1_bars + 2)) return false;
          double m1_k[];
-         if(CopyBuffer(m1_h, 0, 0, shift + 3, m1_k) < (shift + 3)) return false;
+         if(CopyBuffer(m1_h, 0, 0, m1_bars, m1_k) < m1_bars) return false;
          ArraySetAsSeries(m1_k, true);
-         if(!(m1_k[shift] < InpStochOS || m1_k[shift + 1] < InpStochOS || m1_k[shift + 2] < InpStochOS))
-            return false;
+         int m1_start = (shift > 0) ? 1 : 0;
+         bool m1_os = false;
+         for(int m = m1_start; m < m1_bars; m++)
+            if(m1_k[m] < InpStochOS) { m1_os = true; break; }
+         if(!m1_os) return false;
       }
       return true;
    }
    else
    {
       bool stoch_turn = (tf == PERIOD_M1) ? (cur_k < prev_k || cur_k < prev2_k) : (cur_k < prev_k);
-      if(!(cur_k > InpStochOB && stoch_turn)) return false;
+      if(!stoch_turn) return false;
+
+      bool ob_hit = false;
+      for(int k = 0; k <= recent_n; k++)
+      {
+         if(k_val[shift + k] > InpStochOB) { ob_hit = true; break; }
+      }
+      if(!ob_hit) return false;
 
       if(tf >= PERIOD_M5)
       {
+         int m1_bars = GetM1StochLookbackBars(tf);
          int m1_h = GetStochHandle(sym, PERIOD_M1);
-         if(m1_h == INVALID_HANDLE || BarsCalculated(m1_h) < (shift + 3)) return false;
+         if(m1_h == INVALID_HANDLE || BarsCalculated(m1_h) < (m1_bars + 2)) return false;
          double m1_k[];
-         if(CopyBuffer(m1_h, 0, 0, shift + 3, m1_k) < (shift + 3)) return false;
+         if(CopyBuffer(m1_h, 0, 0, m1_bars, m1_k) < m1_bars) return false;
          ArraySetAsSeries(m1_k, true);
-         if(!(m1_k[shift] > InpStochOB || m1_k[shift + 1] > InpStochOB || m1_k[shift + 2] > InpStochOB))
-            return false;
+         int m1_start = (shift > 0) ? 1 : 0;
+         bool m1_ob = false;
+         for(int m = m1_start; m < m1_bars; m++)
+            if(m1_k[m] > InpStochOB) { m1_ob = true; break; }
+         if(!m1_ob) return false;
       }
       return true;
    }
+}
+
+//+------------------------------------------------------------------+
+//| FILTER TREN EMA TERPADU UNTUK SELURUH SINYAL NON-SMC (DEF 200)   |
+//| Berlaku untuk: ENG, HMR/SS, STOCH, & HL-BRK (mode ANY & COMBO)   |
+//| 100% independen tanpa membaca struktur/Fibo SMC                  |
+//| - NONSMC_EMA_WITH_TREND           : Close > EMA BUY / < EMA SELL |
+//| - NONSMC_EMA_COUNTER_TREND (def)  : Close < EMA BUY / > EMA SELL |
+//| - NONSMC_EMA_OFF                  : Bebas tanpa filter EMA       |
+//+------------------------------------------------------------------+
+bool CheckNonSMCEmaFilter(const string sym, const ENUM_TIMEFRAMES tf, const int shift, const bool is_buy)
+{
+   if(InpNonSMCEmaMode == NONSMC_EMA_OFF || InpNonSMCEmaPeriod < 2) return true;
+
+   double ema_val = GetNonSMCEmaValue(sym, tf, shift);
+   if(ema_val <= 0.0)
+   {
+      if(g_is_tester) g_tdiag.ema_fail++;
+      return false;
+   }
+
+   MqlRates eval_bar[];
+   ArraySetAsSeries(eval_bar, true);
+   if(CopyRates(sym, tf, shift, 1, eval_bar) < 1) return false;
+
+   double c = eval_bar[0].close;
+   bool ok = false;
+   if(InpNonSMCEmaMode == NONSMC_EMA_WITH_TREND)
+      ok = is_buy ? (c > ema_val) : (c < ema_val);
+   else
+      ok = is_buy ? (c < ema_val) : (c > ema_val);
+
+   if(g_is_tester)
+   {
+      if(ok) g_tdiag.ema_pass++;
+      else   g_tdiag.ema_fail++;
+   }
+   return ok;
 }
 
 //+------------------------------------------------------------------+
@@ -1553,72 +1796,1148 @@ bool CheckHeikinAshi(const string sym, const ENUM_TIMEFRAMES tf, const int shift
 }
 
 //+------------------------------------------------------------------+
-//| SIGNAL #4: BREAKOUT POLA N (BULLISH N / INVERTED N)              |
-//| BUY : Impuls Bull -> 1..3 Pullback Bear (HL > L0, 20-80%) -> Brk |
-//| SELL: Impuls Bear -> 1..3 Pullback Bull (LH < H0, 20-80%) -> Brk |
+//| SIGNAL #4: BREAK HIGH / LOW TERDEKAT (HL-BRK — OHLC BIASA)       |
+//| - Filter arah tren mengikuti CheckNonSMCEmaFilter (default EMA200)|
+//| - TANPA struktur SMC, TANPA IDM/POI, & TANPA filter Fibonacci    |
+//| - Opsi Filter Compression/Squeeze sebelum breakout (default ON)  |
+//| - Swing utuh ketat terhadap wick (High/Low, default 4 bar k-k)   |
+//| - Evaluasi candle pemicu tetap mengikuti shift Delay Mode rule   |
 //+------------------------------------------------------------------+
-bool IsNPatternBreakout(const string sym, const ENUM_TIMEFRAMES tf, const int shift, const bool check_buy)
+bool IsNearestHighLowBreakout(const string sym, const ENUM_TIMEFRAMES tf, const int shift, const bool check_buy)
 {
+   int sw_k     = MathMax(1, MathMin(10, InpHLBreakSwingBars));
+   int lookback = MathMax(sw_k * 2 + 5, MathMin(300, InpHLBreakLookback));
+   int comp_n   = MathMax(2, MathMin(20, InpHLBreakCompBars));
+   int atr_p    = MathMax(5, InpATRPeriod);
+   int need_cnt = MathMax(lookback + sw_k + 3, MathMax(comp_n, atr_p) + 3);
+
    MqlRates rates[];
    ArraySetAsSeries(rates, true);
-   // Need shift + up to 6 bars back (breakout[0] + 1..3 pullback + 1..2 impulse)
-   if(CopyRates(sym, tf, shift, 7, rates) < 7) return false;
+   int copied = CopyRates(sym, tf, shift, need_cnt, rates);
+   if(copied < (sw_k * 2 + 3)) return false;
 
-   double brk_o = rates[0].open, brk_c = rates[0].close, brk_h = rates[0].high, brk_l = rates[0].low;
+   // 1. Arah candle breakout (tanpa pembatasan kualitas wick/body, mengikuti shift Delay Mode)
+   double brk_o = rates[0].open;
+   double brk_c = rates[0].close;
    if(check_buy  && brk_c <= brk_o) return false;
    if(!check_buy && brk_c >= brk_o) return false;
 
-   for(int pb = 1; pb <= 3; pb++)
+   // 2. Filter Compression / Squeeze pada N candle tepat sebelum breakout
+   if(InpHLBreakUseComp && InpHLBreakCompAtrMult > 0.0)
    {
-      // Verify all pullback candles 1..pb are counter-trend
-      bool pb_ok = true;
-      double pb_low = rates[1].low, pb_high = rates[1].high;
-      for(int k = 1; k <= pb; k++)
+      if(copied < (MathMax(comp_n, atr_p) + 2)) return false;
+
+      double sum_comp_rng = 0.0;
+      for(int c = 1; c <= comp_n; c++)
+         sum_comp_rng += (rates[c].high - rates[c].low);
+      double avg_comp_rng = sum_comp_rng / (double)comp_n;
+
+      // Hitung ATR(14) dari bar tertutup tepat sebelum breakout agar tidak terdistorsi candle breakout
+      double tr_sum = 0.0;
+      for(int a = 1; a <= atr_p; a++)
       {
-         bool is_pb_bar = check_buy ? (rates[k].close < rates[k].open) : (rates[k].close > rates[k].open);
-         if(!is_pb_bar) { pb_ok = false; break; }
-         if(rates[k].low  < pb_low)  pb_low  = rates[k].low;
-         if(rates[k].high > pb_high) pb_high = rates[k].high;
+         double h_l  = rates[a].high - rates[a].low;
+         double h_pc = MathAbs(rates[a].high - rates[a + 1].close);
+         double l_pc = MathAbs(rates[a].low  - rates[a + 1].close);
+         tr_sum += MathMax(h_l, MathMax(h_pc, l_pc));
       }
-      if(!pb_ok) continue;
+      double atr_ref = tr_sum / (double)atr_p;
+      if(atr_ref <= 0.0 || avg_comp_rng > (atr_ref * InpHLBreakCompAtrMult))
+         return false;
+   }
 
-      // Verify impulse leg immediately before pullback (pb+1, optionally extending to pb+2 if same color)
-      int imp1 = pb + 1;
-      bool imp1_ok = check_buy ? (rates[imp1].close > rates[imp1].open) : (rates[imp1].close < rates[imp1].open);
-      if(!imp1_ok) continue;
-
-      double imp_high = rates[imp1].high;
-      double imp_low  = rates[imp1].low;
-      int imp2 = pb + 2;
-      bool imp2_same = check_buy ? (rates[imp2].close > rates[imp2].open) : (rates[imp2].close < rates[imp2].open);
-      if(imp2_same)
-      {
-         if(rates[imp2].high > imp_high) imp_high = rates[imp2].high;
-         if(rates[imp2].low  < imp_low)  imp_low  = rates[imp2].low;
-      }
-
-      double imp_range = imp_high - imp_low;
-      if(imp_range <= 0.0) continue;
-
+   // 4. Cari Swing High / Low terdekat yang masih 100% utuh (belum tersapu wick High/Low)
+   int max_i = MathMin(copied - sw_k - 1, lookback);
+   for(int i = 1 + sw_k; i <= max_i; i++)
+   {
       if(check_buy)
       {
-         // Higher Low (pb_low > imp_low), pullback 20%..80%, breakout close > imp_high, low > imp_low
-         if(pb_low <= imp_low) continue;
-         if(pb_high > imp_high) continue;
-         double retrace = (imp_high - pb_low) / imp_range;
-         if(retrace < 0.20 || retrace > 0.80) continue;
-         if(brk_c > imp_high && brk_l > imp_low) return true;
+         bool is_sh = true;
+         for(int k = 1; k <= sw_k; k++)
+            if(rates[i].high < rates[i - k].high || rates[i].high < rates[i + k].high) { is_sh = false; break; }
+         if(!is_sh) continue;
+
+         double sw_hi = rates[i].high;
+         // Keutuhan ketat terhadap wick: jika bar 1..i-1 pernah menyapu High > sw_hi, swing dianggap basi
+         bool intact = true;
+         for(int m = 1; m < i; m++)
+            if(rates[m].high > sw_hi) { intact = false; break; }
+         if(!intact) continue;
+
+         // Fresh breakout: bar evaluasi menutup di atas Swing High utuh terdekat
+         return (brk_c > sw_hi);
       }
       else
       {
-         // Lower High (pb_high < imp_high), pullback 20%..80%, breakout close < imp_low, high < imp_high
-         if(pb_high >= imp_high) continue;
-         if(pb_low < imp_low) continue;
-         double retrace = (pb_high - imp_low) / imp_range;
-         if(retrace < 0.20 || retrace > 0.80) continue;
-         if(brk_c < imp_low && brk_h < imp_high) return true;
+         bool is_sl = true;
+         for(int k = 1; k <= sw_k; k++)
+            if(rates[i].low > rates[i - k].low || rates[i].low > rates[i + k].low) { is_sl = false; break; }
+         if(!is_sl) continue;
+
+         double sw_lo = rates[i].low;
+         // Keutuhan ketat terhadap wick: jika bar 1..i-1 pernah menyapu Low < sw_lo, swing dianggap basi
+         bool intact = true;
+         for(int m = 1; m < i; m++)
+            if(rates[m].low < sw_lo) { intact = false; break; }
+         if(!intact) continue;
+
+         // Fresh breakout: bar evaluasi menutup di bawah Swing Low utuh terdekat
+         return (brk_c < sw_lo);
       }
    }
+   return false;
+}
+
+//+------------------------------------------------------------------+
+//| SIGNAL #5: SMC + POI ENGINE (OHLC BIASA + INCREMENTAL O(1) CACHE)|
+//| - Seed Historis 1x di awal, lalu update inkremental O(1) per bar |
+//| - IDM: Pullback >= 2 bar + jarak >= InpSMCIdmAtrMult * ATR       |
+//|   (0.0 = Off) + opsi terpisah InpSMCIdmRequirePivot (default OFF)|
+//|   & InpSMCIdmNoInsideBar (default OFF), pencarian mundur & maju  |
+//|   (terambil sah via wick sweep maupun Equal High/Low)            |
+//| - BOS & CHoCH: Wajib Body Break; wick sweep menggeser target     |
+//| - 8 Zona POI S&D: OB, FVG, RBR, DBD, DBR, RBD, BB, IFVG          |
+//| - Jalur 1 (Breakout BOS/CHoCH): Tanpa filter 50% Fibo            |
+//| - Jalur 2 (Retracement POI): Searah tren + 50% Fibo (Discount /  |
+//|   Premium) + zona POI fresh + konfirmasi ENG / HMR-SS / STOCH    |
+//| - Evaluasi bar pemicu mengikuti shift Delay Mode EA              |
+//+------------------------------------------------------------------+
+string SMCPoiKindToStr(const int kind)
+{
+   if(kind == 1) return "OB";
+   if(kind == 2) return "FVG";
+   if(kind == 3) return "RBR";
+   if(kind == 4) return "DBD";
+   if(kind == 5) return "DBR";
+   if(kind == 6) return "RBD";
+   if(kind == 7) return "BB";
+   if(kind == 8) return "IFVG";
+   return "POI";
+}
+
+bool IsInsideBarAt(const MqlRates &rates[], const int idx)
+{
+   if(idx < 1 || idx >= ArraySize(rates)) return false;
+   return (rates[idx].high <= rates[idx - 1].high && rates[idx].low >= rates[idx - 1].low);
+}
+
+int FindNearestNonInsideLeft(const MqlRates &rates[], const int p, const int min_idx)
+{
+   for(int k = p - 1; k >= min_idx; k--)
+      if(!IsInsideBarAt(rates, k)) return k;
+   return -1;
+}
+
+int FindNearestNonInsideRight(const MqlRates &rates[], const int p, const int max_idx)
+{
+   int lim = MathMin(max_idx, ArraySize(rates) - 1);
+   for(int k = p + 1; k <= lim; k++)
+      if(!IsInsideBarAt(rates, k)) return k;
+   return -1;
+}
+
+// Validasi Kandidat Candle IDM sesuai saklar aktif:
+// - no_inside = true  -> tolak inside bar (dan pembanding kiri-kanan ikut melewati inside bar jika req_pivot aktif)
+// - req_pivot = true  -> wajib menonjol lebih rendah/tinggi dari candle kiri & kanannya
+// - min_dist > 0.0    -> jarak dari leg_ext_price minimal >= min_dist (0.0 = filter ATR mati)
+bool IsValidIDMCandidate(const MqlRates &rates[], const int p, const int min_left_idx, const int max_right_idx,
+                         const int trend_dir, const double leg_ext_price, const double min_dist,
+                         const bool req_pivot, const bool no_inside)
+{
+   int total_r = ArraySize(rates);
+   if(p < 1 || p >= total_r) return false;
+   if(no_inside && IsInsideBarAt(rates, p)) return false;
+
+   if(trend_dir == 1)
+   {
+      if(min_dist > 0.0 && (leg_ext_price - rates[p].low) < min_dist) return false;
+   }
+   else
+   {
+      if(min_dist > 0.0 && (rates[p].high - leg_ext_price) < min_dist) return false;
+   }
+
+   if(req_pivot)
+   {
+      if(p <= min_left_idx || p >= max_right_idx || p + 1 >= total_r) return false;
+      int left_nb  = no_inside ? FindNearestNonInsideLeft(rates, p, min_left_idx)  : (p - 1);
+      int right_nb = no_inside ? FindNearestNonInsideRight(rates, p, max_right_idx) : (p + 1);
+      if(left_nb < min_left_idx || right_nb < 0 || right_nb > max_right_idx) return false;
+
+      if(trend_dir == 1)
+      {
+         if(rates[p].low >= rates[left_nb].low || rates[p].low >= rates[right_nb].low) return false;
+      }
+      else
+      {
+         if(rates[p].high <= rates[left_nb].high || rates[p].high <= rates[right_nb].high) return false;
+      }
+   }
+   else
+   {
+      if(p < min_left_idx || p > max_right_idx) return false;
+   }
+   return true;
+}
+
+// Cari IDM valid & terdekat secara MUNDUR ke belakang dari titik calon High/Low (ext_idx)
+// Melewati candle yang gagal memenuhi syarat aktif (inside bar / pivot / jarak ATR / sudah tersapu)
+bool FindNearestValidIDMBackwards(const MqlRates &rates[], const int leg_start_idx, const int ext_idx,
+                                  const int trend_dir, const double leg_ext_price, const double min_dist,
+                                  const bool req_pivot, const bool no_inside, double &out_idm_level)
+{
+   int lo_bound = MathMax(1, leg_start_idx);
+   if(ext_idx - lo_bound < 2) return false;
+
+   int start_p = req_pivot ? (ext_idx - 1) : (ext_idx - 2);
+   for(int p = start_p; p > lo_bound; p--)
+   {
+      if(!IsValidIDMCandidate(rates, p, lo_bound, ext_idx, trend_dir, leg_ext_price, min_dist, req_pivot, no_inside))
+         continue;
+
+      bool span_ok = ((ext_idx - p) >= 2);
+      if(!span_ok)
+      {
+         int left_check = MathMax(lo_bound, p - 10);
+         for(int pk = p - 2; pk >= left_check; pk--)
+         {
+            if(trend_dir == 1 && (rates[pk].high - rates[p].low) >= min_dist) { span_ok = true; break; }
+            if(trend_dir == -1 && (rates[p].high - rates[pk].low) >= min_dist) { span_ok = true; break; }
+         }
+      }
+      if(!span_ok) continue;
+
+      bool intact = true;
+      for(int k = p + 1; k <= ext_idx; k++)
+      {
+         if(trend_dir == 1  && rates[k].low  <= rates[p].low)  { intact = false; break; }
+         if(trend_dir == -1 && rates[k].high >= rates[p].high) { intact = false; break; }
+      }
+      if(!intact) continue;
+
+      out_idm_level = (trend_dir == 1) ? rates[p].low : rates[p].high;
+      return true;
+   }
+   return false;
+}
+
+void AddSMCPoiZone(SSMCPoiZone &zones[], int &zone_cnt, const double top, const double bottom,
+                   const bool is_bull, const datetime t, const int poi_kind)
+{
+   if(top <= bottom) return;
+   for(int i = zone_cnt - 1; i >= MathMax(0, zone_cnt - 12); i--)
+      if(zones[i].bar_time == t && zones[i].is_bull == is_bull && zones[i].poi_kind == poi_kind &&
+         MathAbs(zones[i].top - top) < 1e-8 && MathAbs(zones[i].bottom - bottom) < 1e-8)
+         return;
+
+   if(zone_cnt >= 64)
+   {
+      for(int k = 0; k < 63; k++) zones[k] = zones[k + 1];
+      zone_cnt = 63;
+   }
+   zones[zone_cnt].top          = top;
+   zones[zone_cnt].bottom       = bottom;
+   zones[zone_cnt].is_bull      = is_bull;
+   zones[zone_cnt].is_mitigated = false;
+   zones[zone_cnt].bar_time     = t;
+   zones[zone_cnt].poi_kind     = poi_kind;
+   zone_cnt++;
+}
+
+void CompactSMCPoiZones(SSMCPoiZone &zones[], int &zone_cnt)
+{
+   int w = 0;
+   for(int r = 0; r < zone_cnt; r++)
+   {
+      if(!zones[r].is_mitigated)
+      {
+         if(w != r) zones[w] = zones[r];
+         w++;
+      }
+   }
+   zone_cnt = w;
+}
+
+void MapSMCLegPOIs(const MqlRates &rates[], const int start_idx, const int end_idx,
+                   const bool is_bull, const double atr_val, SSMCPoiZone &zones[], int &zone_cnt)
+{
+   int total_r = ArraySize(rates);
+   int s = MathMax(2, start_idx);
+   int e = MathMin(total_r - 1, end_idx);
+   if(e - s < 2 || atr_val <= 0.0) return;
+
+   // 1. Order Block (OB, kind=1): candle lawan terakhir sebelum dorongan impulsif
+   for(int i = s; i <= e - 1; i++)
+   {
+      double next_body = MathAbs(rates[i + 1].close - rates[i + 1].open);
+      if(is_bull && rates[i].close < rates[i].open && rates[i + 1].close > rates[i + 1].open && next_body >= 0.6 * atr_val)
+         AddSMCPoiZone(zones, zone_cnt, rates[i].high, rates[i].low, true, rates[i].time, 1);
+      if(!is_bull && rates[i].close > rates[i].open && rates[i + 1].close < rates[i + 1].open && next_body >= 0.6 * atr_val)
+         AddSMCPoiZone(zones, zone_cnt, rates[i].high, rates[i].low, false, rates[i].time, 1);
+   }
+
+   // 2. Fair Value Gap (FVG, kind=2): celah ketimpangan harga 3 candle impulsif
+   for(int i = s + 2; i <= e; i++)
+   {
+      if(is_bull && rates[i].low > rates[i - 2].high)
+         AddSMCPoiZone(zones, zone_cnt, rates[i].low, rates[i - 2].high, true, rates[i - 1].time, 2);
+      if(!is_bull && rates[i].high < rates[i - 2].low)
+         AddSMCPoiZone(zones, zone_cnt, rates[i - 2].low, rates[i].high, false, rates[i - 1].time, 2);
+   }
+
+   // 3. RBR (Demand Continuation, kind=3) & DBD (Supply Continuation, kind=4):
+   //    Impuls searah -> 1..3 Base candle berbadan kecil -> Impuls searah
+   for(int i = s + 1; i <= e - 2; i++)
+   {
+      double imp1_body = MathAbs(rates[i - 1].close - rates[i - 1].open);
+      bool imp1_dir = is_bull ? (rates[i - 1].close > rates[i - 1].open) : (rates[i - 1].close < rates[i - 1].open);
+      if(!imp1_dir || imp1_body < 0.6 * atr_val) continue;
+
+      for(int base_len = 1; base_len <= 3; base_len++)
+      {
+         int imp2_idx = i + base_len;
+         if(imp2_idx > e) break;
+
+         bool base_ok = true;
+         double b_hi = rates[i].high, b_lo = rates[i].low;
+         for(int k = i; k < imp2_idx; k++)
+         {
+            double kb = MathAbs(rates[k].close - rates[k].open);
+            double kr = rates[k].high - rates[k].low;
+            if(kr <= 0.0 || kb > 0.55 * atr_val || kb > 0.50 * kr) { base_ok = false; break; }
+            if(rates[k].high > b_hi) b_hi = rates[k].high;
+            if(rates[k].low  < b_lo) b_lo = rates[k].low;
+         }
+         if(!base_ok) continue;
+
+         double imp2_body = MathAbs(rates[imp2_idx].close - rates[imp2_idx].open);
+         bool imp2_dir = is_bull ? (rates[imp2_idx].close > rates[imp2_idx].open && rates[imp2_idx].close > b_hi)
+                                 : (rates[imp2_idx].close < rates[imp2_idx].open && rates[imp2_idx].close < b_lo);
+         if(imp2_dir && imp2_body >= 0.6 * atr_val)
+            AddSMCPoiZone(zones, zone_cnt, b_hi, b_lo, is_bull, rates[i].time, is_bull ? 3 : 4);
+      }
+   }
+
+   // 4. DBR (Drop-Base-Rally Demand Reversal, kind=5) & RBD (Rally-Base-Drop Supply Reversal, kind=6):
+   //    Impuls lawan di ujung ayunan -> 1..3 Base candle berbadan kecil -> Impuls berbalik arah
+   int piv_from = MathMax(2, s - 2);
+   int piv_to   = MathMin(e - 2, s + 6);
+   for(int i = piv_from; i <= piv_to; i++)
+   {
+      double drop_or_rally = MathAbs(rates[i - 1].close - rates[i - 1].open);
+      bool prev_opp = is_bull ? (rates[i - 1].close < rates[i - 1].open) : (rates[i - 1].close > rates[i - 1].open);
+      if(!prev_opp || drop_or_rally < 0.5 * atr_val) continue;
+
+      for(int base_len = 1; base_len <= 3; base_len++)
+      {
+         int imp2_idx = i + base_len;
+         if(imp2_idx > e) break;
+
+         bool base_ok = true;
+         double b_hi = rates[i].high, b_lo = rates[i].low;
+         for(int k = i; k < imp2_idx; k++)
+         {
+            double kb = MathAbs(rates[k].close - rates[k].open);
+            double kr = rates[k].high - rates[k].low;
+            if(kr <= 0.0 || kb > 0.55 * atr_val || kb > 0.50 * kr) { base_ok = false; break; }
+            if(rates[k].high > b_hi) b_hi = rates[k].high;
+            if(rates[k].low  < b_lo) b_lo = rates[k].low;
+         }
+         if(!base_ok) continue;
+
+         double imp2_body = MathAbs(rates[imp2_idx].close - rates[imp2_idx].open);
+         bool imp2_rev = is_bull ? (rates[imp2_idx].close > rates[imp2_idx].open && rates[imp2_idx].close > b_hi)
+                                 : (rates[imp2_idx].close < rates[imp2_idx].open && rates[imp2_idx].close < b_lo);
+         if(imp2_rev && imp2_body >= 0.6 * atr_val)
+            AddSMCPoiZone(zones, zone_cnt, b_hi, b_lo, is_bull, rates[i].time, is_bull ? 5 : 6);
+      }
+   }
+
+   // 5. Breaker Block (BB, kind=7): OB lawan yang gagal menahan harga lalu ditembus body break searah tren baru
+   int bb_from = MathMax(2, s - 4);
+   for(int i = bb_from; i <= e - 2; i++)
+   {
+      if(is_bull && rates[i].close > rates[i].open && rates[i + 1].close < rates[i + 1].open)
+      {
+         double bb_hi = rates[i].high, bb_lo = rates[i].low;
+         for(int k = i + 2; k <= e; k++)
+         {
+            if(rates[k].close > bb_hi)
+            {
+               AddSMCPoiZone(zones, zone_cnt, bb_hi, bb_lo, true, rates[i].time, 7);
+               break;
+            }
+         }
+      }
+      if(!is_bull && rates[i].close < rates[i].open && rates[i + 1].close > rates[i + 1].open)
+      {
+         double bb_hi = rates[i].high, bb_lo = rates[i].low;
+         for(int k = i + 2; k <= e; k++)
+         {
+            if(rates[k].close < bb_lo)
+            {
+               AddSMCPoiZone(zones, zone_cnt, bb_hi, bb_lo, false, rates[i].time, 7);
+               break;
+            }
+         }
+      }
+   }
+
+   // 6. Inversion Fair Value Gap (IFVG, kind=8): FVG lawan yang tertembus body break searah tren baru
+   int ifvg_from = MathMax(4, s - 4);
+   for(int i = ifvg_from; i <= e - 1; i++)
+   {
+      if(is_bull && rates[i].high < rates[i - 2].low)
+      {
+         double gap_hi = rates[i - 2].low, gap_lo = rates[i].high;
+         for(int k = i + 1; k <= e; k++)
+         {
+            if(rates[k].close > gap_hi)
+            {
+               AddSMCPoiZone(zones, zone_cnt, gap_hi, gap_lo, true, rates[i - 1].time, 8);
+               break;
+            }
+         }
+      }
+      if(!is_bull && rates[i].low > rates[i - 2].high)
+      {
+         double gap_hi = rates[i].low, gap_lo = rates[i - 2].high;
+         for(int k = i + 1; k <= e; k++)
+         {
+            if(rates[k].close < gap_lo)
+            {
+               AddSMCPoiZone(zones, zone_cnt, gap_hi, gap_lo, false, rates[i - 1].time, 8);
+               break;
+            }
+         }
+      }
+   }
+}
+
+// Proses maju 1 bar tertutup ke dalam state mesin SMC (digunakan baik saat seed awal maupun update inkremental O(1))
+void StepSMCStructureBar(const MqlRates &rates[], const int i, const int atr_p, const double idm_mult,
+                         const bool req_pivot, const bool no_inside,
+                         int &trend, double &bos_target, double &choch_target,
+                         double &leg_high, double &leg_low, datetime &ext_time, datetime &leg_start_time,
+                         double &atr_val, bool &idm_valid, bool &idm_taken, double &idm_level,
+                         datetime &idm_confirm_time, SSMCPoiZone &zones[], int &zone_cnt)
+{
+   double tr = MathMax(rates[i].high - rates[i].low,
+               MathMax(MathAbs(rates[i].high - rates[i - 1].close), MathAbs(rates[i].low - rates[i - 1].close)));
+   atr_val = ((atr_val * (atr_p - 1)) + tr) / (double)atr_p;
+
+   double h = rates[i].high, l = rates[i].low, c = rates[i].close;
+   double min_idm_dist = (idm_mult > 0.0) ? (atr_val * idm_mult) : 0.0;
+
+   // Single-touch mitigation per zona pada bar historis tertutup
+   for(int z = 0; z < zone_cnt; z++)
+   {
+      if(zones[z].is_mitigated) continue;
+      if(l <= zones[z].top && h >= zones[z].bottom)
+         zones[z].is_mitigated = true;
+   }
+
+   int ext_idx       = i - 1;
+   int leg_start_idx = 0;
+   bool found_leg_start = false;
+   for(int b = i; b >= 0; b--)
+   {
+      if(rates[b].time == ext_time)       ext_idx = b;
+      if(rates[b].time == leg_start_time) { leg_start_idx = b; found_leg_start = true; break; }
+   }
+   if(!found_leg_start) leg_start_idx = 0;
+
+   if(trend == 1)
+   {
+      if(h > leg_high)
+      {
+         // Calon High baru terbentuk -> pindai mundur ke belakang mencari IDM valid terdekat sesuai syarat aktif
+         leg_high = h;
+         ext_idx  = i;
+         ext_time = rates[i].time;
+         if(!idm_taken)
+         {
+            double back_idm = 0.0;
+            if(FindNearestValidIDMBackwards(rates, leg_start_idx, ext_idx, 1, leg_high, min_idm_dist, req_pivot, no_inside, back_idm))
+            {
+               idm_valid        = true;
+               idm_level        = back_idm;
+               idm_confirm_time = rates[i].time;
+               bos_target       = leg_high;
+            }
+            else
+            {
+               idm_valid        = false;
+               idm_level        = 0.0;
+               idm_confirm_time = 0;
+            }
+         }
+      }
+      else if(!idm_taken)
+      {
+         // 1. Cek apakah IDM aktif yang sudah terkonfirmasi sebelumnya tersapu pada bar i (Equal Low / Wick Sweep)
+         if(idm_valid && rates[i].time > idm_confirm_time && l <= idm_level)
+         {
+            idm_taken  = true;
+            bos_target = leg_high;
+         }
+
+         // 2. Jika belum terambil, cek apakah di DEPAN (setelah ext_idx, pullback >= 2 bar) terbentuk IDM valid baru
+         //    yang lebih dekat ke calon High!
+         int min_fwd_i = req_pivot ? (ext_idx + 3) : (ext_idx + 2);
+         if(!idm_taken && i >= min_fwd_i)
+         {
+            int p_start = req_pivot ? (i - 1) : i;
+            for(int p = p_start; p >= ext_idx + 2; p--)
+            {
+               if(!IsValidIDMCandidate(rates, p, ext_idx, i, 1, leg_high, min_idm_dist, req_pivot, no_inside))
+                  continue;
+               bool intact_f = true;
+               for(int k = p + 1; k <= i; k++)
+                  if(rates[k].low <= rates[p].low) { intact_f = false; break; }
+               if(!intact_f) continue;
+
+               bool should_update = (!idm_valid || idm_confirm_time <= ext_time) ||
+                                    (req_pivot && rates[p].low > idm_level);
+               if(should_update)
+               {
+                  idm_valid        = true;
+                  idm_level        = rates[p].low;
+                  idm_confirm_time = rates[i].time;
+                  bos_target       = leg_high;
+               }
+               break;
+            }
+         }
+
+         // 3. Fallback mundur ke belakang jika belum ada IDM valid sama sekali
+         if(!idm_taken && !idm_valid)
+         {
+            double back_idm = 0.0;
+            if(FindNearestValidIDMBackwards(rates, leg_start_idx, ext_idx, 1, leg_high, min_idm_dist, req_pivot, no_inside, back_idm))
+            {
+               idm_valid        = true;
+               idm_level        = back_idm;
+               idm_confirm_time = rates[ext_idx].time;
+               bos_target       = leg_high;
+               if(rates[i].time > idm_confirm_time && l <= idm_level)
+                  idm_taken = true;
+            }
+         }
+      }
+
+      // CHoCH Bearish (Body Break -> hapus seluruh POI tren lama)
+      if(c < choch_target)
+      {
+         zone_cnt = 0;
+         MapSMCLegPOIs(rates, ext_idx, i, false, atr_val, zones, zone_cnt);
+         trend            = -1;
+         choch_target     = leg_high;
+         bos_target       = l;
+         leg_high         = choch_target;
+         leg_low          = l;
+         leg_start_time   = ext_time;
+         ext_time         = rates[i].time;
+         idm_valid        = false;
+         idm_taken        = false;
+         idm_level        = 0.0;
+         idm_confirm_time = 0;
+         return;
+      }
+      else if(l < choch_target)
+      {
+         choch_target = l; // Wick sweep menggeser target CHoCH
+      }
+
+      // BOS Bullish (hanya jika IDM terambil & Body Break)
+      if(idm_taken)
+      {
+         if(c > bos_target)
+         {
+            double new_hl = rates[leg_start_idx].low;
+            int new_hl_idx = leg_start_idx;
+            for(int k = leg_start_idx; k <= i; k++)
+               if(rates[k].low < new_hl) { new_hl = rates[k].low; new_hl_idx = k; }
+
+            MapSMCLegPOIs(rates, new_hl_idx, i, true, atr_val, zones, zone_cnt);
+            choch_target     = new_hl;
+            leg_low          = new_hl;
+            leg_high         = h;
+            bos_target       = h;
+            leg_start_time   = rates[new_hl_idx].time;
+            ext_time         = rates[i].time;
+            idm_valid        = false;
+            idm_taken        = false;
+            idm_level        = 0.0;
+            idm_confirm_time = 0;
+            double back_idm = 0.0;
+            if(FindNearestValidIDMBackwards(rates, new_hl_idx, i, 1, leg_high, min_idm_dist, req_pivot, no_inside, back_idm))
+            {
+               idm_valid        = true;
+               idm_level        = back_idm;
+               idm_confirm_time = rates[i].time;
+            }
+            return;
+         }
+         else if(h > bos_target)
+         {
+            bos_target = h; // Wick sweep menggeser target BOS
+         }
+      }
+   }
+   else // trend == -1 (Bearish)
+   {
+      if(l < leg_low)
+      {
+         // Calon Low baru terbentuk -> pindai mundur ke belakang mencari IDM valid terdekat sesuai syarat aktif
+         leg_low  = l;
+         ext_idx  = i;
+         ext_time = rates[i].time;
+         if(!idm_taken)
+         {
+            double back_idm = 0.0;
+            if(FindNearestValidIDMBackwards(rates, leg_start_idx, ext_idx, -1, leg_low, min_idm_dist, req_pivot, no_inside, back_idm))
+            {
+               idm_valid        = true;
+               idm_level        = back_idm;
+               idm_confirm_time = rates[i].time;
+               bos_target       = leg_low;
+            }
+            else
+            {
+               idm_valid        = false;
+               idm_level        = 0.0;
+               idm_confirm_time = 0;
+            }
+         }
+      }
+      else if(!idm_taken)
+      {
+         // 1. Cek apakah IDM aktif yang sudah terkonfirmasi sebelumnya tersapu pada bar i (Equal High / Wick Sweep)
+         if(idm_valid && rates[i].time > idm_confirm_time && h >= idm_level)
+         {
+            idm_taken  = true;
+            bos_target = leg_low;
+         }
+
+         // 2. Jika belum terambil, cek apakah di DEPAN (setelah ext_idx, pullback >= 2 bar) terbentuk IDM valid baru
+         //    yang lebih dekat ke calon Low!
+         int min_fwd_i = req_pivot ? (ext_idx + 3) : (ext_idx + 2);
+         if(!idm_taken && i >= min_fwd_i)
+         {
+            int p_start = req_pivot ? (i - 1) : i;
+            for(int p = p_start; p >= ext_idx + 2; p--)
+            {
+               if(!IsValidIDMCandidate(rates, p, ext_idx, i, -1, leg_low, min_idm_dist, req_pivot, no_inside))
+                  continue;
+               bool intact_f = true;
+               for(int k = p + 1; k <= i; k++)
+                  if(rates[k].high >= rates[p].high) { intact_f = false; break; }
+               if(!intact_f) continue;
+
+               bool should_update = (!idm_valid || idm_confirm_time <= ext_time) ||
+                                    (req_pivot && rates[p].high < idm_level);
+               if(should_update)
+               {
+                  idm_valid        = true;
+                  idm_level        = rates[p].high;
+                  idm_confirm_time = rates[i].time;
+                  bos_target       = leg_low;
+               }
+               break;
+            }
+         }
+
+         // 3. Fallback mundur ke belakang jika belum ada IDM valid sama sekali
+         if(!idm_taken && !idm_valid)
+         {
+            double back_idm = 0.0;
+            if(FindNearestValidIDMBackwards(rates, leg_start_idx, ext_idx, -1, leg_low, min_idm_dist, req_pivot, no_inside, back_idm))
+            {
+               idm_valid        = true;
+               idm_level        = back_idm;
+               idm_confirm_time = rates[ext_idx].time;
+               bos_target       = leg_low;
+               if(rates[i].time > idm_confirm_time && h >= idm_level)
+                  idm_taken = true;
+            }
+         }
+      }
+
+      // CHoCH Bullish (Body Break -> hapus seluruh POI tren lama)
+      if(c > choch_target)
+      {
+         zone_cnt = 0;
+         MapSMCLegPOIs(rates, ext_idx, i, true, atr_val, zones, zone_cnt);
+         trend            = 1;
+         choch_target     = leg_low;
+         bos_target       = h;
+         leg_low          = choch_target;
+         leg_high         = h;
+         leg_start_time   = ext_time;
+         ext_time         = rates[i].time;
+         idm_valid        = false;
+         idm_taken        = false;
+         idm_level        = 0.0;
+         idm_confirm_time = 0;
+         return;
+      }
+      else if(h > choch_target)
+      {
+         choch_target = h;
+      }
+
+      // BOS Bearish
+      if(idm_taken)
+      {
+         if(c < bos_target)
+         {
+            double new_lh = rates[leg_start_idx].high;
+            int new_lh_idx = leg_start_idx;
+            for(int k = leg_start_idx; k <= i; k++)
+               if(rates[k].high > new_lh) { new_lh = rates[k].high; new_lh_idx = k; }
+
+            MapSMCLegPOIs(rates, new_lh_idx, i, false, atr_val, zones, zone_cnt);
+            choch_target     = new_lh;
+            leg_high         = new_lh;
+            leg_low          = l;
+            bos_target       = l;
+            leg_start_time   = rates[new_lh_idx].time;
+            ext_time         = rates[i].time;
+            idm_valid        = false;
+            idm_taken        = false;
+            idm_level        = 0.0;
+            idm_confirm_time = 0;
+            double back_idm = 0.0;
+            if(FindNearestValidIDMBackwards(rates, new_lh_idx, i, -1, leg_low, min_idm_dist, req_pivot, no_inside, back_idm))
+            {
+               idm_valid        = true;
+               idm_level        = back_idm;
+               idm_confirm_time = rates[i].time;
+            }
+            return;
+         }
+         else if(l < bos_target)
+         {
+            bos_target = l;
+         }
+      }
+   }
+}
+
+// Bangun / perbarui cache struktur SMC secara inkremental O(1) per candle baru:
+// - Seed historis dijalankan 1x di awal
+// - Setiap candle baru cukup maju 1 langkah tanpa replay ribuan bar dari nol
+int GetOrBuildSMCBaseCache(const string sym, const ENUM_TIMEFRAMES tf, const int shift)
+{
+   datetime bar0_t = (datetime)SeriesInfoInteger(sym, tf, SERIES_LASTBAR_DATE);
+   if(bar0_t <= 0) return -1;
+
+   double idm_mult  = MathMax(0.0, InpSMCIdmAtrMult);
+   bool   req_pivot = InpSMCIdmRequirePivot;
+   bool   no_inside = InpSMCIdmNoInsideBar;
+
+   int cache_idx = -1;
+   for(int i = 0; i < ArraySize(g_smc_cache); i++)
+   {
+      if(g_smc_cache[i].sym == sym && g_smc_cache[i].tf == tf && g_smc_cache[i].shift == shift)
+      {
+         cache_idx = i;
+         bool cfg_same = (MathAbs(g_smc_cache[i].idm_mult - idm_mult) < 1e-6 &&
+                          g_smc_cache[i].idm_req_pivot == req_pivot &&
+                          g_smc_cache[i].idm_no_inside == no_inside);
+         if(g_smc_cache[i].bar0_time == bar0_t && cfg_same)
+            return i; // O(1) cache hit dalam bar berjalan!
+         break;
+      }
+   }
+   if(cache_idx < 0)
+   {
+      cache_idx = ArraySize(g_smc_cache);
+      ArrayResize(g_smc_cache, cache_idx + 1);
+      g_smc_cache[cache_idx].valid                = false;
+      g_smc_cache[cache_idx].last_closed_bar_time = 0;
+      g_smc_cache[cache_idx].idm_confirm_time     = 0;
+      g_smc_cache[cache_idx].idm_mult             = -1.0;
+      g_smc_cache[cache_idx].idm_req_pivot        = false;
+      g_smc_cache[cache_idx].idm_no_inside        = false;
+   }
+
+   g_smc_cache[cache_idx].sym       = sym;
+   g_smc_cache[cache_idx].tf        = tf;
+   g_smc_cache[cache_idx].shift     = shift;
+   g_smc_cache[cache_idx].bar0_time = bar0_t;
+
+   int atr_p    = MathMax(5, InpATRPeriod);
+   int max_hist = MathMax(200, InpSMCHistoryBars);
+
+   bool cfg_matches_cache = (MathAbs(g_smc_cache[cache_idx].idm_mult - idm_mult) < 1e-6 &&
+                             g_smc_cache[cache_idx].idm_req_pivot == req_pivot &&
+                             g_smc_cache[cache_idx].idm_no_inside == no_inside);
+
+   // FAST INCREMENTAL UPDATE PATH (hanya aktif jika InpSMCEngineMode == SMC_ENGINE_INCREMENTAL):
+   if(InpSMCEngineMode == SMC_ENGINE_INCREMENTAL && g_smc_cache[cache_idx].valid && g_smc_cache[cache_idx].last_closed_bar_time > 0 && cfg_matches_cache)
+   {
+      // Pastikan jendela copy selalu mencakup leg_start_time & last_closed_bar_time (meski ada posisi/jeda panjang)
+      int leg_bars_ago = (g_smc_cache[cache_idx].leg_start_time > 0)
+                         ? iBarShift(sym, tf, g_smc_cache[cache_idx].leg_start_time, false)
+                         : 100;
+      if(leg_bars_ago < 0) leg_bars_ago = 100;
+      int last_bars_ago = iBarShift(sym, tf, g_smc_cache[cache_idx].last_closed_bar_time, false);
+      if(last_bars_ago < 0) last_bars_ago = 100;
+      int span_need = MathMax(leg_bars_ago, last_bars_ago);
+      int inc_req   = MathMax(120, MathMin(max_hist, span_need + 30));
+
+      MqlRates inc_rates[];
+      ArraySetAsSeries(inc_rates, false);
+      int copied = CopyRates(sym, tf, 0, inc_req, inc_rates);
+      if(copied >= 10)
+      {
+         int replay_end = copied - 1 - shift - 1;
+         if(replay_end >= 2)
+         {
+            datetime target_last_t = inc_rates[replay_end].time;
+            if(target_last_t == g_smc_cache[cache_idx].last_closed_bar_time)
+               return cache_idx;
+
+            int last_idx = -1;
+            for(int b = replay_end; b >= 1; b--)
+            {
+               if(inc_rates[b].time == g_smc_cache[cache_idx].last_closed_bar_time)
+               {
+                  last_idx = b;
+                  break;
+               }
+            }
+
+            int max_inc_gap = MathMax(120, MathMin(600, max_hist / 2));
+            if(last_idx >= 1 && last_idx < replay_end && (replay_end - last_idx) <= max_inc_gap)
+            {
+               int         trend            = g_smc_cache[cache_idx].trend;
+               double      bos_target       = g_smc_cache[cache_idx].bos_target;
+               double      choch_target     = g_smc_cache[cache_idx].choch_target;
+               double      leg_high         = g_smc_cache[cache_idx].leg_high;
+               double      leg_low          = g_smc_cache[cache_idx].leg_low;
+               datetime    ext_time         = g_smc_cache[cache_idx].ext_time;
+               datetime    leg_start_time   = g_smc_cache[cache_idx].leg_start_time;
+               double      atr_val          = g_smc_cache[cache_idx].atr_val;
+               bool        idm_valid        = g_smc_cache[cache_idx].idm_valid;
+               bool        idm_taken        = g_smc_cache[cache_idx].idm_taken;
+               double      idm_level        = g_smc_cache[cache_idx].idm_level;
+               datetime    idm_confirm_time = g_smc_cache[cache_idx].idm_confirm_time;
+               int         zone_cnt         = g_smc_cache[cache_idx].zone_cnt;
+               SSMCPoiZone zones[64];
+               for(int z = 0; z < zone_cnt; z++) zones[z] = g_smc_cache[cache_idx].zones[z];
+
+               for(int i = last_idx + 1; i <= replay_end; i++)
+               {
+                  StepSMCStructureBar(inc_rates, i, atr_p, idm_mult, req_pivot, no_inside,
+                                      trend, bos_target, choch_target,
+                                      leg_high, leg_low, ext_time, leg_start_time,
+                                      atr_val, idm_valid, idm_taken, idm_level,
+                                      idm_confirm_time, zones, zone_cnt);
+               }
+
+               CompactSMCPoiZones(zones, zone_cnt);
+               g_smc_cache[cache_idx].last_closed_bar_time = inc_rates[replay_end].time;
+               g_smc_cache[cache_idx].trend                = trend;
+               g_smc_cache[cache_idx].bos_target           = bos_target;
+               g_smc_cache[cache_idx].choch_target         = choch_target;
+               g_smc_cache[cache_idx].leg_high             = leg_high;
+               g_smc_cache[cache_idx].leg_low              = leg_low;
+               g_smc_cache[cache_idx].ext_time             = ext_time;
+               g_smc_cache[cache_idx].leg_start_time       = leg_start_time;
+               g_smc_cache[cache_idx].atr_val              = atr_val;
+               g_smc_cache[cache_idx].idm_valid            = idm_valid;
+               g_smc_cache[cache_idx].idm_taken            = idm_taken;
+               g_smc_cache[cache_idx].idm_level            = idm_level;
+               g_smc_cache[cache_idx].idm_confirm_time     = idm_confirm_time;
+               g_smc_cache[cache_idx].zone_cnt             = zone_cnt;
+               for(int z = 0; z < zone_cnt; z++)
+                  g_smc_cache[cache_idx].zones[z] = zones[z];
+               return cache_idx;
+            }
+         }
+      }
+   }
+
+   // ONE-TIME HISTORICAL SEED SCAN (berjalan 1x saat start atau saat opsi IDM berubah)
+   g_smc_cache[cache_idx].idm_mult      = idm_mult;
+   g_smc_cache[cache_idx].idm_req_pivot = req_pivot;
+   g_smc_cache[cache_idx].idm_no_inside = no_inside;
+   g_smc_cache[cache_idx].valid         = false;
+   g_smc_cache[cache_idx].trend         = 0;
+   g_smc_cache[cache_idx].zone_cnt      = 0;
+
+   int avail_bars = iBars(sym, tf);
+   if(avail_bars < 40) return cache_idx;
+
+   int chunk_sizes[3] = {300, max_hist, avail_bars};
+   MqlRates rates[];
+   ArraySetAsSeries(rates, false);
+
+   int n = 0;
+   int start_trend = 0;
+   int seed_idx = -1;
+   double seed_bos = 0.0, seed_choch = 0.0;
+   datetime seed_origin_t = 0;
+
+   for(int c = 0; c < 3; c++)
+   {
+      int req = MathMin(avail_bars, chunk_sizes[c]);
+      int copied = CopyRates(sym, tf, 0, req, rates);
+      if(copied < 40) return cache_idx;
+      n = copied;
+      int replay_end = n - 1 - shift - 1;
+      if(replay_end < 25) return cache_idx;
+
+      for(int i = atr_p + 5; i < replay_end - 3; i++)
+      {
+         double tr_s = 0.0;
+         for(int a = i - atr_p + 1; a <= i; a++)
+            tr_s += MathMax(rates[a].high - rates[a].low,
+                    MathMax(MathAbs(rates[a].high - rates[a - 1].close), MathAbs(rates[a].low - rates[a - 1].close)));
+         double atr_i = tr_s / (double)atr_p;
+         if(atr_i <= 0.0) continue;
+
+         double seed_min_dist = (idm_mult > 0.0) ? (atr_i * idm_mult) : 0.0;
+
+         bool is_sh = (rates[i].high >= rates[i - 1].high && rates[i].high >= rates[i - 2].high &&
+                       rates[i].high >= rates[i + 1].high && rates[i].high >= rates[i + 2].high);
+         bool is_sl = (rates[i].low  <= rates[i - 1].low  && rates[i].low  <= rates[i - 2].low  &&
+                       rates[i].low  <= rates[i + 1].low  && rates[i].low  <= rates[i + 2].low);
+
+         if(is_sh)
+         {
+            for(int p = i + 2; p < replay_end - 1; p++)
+            {
+               if(rates[p].high > rates[i].high) break;
+               if(IsValidIDMCandidate(rates, p, i, replay_end - 1, 1, rates[i].high, seed_min_dist, req_pivot, no_inside))
+               {
+                  double pb_low = rates[p].low;
+                  for(int k = p + 1; k <= replay_end; k++)
+                  {
+                     if(rates[k].close > rates[i].high)
+                     {
+                        start_trend   = 1;
+                        seed_idx      = k;
+                        seed_bos      = rates[k].high;
+                        seed_choch    = pb_low;
+                        seed_origin_t = rates[p].time;
+                        break;
+                     }
+                     if(rates[k].low < pb_low) pb_low = rates[k].low;
+                  }
+                  if(start_trend != 0) break;
+               }
+            }
+         }
+         else if(is_sl)
+         {
+            for(int p = i + 2; p < replay_end - 1; p++)
+            {
+               if(rates[p].low < rates[i].low) break;
+               if(IsValidIDMCandidate(rates, p, i, replay_end - 1, -1, rates[i].low, seed_min_dist, req_pivot, no_inside))
+               {
+                  double pb_hi = rates[p].high;
+                  for(int k = p + 1; k <= replay_end; k++)
+                  {
+                     if(rates[k].close < rates[i].low)
+                     {
+                        start_trend   = -1;
+                        seed_idx      = k;
+                        seed_bos      = rates[k].low;
+                        seed_choch    = pb_hi;
+                        seed_origin_t = rates[p].time;
+                        break;
+                     }
+                     if(rates[k].high > pb_hi) pb_hi = rates[k].high;
+                  }
+                  if(start_trend != 0) break;
+               }
+            }
+         }
+         if(start_trend != 0) break;
+      }
+      if(start_trend != 0 || (InpSMCEngineMode == SMC_ENGINE_INCREMENTAL && req >= max_hist)) break;
+   }
+
+   int replay_end = n - 1 - shift - 1;
+   if(start_trend == 0 || seed_idx < 0 || seed_idx > replay_end) return cache_idx;
+
+   int         trend            = start_trend;
+   double      bos_target       = seed_bos;
+   double      choch_target     = seed_choch;
+   double      leg_high         = (trend == 1) ? seed_bos   : seed_choch;
+   double      leg_low          = (trend == 1) ? seed_choch : seed_bos;
+   datetime    ext_time         = rates[seed_idx].time;
+   datetime    leg_start_time   = (seed_origin_t > 0) ? seed_origin_t : rates[seed_idx].time;
+   bool        idm_valid        = false;
+   bool        idm_taken        = false;
+   double      idm_level        = 0.0;
+   datetime    idm_confirm_time = 0;
+   SSMCPoiZone zones[64];
+   int         zone_cnt         = 0;
+
+   double atr_val = 0.0;
+   int atr_start = MathMax(1, seed_idx - atr_p + 1);
+   for(int a = atr_start; a <= seed_idx; a++)
+      atr_val += MathMax(rates[a].high - rates[a].low,
+                 MathMax(MathAbs(rates[a].high - rates[a - 1].close), MathAbs(rates[a].low - rates[a - 1].close)));
+   atr_val /= (double)MathMax(1, seed_idx - atr_start + 1);
+
+   for(int i = seed_idx + 1; i <= replay_end; i++)
+   {
+      StepSMCStructureBar(rates, i, atr_p, idm_mult, req_pivot, no_inside,
+                          trend, bos_target, choch_target,
+                          leg_high, leg_low, ext_time, leg_start_time,
+                          atr_val, idm_valid, idm_taken, idm_level,
+                          idm_confirm_time, zones, zone_cnt);
+   }
+
+   CompactSMCPoiZones(zones, zone_cnt);
+   g_smc_cache[cache_idx].valid                = true;
+   g_smc_cache[cache_idx].last_closed_bar_time = rates[replay_end].time;
+   g_smc_cache[cache_idx].trend                = trend;
+   g_smc_cache[cache_idx].bos_target           = bos_target;
+   g_smc_cache[cache_idx].choch_target         = choch_target;
+   g_smc_cache[cache_idx].leg_high             = leg_high;
+   g_smc_cache[cache_idx].leg_low              = leg_low;
+   g_smc_cache[cache_idx].ext_time             = ext_time;
+   g_smc_cache[cache_idx].leg_start_time       = leg_start_time;
+   g_smc_cache[cache_idx].atr_val              = atr_val;
+   g_smc_cache[cache_idx].idm_valid            = idm_valid;
+   g_smc_cache[cache_idx].idm_taken            = idm_taken;
+   g_smc_cache[cache_idx].idm_level            = idm_level;
+   g_smc_cache[cache_idx].idm_confirm_time     = idm_confirm_time;
+   g_smc_cache[cache_idx].zone_cnt             = zone_cnt;
+   for(int z = 0; z < zone_cnt; z++)
+      g_smc_cache[cache_idx].zones[z] = zones[z];
+
+   return cache_idx;
+}
+
+bool IsSMCPOISignal(const string sym, const ENUM_TIMEFRAMES tf, const int shift,
+                    const bool check_buy, double &out_anchor, bool &out_is_breakout, string &out_smc_detail)
+{
+   out_anchor      = 0.0;
+   out_is_breakout = false;
+   out_smc_detail  = "POI";
+
+   int cidx = GetOrBuildSMCBaseCache(sym, tf, shift);
+   if(cidx < 0 || !g_smc_cache[cidx].valid) return false;
+
+   MqlRates eval_bar[];
+   ArraySetAsSeries(eval_bar, true);
+   if(CopyRates(sym, tf, shift, 1, eval_bar) < 1) return false;
+
+   double h = eval_bar[0].high;
+   double l = eval_bar[0].low;
+   double c = eval_bar[0].close;
+
+   int    trend        = g_smc_cache[cidx].trend;
+   double bos_target   = g_smc_cache[cidx].bos_target;
+   double choch_target = g_smc_cache[cidx].choch_target;
+   double leg_high     = g_smc_cache[cidx].leg_high;
+   double leg_low      = g_smc_cache[cidx].leg_low;
+   bool   idm_taken    = g_smc_cache[cidx].idm_taken;
+
+   // JALUR 1: Breakout BOS & CHoCH (Wajib Body Break, TANPA filter 50% Fibo; prioritas CHoCH lalu BOS)
+   if(trend == 1)
+   {
+      if(!check_buy && c < choch_target)
+      {
+         out_is_breakout = true;
+         out_anchor      = 0.0;
+         out_smc_detail  = "CHOCH";
+         return true;
+      }
+      if(check_buy && idm_taken && c > bos_target)
+      {
+         out_is_breakout = true;
+         out_anchor      = 0.0;
+         out_smc_detail  = "BOS";
+         return true;
+      }
+   }
+   else if(trend == -1)
+   {
+      if(check_buy && c > choch_target)
+      {
+         out_is_breakout = true;
+         out_anchor      = 0.0;
+         out_smc_detail  = "CHOCH";
+         return true;
+      }
+      if(!check_buy && idm_taken && c < bos_target)
+      {
+         out_is_breakout = true;
+         out_anchor      = 0.0;
+         out_smc_detail  = "BOS";
+         return true;
+      }
+   }
+
+   // JALUR 2: Retracement ke Zona POI Fresh (Wajib searah tren + Filter 50% Fibo + Konfirmasi Sinyal Bawaan EA)
+   bool dir_matches = (check_buy && trend == 1) || (!check_buy && trend == -1);
+   if(!dir_matches || leg_high <= leg_low) return false;
+
+   double fib_mid = (leg_high + leg_low) * 0.5;
+   int matched_kind = 0;
+   // Prioritas pencatatan jika beberapa zona POI fresh bertumpuk: DBR/RBD -> RBR/DBD -> BB/IFVG -> OB -> FVG
+   int kind_prio[8] = {5, 6, 3, 4, 7, 8, 1, 2};
+   for(int p = 0; p < 8 && matched_kind == 0; p++)
+   {
+      int target_k = kind_prio[p];
+      for(int z = g_smc_cache[cidx].zone_cnt - 1; z >= 0; z--)
+      {
+         if(g_smc_cache[cidx].zones[z].is_mitigated) continue;
+         if(g_smc_cache[cidx].zones[z].is_bull != check_buy) continue;
+         if(g_smc_cache[cidx].zones[z].poi_kind != target_k) continue;
+
+         // Filter 50% Fibonacci: BUY di Discount (<= 50%), SELL di Premium (>= 50%)
+         double zone_mid = (g_smc_cache[cidx].zones[z].top + g_smc_cache[cidx].zones[z].bottom) * 0.5;
+         bool fib_ok = check_buy ? (zone_mid <= fib_mid) : (zone_mid >= fib_mid);
+         if(!fib_ok) continue;
+
+         if(l <= g_smc_cache[cidx].zones[z].top && h >= g_smc_cache[cidx].zones[z].bottom)
+         {
+            matched_kind = target_k;
+            break;
+         }
+      }
+   }
+   if(matched_kind == 0) return false;
+   out_smc_detail = SMCPoiKindToStr(matched_kind);
+
+   // Konfirmasi di area POI menggunakan detektor OHLC & Stochastic bawaan EA:
+   // Strong Engulfing OR Strong Hammer/Shooting Star OR Stochastic (recent OB/OS + M1 proporsional)
+   double dummy_p = 0.0, conf_anchor = 0.0;
+   bool eng_conf = check_buy ? IsStrongBullishEngulfingBreak(sym, tf, shift, conf_anchor, dummy_p)
+                             : IsStrongBearishEngulfingBreak(sym, tf, shift, conf_anchor, dummy_p);
+   if(eng_conf)
+   {
+      out_is_breakout = false;
+      out_anchor      = conf_anchor;
+      return true;
+   }
+
+   bool hmr_conf = check_buy ? IsStrongHammer(sym, tf, shift, conf_anchor, dummy_p)
+                             : IsStrongShootingStar(sym, tf, shift, conf_anchor, dummy_p);
+   if(hmr_conf)
+   {
+      out_is_breakout = false;
+      out_anchor      = conf_anchor;
+      return true;
+   }
+
+   if(CheckStochOnly(sym, tf, shift, check_buy, true))
+   {
+      out_is_breakout = false;
+      out_anchor      = check_buy ? l : h;
+      return true;
+   }
+
    return false;
 }
 
@@ -1656,6 +2975,16 @@ bool CheckRealtimeOrderflowBurst(const string sym, const bool is_buy,
    if(cnt < min_burst)
    {
       out_diag = StringFormat("Ticks=%d (<%d)", cnt, min_burst);
+      if(g_is_tester)
+      {
+         g_tdiag.tick_low_ticks++;
+         if(!g_tdiag.warned_low_ticks && g_tdiag.tick_low_ticks >= 25 && g_tdiag.tick_pass == 0)
+         {
+            g_tdiag.warned_low_ticks = true;
+            PrintFormat("[TESTER WARNING] Tick Flow aktif (MinBurst=%d dalam %ds), tetapi CopyTicksRange=%d tick. Pastikan Modeling Mode = 'Every tick based on real ticks' agar Tick Flow dapat terpenuhi (atau matikan InpEnableTickFilter jika menguji mode OHLC).",
+                        min_burst, w_sec, cnt);
+         }
+      }
       return false;
    }
 
@@ -2023,13 +3352,101 @@ int FindRuleIndexById(const int rid)
 
 bool CommentMatchesRule(const string cmt, const int rule_id)
 {
-   string tag = StringFormat("SX|R%d|", rule_id);
+   string tag = StringFormat("SXP|R%d|", rule_id);
    return (StringFind(cmt, tag) == 0);
 }
 
 bool CommentIsRunner(const string cmt)
 {
    return (StringFind(cmt, "|RN") > 0);
+}
+
+string SignalNameToCommentTag(const string sig_name)
+{
+   if(sig_name == "ENG")                      return "ENG";
+   if(sig_name == "HAMMER")                   return "HMR";
+   if(sig_name == "SHOOTING")                 return "SS";
+   if(sig_name == "STOCH")                    return "STCH";
+   if(sig_name == "HL-BRK")                   return "HLBRK";
+   if(sig_name == "N-BRK")                    return "NBRK";
+   if(StringFind(sig_name, "SMC[") == 0)      return sig_name; // e.g. SMC[DBD], SMC[OB], SMC[FVG], SMC[RBR], SMC[BOS], SMC[CHOCH]
+   if(sig_name == "SMC+POI")                  return "SMC";
+   if(sig_name == "COMBO[ENG+STOCH+HA]")      return "ENG+S+HA";
+   if(sig_name == "COMBO[HAMMER+STOCH+HA]")   return "HMR+S+HA";
+   if(sig_name == "COMBO[SHOOTING+STOCH+HA]") return "SS+S+HA";
+   if(sig_name == "COMBO[HL-BRK+HA]")         return "HLBRK+HA";
+   if(sig_name == "COMBO[N-BRK+HA]")          return "NBRK+HA";
+   if(StringFind(sig_name, "COMBO[SMC[") == 0)
+   {
+      // Extract "SMC[...]" and append "+HA" (abbreviate CHOCH->CH & IFVG->IFV so max length <= 31 chars even on R10+)
+      string inner = StringSubstr(sig_name, 6, StringLen(sig_name) - 10);
+      StringReplace(inner, "CHOCH", "CH");
+      StringReplace(inner, "IFVG", "IFV");
+      return inner + "+HA";
+   }
+   if(sig_name == "COMBO[SMC+POI+HA]")        return "SMC+HA";
+   if(StringFind(sig_name, "RE-ENTRY") == 0)  return "RE";
+   return "SIG";
+}
+
+string ExtractSignalFromComment(const string cmt)
+{
+   if(StringFind(cmt, "SXP|R") != 0) return "";
+   string parts[];
+   int n = StringSplit(cmt, '|', parts);
+   if(n >= 5)
+   {
+      string raw = parts[4];
+      // Strip ONLY broker closing suffixes ("[sl", "[tp", "[so") — preserve SMC[...] sub-tags!
+      string low = raw;
+      StringToLower(low);
+      int b_sl = StringFind(low, "[sl");
+      int b_tp = StringFind(low, "[tp");
+      int b_so = StringFind(low, "[so");
+      int cut  = -1;
+      if(b_sl > 0 && (cut < 0 || b_sl < cut)) cut = b_sl;
+      if(b_tp > 0 && (cut < 0 || b_tp < cut)) cut = b_tp;
+      if(b_so > 0 && (cut < 0 || b_so < cut)) cut = b_so;
+      if(cut > 0) raw = StringSubstr(raw, 0, cut);
+      StringTrimRight(raw);
+      return raw;
+   }
+   return "";
+}
+
+// Retrieve original EA Magic, Comment, Open Price, & Symbol for a position via HistorySelectByPosition
+// Crucial on brokers where server-triggered TP/SL closing deals have DEAL_MAGIC == 0 & overwritten DEAL_COMMENT!
+bool GetPositionOpenDealMeta(const ulong pos_id, ulong &out_magic, string &out_open_cmt,
+                             double &out_open_price, string &out_sym)
+{
+   out_magic      = 0;
+   out_open_cmt   = "";
+   out_open_price = 0.0;
+   out_sym        = "";
+   if(pos_id == 0 || !HistorySelectByPosition(pos_id)) return false;
+   int total = HistoryDealsTotal();
+   for(int d = 0; d < total; d++)
+   {
+      ulong dt = HistoryDealGetTicket(d);
+      if(dt == 0) continue;
+      long ent = HistoryDealGetInteger(dt, DEAL_ENTRY);
+      if(ent == DEAL_ENTRY_IN || ent == DEAL_ENTRY_INOUT)
+      {
+         out_magic      = (ulong)HistoryDealGetInteger(dt, DEAL_MAGIC);
+         out_open_cmt   = HistoryDealGetString(dt, DEAL_COMMENT);
+         out_open_price = HistoryDealGetDouble(dt, DEAL_PRICE);
+         out_sym        = HistoryDealGetString(dt, DEAL_SYMBOL);
+         return true;
+      }
+   }
+   return false;
+}
+
+void SyncRuleIdsAndSave()
+{
+   for(int ri = 0; ri < ArraySize(g_rules); ri++)
+      g_rules[ri].rule_id = ri + 1;
+   SaveStateToFile();
 }
 
 int CountRuleOpenPositions(const int r, const ENUM_POSITION_TYPE ptype = (ENUM_POSITION_TYPE)-1)
@@ -2042,7 +3459,7 @@ int CountRuleOpenPositions(const int r, const ENUM_POSITION_TYPE ptype = (ENUM_P
       if(!m_position.SelectByIndex(i)) continue;
       if(m_position.Symbol() != sym || m_position.Magic() != InpMagicNumber) continue;
       string cmt = m_position.Comment();
-      if(StringFind(cmt, "SX|R") == 0 && !CommentMatchesRule(cmt, rid)) continue;
+      if(StringFind(cmt, "SXP|R") == 0 && !CommentMatchesRule(cmt, rid)) continue;
       if(ptype == (ENUM_POSITION_TYPE)-1 || m_position.PositionType() == ptype) count++;
    }
    return count;
@@ -2059,7 +3476,7 @@ int CountRulePrimaryOpenPositions(const int r, const ENUM_POSITION_TYPE ptype = 
       if(!m_position.SelectByIndex(i)) continue;
       if(m_position.Symbol() != sym || m_position.Magic() != InpMagicNumber) continue;
       string cmt = m_position.Comment();
-      if(StringFind(cmt, "SX|R") == 0 && !CommentMatchesRule(cmt, rid)) continue;
+      if(StringFind(cmt, "SXP|R") == 0 && !CommentMatchesRule(cmt, rid)) continue;
       if(CommentIsRunner(cmt)) continue; // Ignore 1/3 runner from prior profit cycle
       if(ptype == (ENUM_POSITION_TYPE)-1 || m_position.PositionType() == ptype) count++;
    }
@@ -2078,7 +3495,7 @@ int CountRulePendingStopOrders(const int r)
       ENUM_ORDER_TYPE ot = m_order.OrderType();
       if(ot != ORDER_TYPE_BUY_STOP && ot != ORDER_TYPE_SELL_STOP) continue;
       string cmt = m_order.Comment();
-      if(StringFind(cmt, "SX|R") == 0 && !CommentMatchesRule(cmt, rid)) continue;
+      if(StringFind(cmt, "SXP|R") == 0 && !CommentMatchesRule(cmt, rid)) continue;
       count++;
    }
    return count;
@@ -2101,7 +3518,7 @@ bool AreRuleOpenPositionsSLInProfit(const int r)
       if(!m_position.SelectByIndex(i)) continue;
       if(m_position.Symbol() != sym || m_position.Magic() != InpMagicNumber) continue;
       string cmt = m_position.Comment();
-      if(StringFind(cmt, "SX|R") == 0 && !CommentMatchesRule(cmt, rid)) continue;
+      if(StringFind(cmt, "SXP|R") == 0 && !CommentMatchesRule(cmt, rid)) continue;
       found++;
 
       double open_p = m_position.PriceOpen();
@@ -2528,9 +3945,7 @@ void ProcessBEProtection()
                      }
                      m_position.SelectByTicket(tkt); // Restore position cursor for Step C safeguards
                      g_be_list[i].cleared_stop_on_tr = true;
-                     for(int i = 0; i < ArraySize(g_rules); i++)
-      g_rules[i].rule_id = i + 1;
-   SaveStateToFile();
+                     SyncRuleIdsAndSave();
                   }
                }
                PrintFormat("[TRAIL TP] %s #%I64u (%s %s) Cycle %d | RelVol=%.2fx | TP %.5f -> %.5f | SL=%.5f%s",
@@ -2719,7 +4134,7 @@ void CancelCyclePendingOrders(const int r)
    }
 
    // Safety sweep: remove any remaining EA pending stop orders tagged for this rule_id on sym
-   string rule_tag = StringFormat("SX|R%d|", g_rules[r].rule_id);
+   string rule_tag = StringFormat("SXP|R%d|", g_rules[r].rule_id);
    for(int i = OrdersTotal() - 1; i >= 0; i--)
    {
       if(!m_order.SelectByIndex(i)) continue;
@@ -2733,6 +4148,80 @@ void CancelCyclePendingOrders(const int r)
    g_rules[r].wave_stop_placed = false;
 }
 
+// Per-Signal Group Mapping (0=SMC, 1=HL-BRK, 2=ENG, 3=HMR/SS, 4=STOCH, -1=RE-ENTRY)
+int ResolveSignalGroupIndex(const string sig_name)
+{
+   if(sig_name == "" || StringFind(sig_name, "RE-ENTRY") == 0 || sig_name == "RE" || sig_name == "STOP-REV")
+      return -1;
+   if(StringFind(sig_name, "SMC") >= 0)
+      return 0;
+   if(StringFind(sig_name, "HL-BRK") >= 0 || StringFind(sig_name, "HLBRK") >= 0 ||
+      StringFind(sig_name, "N-BRK") >= 0  || StringFind(sig_name, "NBRK") >= 0)
+      return 1;
+   if(StringFind(sig_name, "ENG") >= 0)
+      return 2;
+   if(StringFind(sig_name, "HAMMER") >= 0 || StringFind(sig_name, "SHOOTING") >= 0 ||
+      StringFind(sig_name, "HMR") >= 0    || StringFind(sig_name, "SS") == 0 || StringFind(sig_name, "SS+") >= 0)
+      return 3;
+   if(StringFind(sig_name, "STOCH") >= 0 || StringFind(sig_name, "STCH") >= 0)
+      return 4;
+   return -1;
+}
+
+string SignalGroupIndexToLabel(const int sgrp)
+{
+   if(sgrp == 0) return "SMC+POI";
+   if(sgrp == 1) return "HL-BRK";
+   if(sgrp == 2) return "ENG";
+   if(sgrp == 3) return "HMR/SS";
+   if(sgrp == 4) return "STOCH";
+   return "SIGNAL";
+}
+
+bool IsSignalGroupSessionPaused(const int r, const int sgrp, const datetime now_gmt)
+{
+   if(r < 0 || r >= ArraySize(g_rules) || sgrp < 0 || sgrp >= 5) return false;
+   if(g_rules[r].sig_pause_until[sgrp] > 0)
+   {
+      if(now_gmt < g_rules[r].sig_pause_until[sgrp])
+         return true;
+      // Session pause expired -> reset only this signal group's pause & loss counter
+      g_rules[r].sig_pause_until[sgrp]   = 0;
+      g_rules[r].sig_pause_label[sgrp]   = "";
+      g_rules[r].sig_consec_losses[sgrp] = 0;
+      SaveStateToFile();
+   }
+   return false;
+}
+
+void RecordSignalCycleOutcome(const int r, const string sig_name, const bool won)
+{
+   if(r < 0 || r >= ArraySize(g_rules)) return;
+   int sgrp = ResolveSignalGroupIndex(sig_name);
+   if(sgrp < 0 || sgrp >= 5) return;
+
+   if(won)
+   {
+      g_rules[r].sig_consec_losses[sgrp] = 0;
+      return;
+   }
+
+   g_rules[r].sig_consec_losses[sgrp]++;
+   int lim = MathMax(1, g_rules[r].max_loss);
+   if(g_rules[r].sig_consec_losses[sgrp] >= lim)
+   {
+      datetime resume_gmt = 0;
+      string sess_lbl = "";
+      ComputeNextSessionResumeGMT(g_rules[r].timeframe, resume_gmt, sess_lbl);
+      g_rules[r].sig_pause_until[sgrp]   = resume_gmt;
+      g_rules[r].sig_pause_label[sgrp]   = sess_lbl;
+      g_rules[r].sig_consec_losses[sgrp] = 0;
+      PrintFormat("[SIGNAL SESSION PAUSE] Rule #%d %s (%s) | Signal [%s] reached %d/%d consecutive losses -> [%s] paused until %s (other signals active)",
+                  r + 1, g_rules[r].symbol, TimeframeToShortStr(g_rules[r].timeframe),
+                  SignalGroupIndexToLabel(sgrp), lim, lim, SignalGroupIndexToLabel(sgrp), sess_lbl);
+   }
+}
+
 void ResetRuleCycle(const int r)
 {
    g_rules[r].cycle_active         = false;
@@ -2742,6 +4231,7 @@ void ResetRuleCycle(const int r)
    g_rules[r].wave_pos_cnt         = 0;
    g_rules[r].pending_stop_cnt     = 0;
    g_rules[r].wave_stop_placed     = false;
+   g_rules[r].wave_loss_counted    = false;
    g_rules[r].wave_open_price      = 0.0;
    g_rules[r].wave_sl_price        = 0.0;
    g_rules[r].wave_tp1_price       = 0.0;
@@ -2837,15 +4327,12 @@ void PlaceReverseStopOrders(const int r)
    ENUM_ORDER_TYPE stop_type = next_is_buy ? ORDER_TYPE_BUY_STOP : ORDER_TYPE_SELL_STOP;
    ENUM_POSITION_TYPE next_ptype = next_is_buy ? POSITION_TYPE_BUY : POSITION_TYPE_SELL;
 
-   // Trigger = SL of current wave + anti-wick buffer (% ATR); SL of Stop Order = Entry of current wave
-   double atr_buf = 0.0;
-   if(g_rules[r].stop_buf_atr_pct > 0.0)
-   {
-      double atr100 = CalculateATR100(sym, g_rules[r].timeframe, InpATRPeriod);
-      if(atr100 > 0.0) atr_buf = atr100 * (g_rules[r].stop_buf_atr_pct / 100.0);
-   }
-   double trigger_p = NormalizeDouble(next_is_buy ? (g_rules[r].wave_sl_price + atr_buf)
-                                                  : (g_rules[r].wave_sl_price - atr_buf), digits);
+   // Hardcoded Spread-Synced Stop Order Placement:
+   // - BUY_STOP (reversing a SELL whose SL is triggered by Ask) triggers on Ask -> placed at exact Ask SL level (wave_sl_price),
+   //   with SL at wave_open_price (Bid_0 = Ask_0 - spread) so entry-to-SL spread is preserved.
+   // - SELL_STOP (reversing a BUY whose SL is triggered by Bid) triggers on Bid -> placed at exact Bid SL level (wave_sl_price),
+   //   with SL at wave_open_price (Ask_0 = Bid_0 + spread) so entry-to-SL spread is preserved.
+   double trigger_p = NormalizeDouble(g_rules[r].wave_sl_price, digits);
    double stop_sl   = NormalizeDouble(g_rules[r].wave_open_price, digits);
 
    if(next_is_buy)
@@ -2949,7 +4436,8 @@ void PlaceReverseStopOrders(const int r)
    for(int k = 0; k < eff_split; k++)
    {
       string role_tag = plan_runner[k] ? "RN" : StringFormat("P%d", k + 1);
-      string cmt = StringFormat("SX|R%d|W%d|%s", g_rules[r].rule_id, next_step, role_tag);
+      string sig_tag  = SignalNameToCommentTag(g_rules[r].wave_signal_name);
+      string cmt      = StringFormat("SXP|R%d|W%d|%s|%s", g_rules[r].rule_id, next_step, role_tag, sig_tag);
       double exec_lot = 0.0;
       ulong ord_tkt = 0, deal_tkt = 0;
       if(SendOrderWithNoMoneyRetry(sym, stop_type, true, plan_lot[k], trigger_p, stop_sl, plan_tp[k], cmt, exec_lot, ord_tkt, deal_tkt))
@@ -2970,15 +4458,13 @@ void PlaceReverseStopOrders(const int r)
    }
    g_rules[r].pending_stop_cnt = placed;
    g_rules[r].wave_stop_placed = (placed > 0);
-   for(int i = 0; i < ArraySize(g_rules); i++)
-      g_rules[i].rule_id = i + 1;
-   SaveStateToFile();
+   SyncRuleIdsAndSave();
 }
 
-// Parse immutable rule_id & wave from deterministic comment format "SX|R<rule_id>|W<wave>|<role>"
+// Parse immutable rule_id & wave from deterministic comment format "SXP|R<rule_id>|W<wave>|<role>|<SIG>"
 bool ParseSRComment(const string cmt, int &out_rule_idx, int &out_wave, bool &out_is_runner)
 {
-   if(StringFind(cmt, "SX|R") != 0) return false;
+   if(StringFind(cmt, "SXP|R") != 0) return false;
    string parts[];
    int n = StringSplit(cmt, '|', parts);
    if(n < 4) return false;
@@ -3024,23 +4510,65 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,
    if(deal_tkt == 0 || WasDealProcessed(deal_tkt)) return;
    if(!HistoryDealSelect(deal_tkt)) return;
 
-   ulong magic = (ulong)HistoryDealGetInteger(deal_tkt, DEAL_MAGIC);
-   if(magic != InpMagicNumber) return;
-
-   MarkDealProcessed(deal_tkt);
-
    long   entry_type = HistoryDealGetInteger(deal_tkt, DEAL_ENTRY);
    long   reason     = HistoryDealGetInteger(deal_tkt, DEAL_REASON);
    ulong  pos_id     = (ulong)HistoryDealGetInteger(deal_tkt, DEAL_POSITION_ID);
+   ulong  deal_magic = (ulong)HistoryDealGetInteger(deal_tkt, DEAL_MAGIC);
    string sym        = HistoryDealGetString(deal_tkt, DEAL_SYMBOL);
    string cmt        = HistoryDealGetString(deal_tkt, DEAL_COMMENT);
    double deal_price = HistoryDealGetDouble(deal_tkt, DEAL_PRICE);
    double deal_vol   = HistoryDealGetDouble(deal_tkt, DEAL_VOLUME);
 
-   // Find rule index from comment (or fallback via tracked pending/wave tickets)
+   // On server-triggered TP / SL / Stop-Out closing deals, many brokers set DEAL_MAGIC = 0 and overwrite DEAL_COMMENT ("[tp ...]"/"[sl ...]").
+   // Always inspect the position's opening deal (DEAL_ENTRY_IN) via HistorySelectByPosition() so TP/SL deals are NEVER missed!
+   ulong  open_magic = deal_magic;
+   string open_cmt   = cmt;
+   double open_price = 0.0;
+   string open_sym   = sym;
+   if(pos_id > 0 && (entry_type == DEAL_ENTRY_OUT || entry_type == DEAL_ENTRY_OUT_BY || deal_magic == 0 || StringFind(cmt, "SXP|R") != 0))
+   {
+      ulong  om = 0;
+      string oc = "", os = "";
+      double op = 0.0;
+      if(GetPositionOpenDealMeta(pos_id, om, oc, op, os))
+      {
+         if(om != 0) open_magic = om;
+         if(oc != "") open_cmt = oc;
+         if(op > 0.0) open_price = op;
+         if(os != "" && sym == "") sym = os;
+      }
+      if(StringFind(open_cmt, "SXP|R") != 0 && entry_type == DEAL_ENTRY_IN && m_position.SelectByTicket(pos_id))
+      {
+         if(m_position.Magic() != 0) open_magic = m_position.Magic();
+         if(m_position.Comment() != "") open_cmt = m_position.Comment();
+      }
+   }
+
+   bool tracked_in_be = false;
+   int  be_rule_idx   = -1;
+   bool be_is_runner  = false;
+   string be_sig_name = "";
+   for(int b = 0; b < ArraySize(g_be_list); b++)
+   {
+      if(g_be_list[b].ticket == pos_id)
+      {
+         tracked_in_be = true;
+         be_rule_idx   = g_be_list[b].rule_idx;
+         be_is_runner  = g_be_list[b].is_runner;
+         be_sig_name   = g_be_list[b].signal_name;
+         if(open_price <= 0.0) open_price = g_be_list[b].open_price;
+         break;
+      }
+   }
+
+   if(deal_magic != InpMagicNumber && open_magic != InpMagicNumber && !tracked_in_be)
+      return;
+
+   MarkDealProcessed(deal_tkt);
+
    int r = -1, deal_wave = -1;
    bool is_runner = false;
-   if(!ParseSRComment(cmt, r, deal_wave, is_runner) || r < 0 || r >= ArraySize(g_rules))
+   if(!ParseSRComment(open_cmt, r, deal_wave, is_runner) || r < 0 || r >= ArraySize(g_rules))
    {
       r = -1;
       for(int i = 0; i < ArraySize(g_rules); i++)
@@ -3050,6 +4578,16 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,
             if(g_rules[i].wave_pos_tickets[k] == pos_id)
             { r = i; deal_wave = g_rules[i].cycle_step; is_runner = g_rules[i].wave_pos_is_runner[k]; break; }
          if(r >= 0) break;
+      }
+      if(r < 0 && tracked_in_be && be_rule_idx >= 0 && be_rule_idx < ArraySize(g_rules))
+      {
+         r = be_rule_idx;
+         is_runner = be_is_runner;
+      }
+      if(r < 0)
+      {
+         for(int i = 0; i < ArraySize(g_rules); i++)
+            if(g_rules[i].symbol == sym) { r = i; break; }
       }
    }
    if(r < 0 || r >= ArraySize(g_rules)) return;
@@ -3100,9 +4638,8 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,
                                                     TP_MODE_RR, g_rules[r].risk_reward_ratio, "", "", 1.0);
          double tp1_d    = (tp1_p > 0.0) ? MathAbs(tp1_p - pos_open) : MathAbs(pos_open - pos_sl);
 
-         if(deal_wave > g_rules[r].cycle_step)
+         if(deal_wave > g_rules[r].cycle_step || !g_rules[r].cycle_active)
          {
-            // Entering a new reverse wave! Previous wave(s) hit SL -> sync consecutive_losses = deal_wave
             g_rules[r].cycle_active       = true;
             g_rules[r].cycle_step         = deal_wave;
             g_rules[r].consecutive_losses = MathMax(g_rules[r].consecutive_losses, deal_wave);
@@ -3113,10 +4650,11 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,
             g_rules[r].wave_tp1_dist      = tp1_d;
             g_rules[r].wave_pos_cnt       = 0;
             g_rules[r].wave_stop_placed   = false;
+            g_rules[r].wave_loss_counted  = false;
             g_rules[r].pending_stop_cnt   = 0;
          }
 
-         if(g_rules[r].wave_pos_cnt < 16)
+         if(!IsTicketInCurrentWave(r, pos_id) && g_rules[r].wave_pos_cnt < 16)
          {
             int idx = g_rules[r].wave_pos_cnt;
             g_rules[r].wave_pos_tickets[idx]   = pos_id;
@@ -3124,14 +4662,12 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,
             g_rules[r].wave_pos_cnt++;
          }
 
-         string wave_sig = (g_rules[r].wave_signal_name != "") ? g_rules[r].wave_signal_name : "STOP-REV";
+         string wave_sig = (g_rules[r].wave_signal_name != "") ? g_rules[r].wave_signal_name : ExtractSignalFromComment(open_cmt);
+         if(wave_sig == "") wave_sig = "STOP-REV";
          RegisterBETracking(pos_id, r, sym, g_rules[r].timeframe, g_rules[r].enable_be_guard,
                             is_runner, (pos_tp <= 0.0), pos_open, tp1_p, tp1_d, wave_sig);
-         for(int i = 0; i < ArraySize(g_rules); i++)
-      g_rules[i].rule_id = i + 1;
-   SaveStateToFile();
+         SyncRuleIdsAndSave();
 
-         // Point 9: Push notification on Open Position (includes signal type!)
          string open_msg = StringFormat("[OPEN W%d %s] %s (%s) #%I64u %s | Sig: %s | Lot: %.2f | Open: %.5f | SL: %.5f | TP: %s",
                                         deal_wave, (is_runner ? "RUNNER" : "PRIMARY"), sym, TimeframeToShortStr(g_rules[r].timeframe),
                                         pos_id, (ptype == POSITION_TYPE_BUY ? "BUY" : "SELL"), wave_sig,
@@ -3142,31 +4678,40 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,
       return;
    }
 
-   // --- CASE 2: POSITION CLOSED (TP, SL, OR MANUAL/KILL-SWITCH) ---
+   // --- CASE 2: POSITION CLOSED (TP, SL, PROFIT-SL, OR MANUAL/KILL-SWITCH) ---
    if(entry_type == DEAL_ENTRY_OUT || entry_type == DEAL_ENTRY_OUT_BY)
    {
-      double net_money = GetPositionRealizedNetMoney(pos_id);
-      string cur = AccountCurrencySafe();
+      double net_money  = GetPositionRealizedNetMoney(pos_id);
+      string cur        = AccountCurrencySafe();
       bool in_active_wave = IsTicketInCurrentWave(r, pos_id);
+      double spread_now = MathMax(0.0, SymbolInfoDouble(sym, SYMBOL_ASK) - SymbolInfoDouble(sym, SYMBOL_BID));
+      double pt_now     = SymbolInfoDouble(sym, SYMBOL_POINT);
+      if(pt_now <= 0.0) pt_now = 0.00001;
+      bool is_near_be   = (open_price > 0.0 && MathAbs(deal_price - open_price) <= MathMax(spread_now * 2.5, pt_now * 5.0));
 
-      // Distinguish genuine Profit Win (TP hit or Kill-Switch/manual profit) from a BE SL stop-out
-      // (When Trail TP moved SL & pending Stop Order to BE, a DEAL_REASON_SL at BE must NOT delete the moved Stop Order!)
-      bool is_profit_win = (reason == DEAL_REASON_TP) || (reason != DEAL_REASON_SL && net_money > 0.0);
+      // Genuine Profit Win: TP hit, Kill-Switch/manual profit, or Locked Profit SL above BE (Runner Lock / BE Floor)
+      bool is_locked_profit_sl = (reason == DEAL_REASON_SL && net_money > 0.0001 && !is_near_be);
+      bool is_profit_win       = (reason == DEAL_REASON_TP) || (reason != DEAL_REASON_SL && net_money > 0.0001) || is_locked_profit_sl;
 
-      // 2A. HIT TAKE PROFIT / PROFIT EXIT (CYCLE WIN!)
+      // 2A. HIT TAKE PROFIT / PROFIT EXIT (CYCLE WIN OR RUNNER PROFIT!)
       if(is_profit_win)
       {
          string pos_sig = GetTrackedSignalName(pos_id, r);
+         if(pos_sig == "STOP-REV" || pos_sig == "")
+         {
+            string cmt_sig = ExtractSignalFromComment(open_cmt);
+            if(cmt_sig != "") pos_sig = cmt_sig;
+            else if(be_sig_name != "") pos_sig = be_sig_name;
+         }
+
          bool runner_still_open = false;
          if(in_active_wave && g_rules[r].cycle_active)
          {
             int won_wave = g_rules[r].cycle_step;
             ENUM_POSITION_TYPE won_dir = g_rules[r].wave_dir;
 
-            // Point 3: Clear ALL pending Stop Orders immediately on profit
             CancelCyclePendingOrders(r);
 
-            // Point 2: If Primary hit TP and Runner is still open -> Runner MUST move to BE ± Spread
             for(int k = 0; k < g_rules[r].wave_pos_cnt; k++)
             {
                ulong tk = g_rules[r].wave_pos_tickets[k];
@@ -3177,8 +4722,9 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,
                }
             }
 
-            // Exp Feature 1 & 2: Mark cycle WON -> next cycle re-enters SAME direction if enabled & reset cycle loss streak
-            bool keep_reentry = g_rules[r].enable_profit_reentry;
+            string won_sig_name = (g_rules[r].wave_signal_name != "") ? g_rules[r].wave_signal_name : pos_sig;
+            bool keep_reentry   = g_rules[r].enable_profit_reentry;
+            RecordSignalCycleOutcome(r, won_sig_name, true);
             ResetRuleCycle(r);
             g_rules[r].last_cycle_won           = keep_reentry;
             g_rules[r].last_win_dir             = won_dir;
@@ -3186,29 +4732,23 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,
             RecordCycleOutcome(r, true, won_wave);
          }
 
-         // Point 9: TP Push Notification MUST include profit in Money AND signal type
-         if(reason == DEAL_REASON_TP)
-         {
-            string tp_msg = StringFormat("[TP HIT] %s (%s) #%I64u | Sig: %s | Profit: +%.2f %s | Close: %.5f%s%s",
-                                         sym, TimeframeToShortStr(g_rules[r].timeframe), pos_id, pos_sig, net_money, cur, deal_price,
-                                         (in_active_wave ? " | Stop Orders Cleared" : " | Runner TP"),
-                                         (runner_still_open ? " | Runner -> BE" : ""));
-            DispatchPushAndAlert(tp_msg, g_notif_tp);
-         }
+         string hdr_tag   = (reason == DEAL_REASON_TP) ? "TP HIT" : (is_locked_profit_sl ? "PROFIT SL" : "PROFIT EXIT");
+         string role_note = in_active_wave ? " | Stop Orders Cleared" : (is_runner ? " | Runner Profit" : " | Profit Closed");
+         string tp_msg    = StringFormat("[%s] %s (%s) #%I64u | Sig: %s | Profit: +%.2f %s | Close: %.5f%s%s",
+                                         hdr_tag, sym, TimeframeToShortStr(g_rules[r].timeframe), pos_id, pos_sig, net_money, cur, deal_price,
+                                         role_note, (runner_still_open ? " | Runner -> BE" : ""));
+         DispatchPushAndAlert(tp_msg, g_notif_tp);
 
-         // Trigger immediate BE check on runner & update realtime monthly report
          if(runner_still_open) ProcessBEProtection();
          WriteMonthlyReportTxt(true);
          return;
       }
 
       // 2B. CLOSED AT LOSS (SL) — accumulate across active martingale streak (handles IN/OUT race)
-      if(net_money < 0.0 && g_rules[r].cycle_active && (in_active_wave || (deal_wave >= 0 && deal_wave <= g_rules[r].cycle_step)))
+      if(net_money < 0.0 && g_rules[r].cycle_active && (in_active_wave || (deal_wave >= 0 && deal_wave < g_rules[r].cycle_step)))
       {
-         g_rules[r].cycle_loss_money += net_money; // Accumulate negative money across streak
-         for(int i = 0; i < ArraySize(g_rules); i++)
-      g_rules[i].rule_id = i + 1;
-   SaveStateToFile();
+         g_rules[r].cycle_loss_money += net_money;
+         SyncRuleIdsAndSave();
       }
       WriteMonthlyReportTxt(true);
    }
@@ -3240,8 +4780,8 @@ void SyncActiveCycles()
       // 2. If all positions of current wave are now closed:
       if(open_in_wave == 0)
       {
-         // Check if any next-wave position already opened on this symbol (catch race condition)
-         bool next_wave_live = false;
+         // Check if any next-wave position already opened on this symbol (catch race condition or missed DEAL_ENTRY_IN)
+         int next_wave_num = -1;
          for(int i = PositionsTotal() - 1; i >= 0; i--)
          {
             if(!m_position.SelectByIndex(i)) continue;
@@ -3249,69 +4789,130 @@ void SyncActiveCycles()
             int pr = -1, pw = -1; bool prn = false;
             if(ParseSRComment(m_position.Comment(), pr, pw, prn) && pr == r && pw > g_rules[r].cycle_step)
             {
-               next_wave_live = true;
-               break;
+               if(pw > next_wave_num) next_wave_num = pw;
             }
          }
-         if(next_wave_live) continue;
+         if(next_wave_num > g_rules[r].cycle_step)
+         {
+            // Actively adopt live next-wave positions so cycle never stalls even if OnTradeTransaction lagged!
+            g_rules[r].cycle_step         = next_wave_num;
+            g_rules[r].consecutive_losses = MathMax(g_rules[r].consecutive_losses, next_wave_num);
+            g_rules[r].wave_pos_cnt       = 0;
+            g_rules[r].wave_stop_placed   = false;
+            g_rules[r].wave_loss_counted  = false;
+            g_rules[r].pending_stop_cnt   = 0;
+            for(int i = PositionsTotal() - 1; i >= 0; i--)
+            {
+               if(!m_position.SelectByIndex(i)) continue;
+               if(m_position.Symbol() != sym || m_position.Magic() != InpMagicNumber) continue;
+               int pr = -1, pw = -1; bool prn = false;
+               if(!ParseSRComment(m_position.Comment(), pr, pw, prn) || pr != r || pw != next_wave_num) continue;
+               if(g_rules[r].wave_pos_cnt < 16)
+               {
+                  int idx = g_rules[r].wave_pos_cnt;
+                  g_rules[r].wave_pos_tickets[idx]   = m_position.Ticket();
+                  g_rules[r].wave_pos_is_runner[idx] = prn;
+                  g_rules[r].wave_pos_cnt++;
+               }
+               g_rules[r].wave_dir        = m_position.PositionType();
+               g_rules[r].wave_open_price = m_position.PriceOpen();
+               if(m_position.StopLoss() > 0.0) g_rules[r].wave_sl_price = m_position.StopLoss();
+               if(!prn && m_position.TakeProfit() > 0.0)
+               {
+                  g_rules[r].wave_tp1_price = m_position.TakeProfit();
+                  g_rules[r].wave_tp1_dist  = MathAbs(m_position.TakeProfit() - m_position.PriceOpen());
+               }
+            }
+            SyncRuleIdsAndSave();
+            continue;
+         }
 
          // Evaluate net result of the wave that just closed
          double wave_net = 0.0;
          for(int k = 0; k < g_rules[r].wave_pos_cnt; k++)
             wave_net += GetPositionRealizedNetMoney(g_rules[r].wave_pos_tickets[k]);
 
-         if(wave_net < 0.0)
+         if(wave_net < -0.0001)
          {
-            int losses_now = MathMax(g_rules[r].consecutive_losses + 1, g_rules[r].cycle_step + 1);
-            g_rules[r].consecutive_losses = losses_now;
             int max_loss = MathMax(1, g_rules[r].max_loss);
-            if(losses_now >= max_loss)
+            if(!g_rules[r].wave_loss_counted)
             {
-               // Point 4 & Point 9: Max consecutive losses reached -> Cycle LOSS!
-               CancelCyclePendingOrders(r);
-               double total_loss_abs = MathAbs(g_rules[r].cycle_loss_money);
-               if(total_loss_abs < MathAbs(wave_net)) total_loss_abs = MathAbs(wave_net);
+               int losses_now = MathMax(g_rules[r].consecutive_losses + 1, g_rules[r].cycle_step + 1);
+               g_rules[r].consecutive_losses = losses_now;
+               g_rules[r].wave_loss_counted  = true;
 
-               // Exp Feature 1 & 2: Next cycle MUST use signals again; track 3x consecutive cycle losses -> Session Pause
-               g_rules[r].last_cycle_won = false;
-               g_rules[r].consecutive_cycle_losses++;
-               string sess_note = "";
-               int cyc_lim = MathMax(1, g_rules[r].cycle_loss_limit);
-               if(g_rules[r].consecutive_cycle_losses >= cyc_lim)
+               if(losses_now >= max_loss)
                {
-                  datetime resume_gmt = 0;
-                  string sess_lbl = "";
-                  ComputeNextSessionResumeGMT(g_rules[r].timeframe, resume_gmt, sess_lbl);
-                  g_rules[r].session_pause_until      = resume_gmt;
-                  g_rules[r].session_pause_label      = sess_lbl;
-                  g_rules[r].consecutive_cycle_losses = 0;
-                  g_monthly.session_pause_count++;
-                  sess_note = StringFormat(" | %dx CYCLE LOSS -> WAIT %s", cyc_lim, sess_lbl);
-               }
+                  CancelCyclePendingOrders(r);
+                  double total_loss_abs = MathAbs(g_rules[r].cycle_loss_money);
+                  if(total_loss_abs < MathAbs(wave_net)) total_loss_abs = MathAbs(wave_net);
 
-               string cd_note = (g_rules[r].max_loss_cooldown_bars > 0 && sess_note == "")
-                                ? StringFormat(" | Cooldown %d bars", g_rules[r].max_loss_cooldown_bars) : "";
-               string sl_sig  = (g_rules[r].wave_signal_name != "") ? g_rules[r].wave_signal_name : "STOP-REV";
-               string sl_msg  = StringFormat("[MAX LOSS %d/%d] %s (%s) Rule #%d | Sig: %s | Total Loss: -%.2f %s | Risk Reset%s%s",
-                                            losses_now, max_loss, sym, TimeframeToShortStr(g_rules[r].timeframe), r + 1,
-                                            sl_sig, total_loss_abs, AccountCurrencySafe(), cd_note, sess_note);
-               DispatchPushAndAlert(sl_msg, g_notif_sl);
-               ResetRuleCycle(r);
-               if(g_rules[r].max_loss_cooldown_bars > 0)
-                  g_rules[r].max_loss_cooldown_until = TimeGMT() + (g_rules[r].max_loss_cooldown_bars * PeriodSeconds(g_rules[r].timeframe));
-               RecordCycleOutcome(r, false, -1);
-               UpdateDashboardUI();
-               continue;
+                  string sl_sig = (g_rules[r].wave_signal_name != "") ? g_rules[r].wave_signal_name : "STOP-REV";
+
+                  // Layer 3: Per-signal consecutive loss counter & signal-only session pause
+                  RecordSignalCycleOutcome(r, sl_sig, false);
+
+                  // Layer 2: Global consecutive cycle losses on this rule -> full rule Session Pause
+                  g_rules[r].last_cycle_won = false;
+                  g_rules[r].consecutive_cycle_losses++;
+                  string sess_note = "";
+                  int cyc_lim = MathMax(1, g_rules[r].cycle_loss_limit);
+                  if(g_rules[r].consecutive_cycle_losses >= cyc_lim)
+                  {
+                     datetime resume_gmt = 0;
+                     string sess_lbl = "";
+                     ComputeNextSessionResumeGMT(g_rules[r].timeframe, resume_gmt, sess_lbl);
+                     g_rules[r].session_pause_until      = resume_gmt;
+                     g_rules[r].session_pause_label      = sess_lbl;
+                     g_rules[r].consecutive_cycle_losses = 0;
+                     g_monthly.session_pause_count++;
+                     sess_note = StringFormat(" | %dx CYCLE LOSS -> WAIT %s", cyc_lim, sess_lbl);
+                  }
+
+                  string cd_note = (g_rules[r].max_loss_cooldown_bars > 0 && sess_note == "")
+                                   ? StringFormat(" | Cooldown %d bars", g_rules[r].max_loss_cooldown_bars) : "";
+                  string sl_msg  = StringFormat("[MAX LOSS %d/%d] %s (%s) Rule #%d | Sig: %s | Total Loss: -%.2f %s | Risk Reset%s%s",
+                                               losses_now, max_loss, sym, TimeframeToShortStr(g_rules[r].timeframe), r + 1,
+                                               sl_sig, total_loss_abs, AccountCurrencySafe(), cd_note, sess_note);
+                  DispatchPushAndAlert(sl_msg, g_notif_sl);
+                  ResetRuleCycle(r);
+                  if(g_rules[r].max_loss_cooldown_bars > 0)
+                     g_rules[r].max_loss_cooldown_until = TimeGMT() + (g_rules[r].max_loss_cooldown_bars * PeriodSeconds(g_rules[r].timeframe));
+                  RecordCycleOutcome(r, false, -1);
+                  UpdateDashboardUI();
+                  continue;
+               }
+               SyncRuleIdsAndSave();
             }
-            // Stop Order mode and no pending stop orders remain -> deactivate cycle so next signal resumes
+
+            // If opposite Stop Order is still pending, keep cycle_active = true and WAIT for price to trigger it!
             if(CountRulePendingStopOrders(r) == 0)
             {
                g_rules[r].cycle_active = false;
                g_rules[r].wave_pos_cnt = 0;
-               for(int i = 0; i < ArraySize(g_rules); i++)
-      g_rules[i].rule_id = i + 1;
-   SaveStateToFile();
+               SyncRuleIdsAndSave();
             }
+         }
+         else if(wave_net > 0.0001)
+         {
+            // Fallback safeguard: wave closed in profit before OnTradeTransaction processed it -> handle as genuine CYCLE WIN!
+            int won_wave = g_rules[r].cycle_step;
+            ENUM_POSITION_TYPE won_dir = g_rules[r].wave_dir;
+            string won_sig = (g_rules[r].wave_signal_name != "") ? g_rules[r].wave_signal_name : "STOP-REV";
+            bool keep_reentry = g_rules[r].enable_profit_reentry;
+
+            CancelCyclePendingOrders(r);
+            RecordSignalCycleOutcome(r, won_sig, true);
+            ResetRuleCycle(r);
+            g_rules[r].last_cycle_won           = keep_reentry;
+            g_rules[r].last_win_dir             = won_dir;
+            g_rules[r].consecutive_cycle_losses = 0;
+            RecordCycleOutcome(r, true, won_wave);
+
+            string tp_msg = StringFormat("[TP HIT] %s (%s) Rule #%d | Sig: %s | Profit: +%.2f %s | Stop Orders Cleared",
+                                         sym, TimeframeToShortStr(g_rules[r].timeframe), r + 1, won_sig, wave_net, AccountCurrencySafe());
+            DispatchPushAndAlert(tp_msg, g_notif_tp);
+            UpdateDashboardUI();
          }
          else
          {
@@ -3320,9 +4921,7 @@ void SyncActiveCycles()
             CancelCyclePendingOrders(r);
             ResetRuleCycle(r);
             g_rules[r].last_cycle_won = false;
-            for(int i = 0; i < ArraySize(g_rules); i++)
-      g_rules[i].rule_id = i + 1;
-   SaveStateToFile();
+            SyncRuleIdsAndSave();
          }
       }
    }
@@ -3365,7 +4964,8 @@ void AdoptOpenEAPositions()
                            : ((sl_p > 0.0) ? ComputeTakeProfitPrice(sym, m_position.PositionType(), open_p, sl_p, spread, digits, TP_MODE_RR, rr, "", "", 1.0) : 0.0);
       double tp1_d       = (tp1_p > 0.0) ? MathAbs(tp1_p - open_p) : MathAbs(open_p - sl_p);
 
-      RegisterBETracking(tkt, r, sym, tf, be_on, is_rn, (tp_p <= 0.0), open_p, tp1_p, tp1_d);
+      string adopted_sig = ExtractSignalFromComment(m_position.Comment());
+      RegisterBETracking(tkt, r, sym, tf, be_on, is_rn, (tp_p <= 0.0), open_p, tp1_p, tp1_d, adopted_sig);
    }
 }
 
@@ -3428,6 +5028,9 @@ void ReconstructCyclesOnInit()
             if(m_position.Symbol() != sym || m_position.Magic() != InpMagicNumber) continue;
             int pr = -1, pw = -1; bool prn = false;
             if(!ParseSRComment(m_position.Comment(), pr, pw, prn) || pr != r || pw != max_live_wave) continue;
+            double p_op = m_position.PriceOpen(), p_sl = m_position.StopLoss();
+            bool p_be   = (m_position.PositionType() == POSITION_TYPE_BUY) ? (p_sl > p_op) : (p_sl > 0.0 && p_sl < p_op);
+            if(p_be && pend_wave <= 0) continue; // Detached BE position stays independent in g_be_list[]
             if(g_rules[r].wave_pos_cnt < 16)
             {
                int idx = g_rules[r].wave_pos_cnt;
@@ -3437,6 +5040,11 @@ void ReconstructCyclesOnInit()
             }
             g_rules[r].wave_dir        = m_position.PositionType();
             g_rules[r].wave_open_price = m_position.PriceOpen();
+            if(g_rules[r].wave_signal_name == "")
+            {
+               string rest_sig = ExtractSignalFromComment(m_position.Comment());
+               if(rest_sig != "") g_rules[r].wave_signal_name = rest_sig;
+            }
             if(m_position.StopLoss() > 0.0) g_rules[r].wave_sl_price = m_position.StopLoss();
             if(!prn && m_position.TakeProfit() > 0.0)
             {
@@ -3460,9 +5068,14 @@ void ReconstructCyclesOnInit()
 //+------------------------------------------------------------------+
 //| BINARY STATE PERSISTENCE (PER ACCOUNT — SCHEMA V3 EXP)           |
 //+------------------------------------------------------------------+
+bool IsTesterMode()
+{
+   return (MQLInfoInteger(MQL_TESTER) != 0 || MQLInfoInteger(MQL_OPTIMIZATION) != 0);
+}
+
 string GetStateFileName()
 {
-   return StringFormat("SREX_Rules_%I64d.bin", AccountInfoInteger(ACCOUNT_LOGIN));
+   return StringFormat("SREXP_Rules_%I64d.bin", AccountInfoInteger(ACCOUNT_LOGIN));
 }
 
 void WriteBinString(const int h, const string s)
@@ -3481,10 +5094,11 @@ string ReadBinString(const int h)
 
 void SaveStateToFile()
 {
+   if(IsTesterMode()) return; // Jangan simpan state .bin saat Strategy Tester / Optimization
    int h = FileOpen(GetStateFileName(), FILE_WRITE | FILE_BIN);
    if(h == INVALID_HANDLE) return;
 
-   FileWriteInteger(h, 8, INT_VALUE); // Schema Version 8 (full input/UI parity fields)
+   FileWriteInteger(h, 10, INT_VALUE); // Schema Version 10 (per-signal loss limits + wave_loss_counted)
    FileWriteInteger(h, g_master_power_enabled ? 1 : 0, INT_VALUE);
    FileWriteInteger(h, g_notif_open ? 1 : 0, INT_VALUE);
    FileWriteInteger(h, g_notif_sl   ? 1 : 0, INT_VALUE);
@@ -3536,7 +5150,7 @@ void SaveStateToFile()
       FileWriteInteger(h, g_rules[i].sig_engulfing ? 1 : 0, INT_VALUE);
       FileWriteInteger(h, g_rules[i].sig_hammer_ss ? 1 : 0, INT_VALUE);
       FileWriteInteger(h, g_rules[i].sig_stoch_ha  ? 1 : 0, INT_VALUE);
-      FileWriteInteger(h, g_rules[i].sig_n_breakout? 1 : 0, INT_VALUE);
+      FileWriteInteger(h, g_rules[i].sig_hl_breakout ? 1 : 0, INT_VALUE);
       FileWriteInteger(h, (int)g_rules[i].signal_mode, INT_VALUE);
       FileWriteDouble(h,  g_rules[i].martingale_mult);
       FileWriteInteger(h, g_rules[i].entry_split, INT_VALUE);
@@ -3605,6 +5219,20 @@ void SaveStateToFile()
       FileWriteLong(h,    (long)g_rules[i].session_pause_until);
       WriteBinString(h, g_rules[i].session_pause_label);
       WriteBinString(h, g_rules[i].wave_signal_name);
+      // Schema v9: SMC+POI & separate COMBO signal toggles
+      FileWriteInteger(h, g_rules[i].sig_smc_poi    ? 1 : 0, INT_VALUE);
+      FileWriteInteger(h, g_rules[i].combo_sig_eng  ? 1 : 0, INT_VALUE);
+      FileWriteInteger(h, g_rules[i].combo_sig_hmr  ? 1 : 0, INT_VALUE);
+      FileWriteInteger(h, g_rules[i].combo_sig_hlbrk ? 1 : 0, INT_VALUE);
+      FileWriteInteger(h, g_rules[i].combo_sig_smc  ? 1 : 0, INT_VALUE);
+      // Schema v10: Per-signal loss counters & session pause state + wave_loss_counted
+      FileWriteInteger(h, g_rules[i].wave_loss_counted ? 1 : 0, INT_VALUE);
+      for(int sg = 0; sg < 5; sg++)
+      {
+         FileWriteInteger(h, g_rules[i].sig_consec_losses[sg], INT_VALUE);
+         FileWriteLong(h,    (long)g_rules[i].sig_pause_until[sg]);
+         WriteBinString(h,   g_rules[i].sig_pause_label[sg]);
+      }
    }
    FileClose(h);
 }
@@ -3641,16 +5269,24 @@ void InitRuleRuntimeDefaults(SRRule &rule)
    rule.wave_signal_name         = "";
    rule.wave_pos_cnt             = 0;
    rule.wave_stop_placed         = false;
+   rule.wave_loss_counted        = false;
    rule.pending_stop_cnt         = 0;
+   for(int sg = 0; sg < 5; sg++)
+   {
+      rule.sig_consec_losses[sg] = 0;
+      rule.sig_pause_until[sg]   = 0;
+      rule.sig_pause_label[sg]   = "";
+   }
 }
 
 void LoadStateFromFile()
 {
+   if(IsTesterMode()) return; // Setiap sesi backtest dimulai bersih dari deposit awal
    int h = FileOpen(GetStateFileName(), FILE_READ | FILE_BIN);
    if(h == INVALID_HANDLE) return;
 
    int ver = FileReadInteger(h, INT_VALUE);
-   if(ver < 3 || ver > 8) { FileClose(h); return; }
+   if(ver < 3 || ver > 10) { FileClose(h); return; }
 
    g_master_power_enabled      = (FileReadInteger(h, INT_VALUE) != 0);
    g_notif_open                = (FileReadInteger(h, INT_VALUE) != 0);
@@ -3706,7 +5342,7 @@ void LoadStateFromFile()
       g_rules[i].sig_engulfing            = (FileReadInteger(h, INT_VALUE) != 0);
       g_rules[i].sig_hammer_ss            = (FileReadInteger(h, INT_VALUE) != 0);
       g_rules[i].sig_stoch_ha             = (FileReadInteger(h, INT_VALUE) != 0);
-      g_rules[i].sig_n_breakout           = (ver >= 4) ? (FileReadInteger(h, INT_VALUE) != 0) : InpDefaultSigNBreak;
+      g_rules[i].sig_hl_breakout          = (ver >= 4) ? (FileReadInteger(h, INT_VALUE) != 0) : InpAnySigHLBreak;
       g_rules[i].signal_mode              = (ENUM_SIGNAL_MODE)FileReadInteger(h, INT_VALUE);
       g_rules[i].martingale_mult          = FileReadDouble(h);
       g_rules[i].entry_split              = FileReadInteger(h, INT_VALUE);
@@ -3798,6 +5434,32 @@ void LoadStateFromFile()
       g_rules[i].session_pause_until      = (datetime)FileReadLong(h);
       g_rules[i].session_pause_label      = ReadBinString(h);
       g_rules[i].wave_signal_name         = (ver >= 5) ? ReadBinString(h) : "";
+      if(ver >= 9)
+      {
+         g_rules[i].sig_smc_poi    = (FileReadInteger(h, INT_VALUE) != 0);
+         g_rules[i].combo_sig_eng  = (FileReadInteger(h, INT_VALUE) != 0);
+         g_rules[i].combo_sig_hmr  = (FileReadInteger(h, INT_VALUE) != 0);
+         g_rules[i].combo_sig_hlbrk = (FileReadInteger(h, INT_VALUE) != 0);
+         g_rules[i].combo_sig_smc  = (FileReadInteger(h, INT_VALUE) != 0);
+      }
+      else
+      {
+         g_rules[i].sig_smc_poi    = InpAnySigSMC;
+         g_rules[i].combo_sig_eng  = g_rules[i].sig_engulfing;
+         g_rules[i].combo_sig_hmr  = g_rules[i].sig_hammer_ss;
+         g_rules[i].combo_sig_hlbrk = g_rules[i].sig_hl_breakout;
+         g_rules[i].combo_sig_smc  = InpComboSigSMC;
+      }
+      if(ver >= 10)
+      {
+         g_rules[i].wave_loss_counted = (FileReadInteger(h, INT_VALUE) != 0);
+         for(int sg = 0; sg < 5; sg++)
+         {
+            g_rules[i].sig_consec_losses[sg] = FileReadInteger(h, INT_VALUE);
+            g_rules[i].sig_pause_until[sg]   = (datetime)FileReadLong(h);
+            g_rules[i].sig_pause_label[sg]   = ReadBinString(h);
+         }
+      }
       SymbolSelect(g_rules[i].symbol, true);
    }
    FileClose(h);
@@ -3909,10 +5571,15 @@ void ResetFormDefaults()
    g_form_rr            = InpRiskRewardRatio;
    g_form_tp_tgt_b      = "";
    g_form_tp_tgt_s      = "";
-   g_form_sig_eng       = InpDefaultSigEng;
-   g_form_sig_hmr       = InpDefaultSigHmrSS;
-   g_form_sig_stoch     = InpDefaultSigStochHA;
-   g_form_sig_nbrk      = InpDefaultSigNBreak;
+   g_form_sig_eng       = InpAnySigEng;
+   g_form_sig_hmr       = InpAnySigHmrSS;
+   g_form_sig_stoch     = InpAnySigStoch;
+   g_form_sig_hlbrk     = InpAnySigHLBreak;
+   g_form_sig_smc       = InpAnySigSMC;
+   g_form_combo_eng     = InpComboSigEng;
+   g_form_combo_hmr     = InpComboSigHmrSS;
+   g_form_combo_hlbrk   = InpComboSigHLBreak;
+   g_form_combo_smc     = InpComboSigSMC;
    g_form_sig_mode      = InpDefaultSigMode;
    g_form_mart_mult     = InpMartingaleMult;
    g_form_entry_split   = InpEntrySplit;
@@ -3950,7 +5617,7 @@ void ResetFormDefaults()
    g_form_anti_chop     = InpUseAntiChop;
    g_form_min_adx       = InpMinADX;
    g_form_min_atr_rat   = InpMinATRRatio;
-   g_form_stop_buf_pct  = InpStopBufAtrPct;
+   g_form_stop_buf_pct  = 0.0;
    g_form_mart_tp_mult  = InpMartPrimaryRRMult;
    g_form_profit_reentry= InpEnableProfitReentry;
    g_form_reentry_smart = InpReentryUseTrend;
@@ -3981,7 +5648,12 @@ void LoadRuleIntoForm(const int idx)
    g_form_sig_eng       = g_rules[idx].sig_engulfing;
    g_form_sig_hmr       = g_rules[idx].sig_hammer_ss;
    g_form_sig_stoch     = g_rules[idx].sig_stoch_ha;
-   g_form_sig_nbrk      = g_rules[idx].sig_n_breakout;
+   g_form_sig_hlbrk     = g_rules[idx].sig_hl_breakout;
+   g_form_sig_smc       = g_rules[idx].sig_smc_poi;
+   g_form_combo_eng     = g_rules[idx].combo_sig_eng;
+   g_form_combo_hmr     = g_rules[idx].combo_sig_hmr;
+   g_form_combo_hlbrk   = g_rules[idx].combo_sig_hlbrk;
+   g_form_combo_smc     = g_rules[idx].combo_sig_smc;
    g_form_sig_mode      = g_rules[idx].signal_mode;
    g_form_mart_mult     = g_rules[idx].martingale_mult;
    g_form_entry_split   = g_rules[idx].entry_split;
@@ -4019,7 +5691,7 @@ void LoadRuleIntoForm(const int idx)
    g_form_anti_chop     = g_rules[idx].use_anti_chop;
    g_form_min_adx       = g_rules[idx].min_adx;
    g_form_min_atr_rat   = g_rules[idx].min_atr_ratio;
-   g_form_stop_buf_pct  = g_rules[idx].stop_buf_atr_pct;
+   g_form_stop_buf_pct  = 0.0;
    g_form_mart_tp_mult  = g_rules[idx].mart_primary_rr;
    g_form_profit_reentry= g_rules[idx].enable_profit_reentry;
    g_form_reentry_smart = g_rules[idx].reentry_use_trend;
@@ -4145,8 +5817,7 @@ void CaptureFormInputs()
    if(madx >= 0.0 && madx <= 100.0) g_form_min_adx = madx;
    double arat = ParseDoubleClean(GetEditTextSafe("INP_ATR_RAT", FormatFloatClean(g_form_min_atr_rat, 2)));
    if(arat >= 0.1 && arat <= 3.0) g_form_min_atr_rat = arat;
-   double sb = ParseDoubleClean(GetEditTextSafe("INP_STOP_BUF", FormatFloatClean(g_form_stop_buf_pct, 0)));
-   g_form_stop_buf_pct = MathMax(0.0, MathMin(100.0, sb));
+   g_form_stop_buf_pct = 0.0;
    double mt = ParseDoubleClean(GetEditTextSafe("INP_MART_TP", FormatFloatClean(g_form_mart_tp_mult, 2)));
    if(mt >= 0.5 && mt <= 2.0) g_form_mart_tp_mult = mt;
 
@@ -4171,8 +5842,8 @@ void CreateDashboardUI()
 
    CreateRect("WIN_BG",  root_x, root_y, win_w, win_h, CLR_PANEL_BG, CLR_BORDER_HARD);
    CreateRect("WIN_TOP", root_x, root_y, win_w, 36,    CLR_CARD_BG,  CLR_BORDER_HARD);
-   CreateLabel("WIN_TITLE", root_x + 14, root_y + 9, "STOP-REVERSE EXP TRADER", CLR_GOLD_NEON, 10, true);
-   CreateLabel("WIN_TAG",   root_x + 216, root_y + 11, "[RE-ENTRY + SESSION + TRAIL TP + REPORT]", CLR_CYAN_NEON, 8, true);
+   CreateLabel("WIN_TITLE", root_x + 14, root_y + 9, "STOP-REVERSE V1 TRADER", CLR_GOLD_NEON, 10, true);
+   CreateLabel("WIN_TAG",   root_x + 228, root_y + 11, "[PER-SIG LIMIT + SMC FIBO 61.8 + SPREAD STOP]", CLR_CYAN_NEON, 8, true);
 
    // Point 9: 3 Separate Push Notification Checkboxes right in top bar (Default ALL ON)
    CreateLabel("LBL_NOTIF_TOP", root_x + 560, root_y + 11, "PUSH:", CLR_TEXT_MED, 8, true);
@@ -4234,30 +5905,34 @@ void CreateDashboardUI()
                 (g_form_direction == TRADE_DIR_SELL ? CLR_BEAR_NEON : CLR_TEXT_MED),
                 (g_form_direction == TRADE_DIR_SELL ? CLR_BEAR_NEON : CLR_BORDER_HARD));
 
-   // Row B: Signals & Mode — ANY: ENG, HMR/SS, STOCH, N-BRK | COMBO: ENG+STCH+HA, HMR+STCH+HA, N-BRK+HA
+   // Row B: Signals & Mode — ANY: ENG, HMR/SS, STOCH, HL-BRK, SMC+POI | COMBO: ENG+S+HA, HMR+S+HA, HL-BRK+HA, SMC+HA
    ry = upper_y + 82;
    CreateLabel("LBL_SIGS", root_x + 22, ry + 3, "SIGNALS:", CLR_TEXT_PURE, 8, true);
    if(g_form_sig_mode == SIGNAL_MODE_COMBO)
    {
-      CreateButton("BTN_SIG_ENG",  root_x + 84,  ry, 120, 20, g_form_sig_eng  ? "[x] ENG+STCH+HA" : "[ ] ENG+STCH+HA",
-                   g_form_sig_eng  ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG, g_form_sig_eng  ? CLR_CYAN_NEON : CLR_TEXT_MED, g_form_sig_eng  ? CLR_CYAN_NEON : CLR_BORDER_HARD);
-      CreateButton("BTN_SIG_HMR",  root_x + 208, ry, 122, 20, g_form_sig_hmr  ? "[x] HMR+STCH+HA" : "[ ] HMR+STCH+HA",
-                   g_form_sig_hmr  ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG, g_form_sig_hmr  ? CLR_GOLD_NEON : CLR_TEXT_MED, g_form_sig_hmr  ? CLR_GOLD_NEON : CLR_BORDER_HARD);
-      CreateButton("BTN_SIG_NBRK", root_x + 334, ry, 102, 20, g_form_sig_nbrk ? "[x] N-BRK+HA"    : "[ ] N-BRK+HA",
-                   g_form_sig_nbrk ? CLR_POWER_ON_BG   : CLR_PANEL_BG, g_form_sig_nbrk ? CLR_BULL_NEON : CLR_TEXT_MED, g_form_sig_nbrk ? CLR_BULL_NEON : CLR_BORDER_HARD);
-      CreateButton("BTN_SIG_MODE", root_x + 440, ry, 118, 20, "MODE: COMBO", CLR_TAB_ACTIVE_BG, CLR_GOLD_NEON, CLR_GOLD_NEON);
+      CreateButton("BTN_CSIG_ENG",   root_x + 84,  ry, 92, 20, g_form_combo_eng   ? "[x] ENG+S+HA"  : "[ ] ENG+S+HA",
+                   g_form_combo_eng   ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG, g_form_combo_eng   ? CLR_CYAN_NEON : CLR_TEXT_MED, g_form_combo_eng   ? CLR_CYAN_NEON : CLR_BORDER_HARD);
+      CreateButton("BTN_CSIG_HMR",   root_x + 180, ry, 94, 20, g_form_combo_hmr   ? "[x] HMR+S+HA"  : "[ ] HMR+S+HA",
+                   g_form_combo_hmr   ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG, g_form_combo_hmr   ? CLR_GOLD_NEON : CLR_TEXT_MED, g_form_combo_hmr   ? CLR_GOLD_NEON : CLR_BORDER_HARD);
+      CreateButton("BTN_CSIG_HLBRK", root_x + 278, ry, 98, 20, g_form_combo_hlbrk ? "[x] HL-BRK+HA" : "[ ] HL-BRK+HA",
+                   g_form_combo_hlbrk ? CLR_POWER_ON_BG   : CLR_PANEL_BG, g_form_combo_hlbrk ? CLR_BULL_NEON : CLR_TEXT_MED, g_form_combo_hlbrk ? CLR_BULL_NEON : CLR_BORDER_HARD);
+      CreateButton("BTN_CSIG_SMC",   root_x + 380, ry, 84, 20, g_form_combo_smc   ? "[x] SMC+HA"    : "[ ] SMC+HA",
+                   g_form_combo_smc   ? CLR_POWER_ON_BG   : CLR_PANEL_BG, g_form_combo_smc   ? CLR_CYAN_NEON : CLR_TEXT_MED, g_form_combo_smc   ? CLR_CYAN_NEON : CLR_BORDER_HARD);
+      CreateButton("BTN_SIG_MODE",   root_x + 468, ry, 92, 20, "MODE: COMBO", CLR_TAB_ACTIVE_BG, CLR_GOLD_NEON, CLR_GOLD_NEON);
    }
    else
    {
-      CreateButton("BTN_SIG_ENG",   root_x + 84,  ry, 72,  20, g_form_sig_eng   ? "[x] ENG"    : "[ ] ENG",
+      CreateButton("BTN_SIG_ENG",   root_x + 84,  ry, 62, 20, g_form_sig_eng   ? "[x] ENG"     : "[ ] ENG",
                    g_form_sig_eng   ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG, g_form_sig_eng   ? CLR_CYAN_NEON : CLR_TEXT_MED, g_form_sig_eng   ? CLR_CYAN_NEON : CLR_BORDER_HARD);
-      CreateButton("BTN_SIG_HMR",   root_x + 160, ry, 84,  20, g_form_sig_hmr   ? "[x] HMR/SS" : "[ ] HMR/SS",
+      CreateButton("BTN_SIG_HMR",   root_x + 150, ry, 72, 20, g_form_sig_hmr   ? "[x] HMR/SS"  : "[ ] HMR/SS",
                    g_form_sig_hmr   ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG, g_form_sig_hmr   ? CLR_GOLD_NEON : CLR_TEXT_MED, g_form_sig_hmr   ? CLR_GOLD_NEON : CLR_BORDER_HARD);
-      CreateButton("BTN_SIG_STOCH", root_x + 248, ry, 84,  20, g_form_sig_stoch ? "[x] STOCH"  : "[ ] STOCH",
+      CreateButton("BTN_SIG_STOCH", root_x + 226, ry, 70, 20, g_form_sig_stoch ? "[x] STOCH"   : "[ ] STOCH",
                    g_form_sig_stoch ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG, g_form_sig_stoch ? CLR_BULL_NEON : CLR_TEXT_MED, g_form_sig_stoch ? CLR_BULL_NEON : CLR_BORDER_HARD);
-      CreateButton("BTN_SIG_NBRK",  root_x + 336, ry, 84,  20, g_form_sig_nbrk  ? "[x] N-BRK"  : "[ ] N-BRK",
-                   g_form_sig_nbrk  ? CLR_POWER_ON_BG   : CLR_PANEL_BG, g_form_sig_nbrk  ? CLR_BULL_NEON : CLR_TEXT_MED, g_form_sig_nbrk  ? CLR_BULL_NEON : CLR_BORDER_HARD);
-      CreateButton("BTN_SIG_MODE",  root_x + 424, ry, 134, 20, "MODE: ANY (OR)", CLR_PANEL_BG, CLR_CYAN_NEON, CLR_CYAN_NEON);
+      CreateButton("BTN_SIG_HLBRK", root_x + 300, ry, 76, 20, g_form_sig_hlbrk ? "[x] HL-BRK"  : "[ ] HL-BRK",
+                   g_form_sig_hlbrk ? CLR_POWER_ON_BG   : CLR_PANEL_BG, g_form_sig_hlbrk ? CLR_BULL_NEON : CLR_TEXT_MED, g_form_sig_hlbrk ? CLR_BULL_NEON : CLR_BORDER_HARD);
+      CreateButton("BTN_SIG_SMC",   root_x + 380, ry, 84, 20, g_form_sig_smc   ? "[x] SMC+POI" : "[ ] SMC+POI",
+                   g_form_sig_smc   ? CLR_POWER_ON_BG   : CLR_PANEL_BG, g_form_sig_smc   ? CLR_CYAN_NEON : CLR_TEXT_MED, g_form_sig_smc   ? CLR_CYAN_NEON : CLR_BORDER_HARD);
+      CreateButton("BTN_SIG_MODE",  root_x + 468, ry, 92, 20, "MODE: ANY", CLR_PANEL_BG, CLR_CYAN_NEON, CLR_CYAN_NEON);
    }
 
    // Row C: SL Mode (ATR% 100% default / RANGE / TARGET)
@@ -4468,11 +6143,9 @@ void CreateDashboardUI()
    CreateEdit("INP_MIN_ADX", root_x + 190, ry, 34, 20, FormatFloatClean(g_form_min_adx, 1), CLR_CANVAS_BG, CLR_CYAN_NEON);
    CreateLabel("LBL_ATRR", root_x + 228, ry + 3, "RAT:", CLR_TEXT_MED, 7, true);
    CreateEdit("INP_ATR_RAT", root_x + 254, ry, 36, 20, FormatFloatClean(g_form_min_atr_rat, 2), CLR_CANVAS_BG, CLR_GOLD_NEON);
-   CreateLabel("LBL_SBUF", root_x + 294, ry + 3, "BUF%:", CLR_TEXT_MED, 7, true);
-   CreateEdit("INP_STOP_BUF", root_x + 328, ry, 32, 20, FormatFloatClean(g_form_stop_buf_pct, 0), CLR_CANVAS_BG, CLR_GOLD_NEON);
-   CreateLabel("LBL_MTP", root_x + 364, ry + 3, "W1TP:", CLR_TEXT_MED, 7, true);
-   CreateEdit("INP_MART_TP", root_x + 396, ry, 36, 20, FormatFloatClean(g_form_mart_tp_mult, 2), CLR_CANVAS_BG, CLR_CYAN_NEON);
-   CreateLabel("LBL_APING_H", root_x + 438, ry + 3, "(StopOrd Mode)", CLR_TEXT_MED, 7, false);
+   CreateLabel("LBL_MTP", root_x + 296, ry + 3, "W1TP:", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_MART_TP", root_x + 330, ry, 38, 20, FormatFloatClean(g_form_mart_tp_mult, 2), CLR_CANVAS_BG, CLR_CYAN_NEON);
+   CreateLabel("LBL_APING_H", root_x + 374, ry + 3, "(Exact SL Stop: HC)", CLR_GOLD_NEON, 7, true);
 
    // Row I6: Profit Re-Entry & Smart Re-Entry Guard
    ry = upper_y + 110;
@@ -4641,8 +6314,8 @@ void UpdatePreviewTerminalBox()
                dd_ref, g_monthly.total_cycles, g_monthly.win_cycles, g_monthly.loss_cycles),
                (dd_ref >= 15.0 ? CLR_BEAR_NEON : CLR_TEXT_MED), 8, false);
    y += lh;
-   CreateLabel("SIM_L_G5", prev_x + 12, y, StringFormat("Rev: STOP ORDER | Chop:%s (ADX%.0f/R%.2f) | Buf:%.0f%% | W1TP:%.2fx",
-               (g_form_anti_chop ? "ON" : "OFF"), g_form_min_adx, g_form_min_atr_rat, g_form_stop_buf_pct, g_form_mart_tp_mult), CLR_CYAN_NEON, 7, false);
+   CreateLabel("SIM_L_G5", prev_x + 12, y, StringFormat("Rev: EXACT SL STOP (0%% Buf) | Chop:%s (ADX%.0f/R%.2f) | W1TP:%.2fx",
+               (g_form_anti_chop ? "ON" : "OFF"), g_form_min_adx, g_form_min_atr_rat, g_form_mart_tp_mult), CLR_CYAN_NEON, 7, false);
    y += lh;
    CreateLabel("SIM_L_G6", prev_x + 12, y, StringFormat("Runner Lock: %.1fx->%.1fx | %.1fx->%.1fx | ReEntry:%s Smart:%s Ext:%.1fx Clr:%.2fx",
                g_form_rn_lk1_trig, g_form_rn_lk1_sl, g_form_rn_lk2_trig, g_form_rn_lk2_sl,
@@ -4762,19 +6435,13 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
    if(btn == "BTN_TOGGLE_MASTER")
    {
       g_master_power_enabled = !g_master_power_enabled;
-      for(int i = 0; i < ArraySize(g_rules); i++)
-      g_rules[i].rule_id = i + 1;
-   SaveStateToFile();
+      SyncRuleIdsAndSave();
       CreateDashboardUI();
       return;
    }
    if(btn == "BTN_NOTIF_OPEN") { g_notif_open = !g_notif_open; SaveStateToFile(); CreateDashboardUI(); return; }
-   if(btn == "BTN_NOTIF_SL")   { g_notif_sl   = !g_notif_sl;   for(int i = 0; i < ArraySize(g_rules); i++)
-      g_rules[i].rule_id = i + 1;
-   SaveStateToFile(); CreateDashboardUI(); return; }
-   if(btn == "BTN_NOTIF_TP")   { g_notif_tp   = !g_notif_tp;   for(int i = 0; i < ArraySize(g_rules); i++)
-      g_rules[i].rule_id = i + 1;
-   SaveStateToFile(); CreateDashboardUI(); return; }
+   if(btn == "BTN_NOTIF_SL")   { g_notif_sl   = !g_notif_sl;   SyncRuleIdsAndSave(); CreateDashboardUI(); return; }
+   if(btn == "BTN_NOTIF_TP")   { g_notif_tp   = !g_notif_tp;   SyncRuleIdsAndSave(); CreateDashboardUI(); return; }
 
    // Capture current text fields before any toggle rebuilds UI
    CaptureFormInputs();
@@ -4788,10 +6455,15 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
    if(btn == "BTN_DIR_BUY")  { g_form_direction = TRADE_DIR_BUY;  CreateDashboardUI(); return; }
    if(btn == "BTN_DIR_SELL") { g_form_direction = TRADE_DIR_SELL; CreateDashboardUI(); return; }
 
-   if(btn == "BTN_SIG_ENG")   { g_form_sig_eng   = !g_form_sig_eng;   CreateDashboardUI(); return; }
-   if(btn == "BTN_SIG_HMR")   { g_form_sig_hmr   = !g_form_sig_hmr;   CreateDashboardUI(); return; }
-   if(btn == "BTN_SIG_STOCH") { g_form_sig_stoch = !g_form_sig_stoch; CreateDashboardUI(); return; }
-   if(btn == "BTN_SIG_NBRK")  { g_form_sig_nbrk  = !g_form_sig_nbrk;  CreateDashboardUI(); return; }
+   if(btn == "BTN_SIG_ENG")   { g_form_sig_eng    = !g_form_sig_eng;    CreateDashboardUI(); return; }
+   if(btn == "BTN_SIG_HMR")   { g_form_sig_hmr    = !g_form_sig_hmr;    CreateDashboardUI(); return; }
+   if(btn == "BTN_SIG_STOCH") { g_form_sig_stoch  = !g_form_sig_stoch;  CreateDashboardUI(); return; }
+   if(btn == "BTN_SIG_HLBRK")  { g_form_sig_hlbrk   = !g_form_sig_hlbrk;   CreateDashboardUI(); return; }
+   if(btn == "BTN_SIG_SMC")    { g_form_sig_smc     = !g_form_sig_smc;     CreateDashboardUI(); return; }
+   if(btn == "BTN_CSIG_ENG")   { g_form_combo_eng   = !g_form_combo_eng;   CreateDashboardUI(); return; }
+   if(btn == "BTN_CSIG_HMR")   { g_form_combo_hmr   = !g_form_combo_hmr;   CreateDashboardUI(); return; }
+   if(btn == "BTN_CSIG_HLBRK") { g_form_combo_hlbrk = !g_form_combo_hlbrk; CreateDashboardUI(); return; }
+   if(btn == "BTN_CSIG_SMC")  { g_form_combo_smc  = !g_form_combo_smc;  CreateDashboardUI(); return; }
    if(btn == "BTN_SIG_MODE")
    {
       g_form_sig_mode = (g_form_sig_mode == SIGNAL_MODE_ANY) ? SIGNAL_MODE_COMBO : SIGNAL_MODE_ANY;
@@ -4878,7 +6550,12 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
       r_obj.sig_engulfing      = g_form_sig_eng;
       r_obj.sig_hammer_ss      = g_form_sig_hmr;
       r_obj.sig_stoch_ha       = g_form_sig_stoch;
-      r_obj.sig_n_breakout     = g_form_sig_nbrk;
+      r_obj.sig_hl_breakout    = g_form_sig_hlbrk;
+      r_obj.sig_smc_poi        = g_form_sig_smc;
+      r_obj.combo_sig_eng      = g_form_combo_eng;
+      r_obj.combo_sig_hmr      = g_form_combo_hmr;
+      r_obj.combo_sig_hlbrk    = g_form_combo_hlbrk;
+      r_obj.combo_sig_smc      = g_form_combo_smc;
       r_obj.signal_mode        = g_form_sig_mode;
       r_obj.martingale_mult    = MathMax(1.0, g_form_mart_mult);
       r_obj.entry_split        = MathMax(1, MathMin(16, g_form_entry_split));
@@ -4941,6 +6618,14 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
             r_obj.last_cycle_won           = g_rules[eidx].last_cycle_won;
             r_obj.last_win_dir             = g_rules[eidx].last_win_dir;
             r_obj.consecutive_cycle_losses = g_rules[eidx].consecutive_cycle_losses;
+            r_obj.session_pause_until      = g_rules[eidx].session_pause_until;
+            r_obj.session_pause_label      = g_rules[eidx].session_pause_label;
+            for(int sg = 0; sg < 5; sg++)
+            {
+               r_obj.sig_consec_losses[sg] = g_rules[eidx].sig_consec_losses[sg];
+               r_obj.sig_pause_until[sg]   = g_rules[eidx].sig_pause_until[sg];
+               r_obj.sig_pause_label[sg]   = g_rules[eidx].sig_pause_label[sg];
+            }
             if(g_rules[eidx].cycle_active)
             {
                r_obj.cycle_active         = g_rules[eidx].cycle_active;
@@ -4957,6 +6642,7 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
                r_obj.wave_signal_name     = g_rules[eidx].wave_signal_name;
                r_obj.wave_pos_cnt         = g_rules[eidx].wave_pos_cnt;
                r_obj.wave_stop_placed     = g_rules[eidx].wave_stop_placed;
+               r_obj.wave_loss_counted    = g_rules[eidx].wave_loss_counted;
                r_obj.pending_stop_cnt     = g_rules[eidx].pending_stop_cnt;
                for(int k = 0; k < 16; k++)
                {
@@ -4979,9 +6665,7 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
          g_rules[sz] = r_obj;
       }
       PrewarmStochAndBooks();
-      for(int i = 0; i < ArraySize(g_rules); i++)
-      g_rules[i].rule_id = i + 1;
-   SaveStateToFile();
+      SyncRuleIdsAndSave();
       CreateDashboardUI();
       return;
    }
@@ -5007,13 +6691,17 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
             g_rules[idx].consecutive_cycle_losses = 0;
             g_rules[idx].session_pause_until      = 0;
             g_rules[idx].session_pause_label      = "";
+            for(int sg = 0; sg < 5; sg++)
+            {
+               g_rules[idx].sig_consec_losses[sg] = 0;
+               g_rules[idx].sig_pause_until[sg]   = 0;
+               g_rules[idx].sig_pause_label[sg]   = "";
+            }
             ArmRuleStartGuard(g_rules[idx]);
             PrintFormat("[MANUAL RESET] Rule #%d %s re-activated -> pending stops cleared & cycle reset to W0 L:0/%d",
                         idx + 1, g_rules[idx].symbol, g_rules[idx].max_loss);
          }
-         for(int i = 0; i < ArraySize(g_rules); i++)
-      g_rules[i].rule_id = i + 1;
-   SaveStateToFile();
+         SyncRuleIdsAndSave();
          UpdateDashboardUI();
       }
       return;
@@ -5036,9 +6724,7 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
          ArrayResize(g_rules, total - 1);
          if(g_editing_rule_idx == idx) g_editing_rule_idx = -1;
          else if(g_editing_rule_idx > idx) g_editing_rule_idx--;
-         for(int i = 0; i < ArraySize(g_rules); i++)
-      g_rules[i].rule_id = i + 1;
-   SaveStateToFile();
+         SyncRuleIdsAndSave();
          CreateDashboardUI();
       }
       return;
@@ -5067,6 +6753,16 @@ void ExecuteInitialEntry(const int r, const bool is_buy, const string sig_name,
    double base_risk_m = 0.0;
    double base_lot = CalculateLotSize(sym, g_rules[r].lot_mode, g_rules[r].lot_value, entry_p, norm_sl, base_risk_m);
 
+   bool has_open_before = (CountRuleOpenPositions(r) > 0);
+   bool is_cont_detach  = (has_open_before && g_rules[r].cycle_active && AreRuleOpenPositionsSLInProfit(r));
+   if(is_cont_detach)
+   {
+      // Lepas gelombang lama yang seluruh posisinya sudah BE/profit (tetap dikawal mandiri oleh g_be_list[]),
+      // sehingga entri Continuation baru mulai bersih dari W0 (risiko 1x) tanpa mewarisi step/loss gelombang lama.
+      CancelCyclePendingOrders(r);
+      ResetRuleCycle(r);
+   }
+
    // If resuming after a streak where pending stop never filled (rare), apply current step multiplier
    int start_step = g_rules[r].consecutive_losses;
    double mult_pow = MathPow(MathMax(1.0, g_rules[r].martingale_mult), (double)start_step);
@@ -5074,12 +6770,17 @@ void ExecuteInitialEntry(const int r, const bool is_buy, const string sig_name,
                      ? NormalizeLotSize(sym, base_lot * mult_pow)
                      : RiskMoneyToLot(sym, base_risk_m * mult_pow, entry_p, norm_sl);
 
+   bool is_cont_entry = false;
    string p_role = "P1";
    if(StringFind(sig_name, "RE-ENTRY") == 0)
       p_role = "P1[RE]";
-   else if(CountRuleOpenPositions(r) > 0)
+   else if(has_open_before)
+   {
       p_role = "P1[CONT]";
-   string cmt = StringFormat("SX|R%d|W%d|%s", g_rules[r].rule_id, start_step, p_role);
+      is_cont_entry = true;
+   }
+   string sig_tag = SignalNameToCommentTag(sig_name);
+   string cmt = StringFormat("SXP|R%d|W%d|%s|%s", g_rules[r].rule_id, start_step, p_role, sig_tag);
    double exec_lot = 0.0;
    ulong ord_tkt = 0, deal_tkt = 0;
 
@@ -5090,6 +6791,15 @@ void ExecuteInitialEntry(const int r, const bool is_buy, const string sig_name,
       return;
    }
    if(deal_tkt > 0) MarkDealProcessed(deal_tkt); // Prevent duplicate Open notif in OnTradeTransaction
+
+   if(g_is_tester)
+   {
+      g_tdiag.entries_opened++;
+      if(is_cont_entry) g_tdiag.entries_cont++;
+      int sgrp_d = ResolveSignalGroupIndex(sig_name);
+      if(sgrp_d >= 0 && sgrp_d < 5) g_tdiag.entries_by_sig[sgrp_d]++;
+      else                          g_tdiag.entries_by_sig[5]++;
+   }
 
    ulong pos_tkt = ResolvePositionTicket(ord_tkt, deal_tkt, sym);
    ulong final_tkt = (pos_tkt > 0) ? pos_tkt : ord_tkt;
@@ -5112,6 +6822,7 @@ void ExecuteInitialEntry(const int r, const bool is_buy, const string sig_name,
    g_rules[r].wave_pos_is_runner[0]= false;
    g_rules[r].wave_pos_cnt         = 1;
    g_rules[r].wave_stop_placed     = false;
+   g_rules[r].wave_loss_counted    = false;
 
    RegisterBETracking(final_tkt, r, sym, g_rules[r].timeframe, g_rules[r].enable_be_guard,
                       false, (norm_tp <= 0.0), actual_open, norm_tp, tp1_dist, sig_name);
@@ -5136,9 +6847,7 @@ void ExecuteInitialEntry(const int r, const bool is_buy, const string sig_name,
    if(g_rules[r].max_orders > 0 && g_rules[r].orders_opened_count >= g_rules[r].max_orders)
       g_rules[r].active = false;
 
-   for(int i = 0; i < ArraySize(g_rules); i++)
-      g_rules[i].rule_id = i + 1;
-   SaveStateToFile();
+   SyncRuleIdsAndSave();
    UpdateDashboardUI();
 }
 
@@ -5158,12 +6867,17 @@ void CheckDirectionSignal(const int r, const bool is_buy, const double ask, cons
    bool delay_ok = false;
    bool tf_close_pending_confirm = false;
 
-   bool needs_stoch_gate = g_rules[r].sig_stoch_ha ||
-                           (g_rules[r].signal_mode == SIGNAL_MODE_COMBO && (g_rules[r].sig_engulfing || g_rules[r].sig_hammer_ss));
+   bool is_combo_mode = (g_rules[r].signal_mode == SIGNAL_MODE_COMBO);
+   // Hanya tahan bar jika SEMUA sinyal aktif murni bergantung pada Stochastic (agar sinyal non-Stoch seperti HL-BRK/ENG/HMR/SMC Breakout tidak ikut terblokir)
+   bool has_non_stoch_sig = is_combo_mode
+                            ? (g_rules[r].combo_sig_hlbrk || g_rules[r].combo_sig_smc)
+                            : (g_rules[r].sig_engulfing || g_rules[r].sig_hammer_ss || g_rules[r].sig_hl_breakout || g_rules[r].sig_smc_poi);
+   bool stoch_only_active = !has_non_stoch_sig &&
+                            (is_combo_mode ? (g_rules[r].combo_sig_eng || g_rules[r].combo_sig_hmr) : g_rules[r].sig_stoch_ha);
    if(g_rules[r].delay_is_tf_close)
    {
       shift = 1;
-      if(!reentry_no_signal && needs_stoch_gate && !IsStochReady(sym, tf, shift)) return;
+      if(!reentry_no_signal && stoch_only_active && !IsStochReady(sym, tf, shift)) return;
       datetime prev_chk = is_buy ? g_rules[r].bull_last_checked_bar : g_rules[r].bear_last_checked_bar;
       if(prev_chk == 0)
       {
@@ -5184,9 +6898,10 @@ void CheckDirectionSignal(const int r, const bool is_buy, const double ask, cons
          }
          else
          {
+            // Pastikan candle tutup (Bar 1) tetap dievaluasi minimal 1x walau tick pertama lewat confirm_win
             if(is_buy) g_rules[r].bull_last_checked_bar = cur_bar_time;
             else       g_rules[r].bear_last_checked_bar = cur_bar_time;
-            if(!g_rules[r].enable_tick_filter) delay_ok = true;
+            delay_ok = true;
          }
       }
    }
@@ -5219,10 +6934,27 @@ void CheckDirectionSignal(const int r, const bool is_buy, const double ask, cons
    }
    else
    {
-      // 1. Strong Engulfing
+      datetime now_gmt_sig = TimeGMT();
+      bool blk_smc   = IsSignalGroupSessionPaused(r, 0, now_gmt_sig);
+      bool blk_hlbrk = IsSignalGroupSessionPaused(r, 1, now_gmt_sig);
+      bool blk_eng   = IsSignalGroupSessionPaused(r, 2, now_gmt_sig);
+      bool blk_hmr   = IsSignalGroupSessionPaused(r, 3, now_gmt_sig);
+      bool blk_stoch = IsSignalGroupSessionPaused(r, 4, now_gmt_sig);
+
+      bool en_smc   = !blk_smc   && (is_combo_mode ? g_rules[r].combo_sig_smc   : g_rules[r].sig_smc_poi);
+      bool en_hlbrk = !blk_hlbrk && (is_combo_mode ? g_rules[r].combo_sig_hlbrk : g_rules[r].sig_hl_breakout);
+      bool en_eng   = !blk_eng   && (is_combo_mode ? g_rules[r].combo_sig_eng   : g_rules[r].sig_engulfing);
+      bool en_hmr   = !blk_hmr   && (is_combo_mode ? g_rules[r].combo_sig_hmr   : g_rules[r].sig_hammer_ss);
+      bool en_stoch = is_combo_mode ? (en_eng || en_hmr) : (!blk_stoch && g_rules[r].sig_stoch_ha);
+
+      // Filter Tren EMA Terpadu (default EMA 200: Searah Tren / Counter Trend / OFF) untuk SELURUH sinyal Non-SMC
+      bool any_nonsmc_enabled = (en_eng || en_hmr || en_stoch || en_hlbrk);
+      bool nonsmc_ema_ok      = any_nonsmc_enabled ? CheckNonSMCEmaFilter(sym, tf, shift, is_buy) : true;
+
+      // 1. Strong Engulfing (OHLC biasa + Filter EMA Non-SMC)
       bool eng_ok = false;
       double eng_sl = 0.0, dummy_p = 0.0;
-      if(g_rules[r].sig_engulfing)
+      if(en_eng && nonsmc_ema_ok)
       {
          double anchor = 0.0;
          bool hit = is_buy ? IsStrongBullishEngulfingBreak(sym, tf, shift, anchor, dummy_p)
@@ -5230,15 +6962,16 @@ void CheckDirectionSignal(const int r, const bool is_buy, const double ask, cons
          if(hit)
          {
             eng_ok = true;
+            if(g_is_tester) g_tdiag.eng_hits++;
             eng_sl = ComputeStopLossPrice(sym, tf, ptype, anchor, entry_p, spread, digits,
                                           g_rules[r].sl_mode, g_rules[r].sl_value, g_rules[r].sl_target_buy, g_rules[r].sl_target_sell);
          }
       }
 
-      // 2. Strong Hammer / Shooting Star
+      // 2. Strong Hammer / Shooting Star (OHLC biasa + Filter EMA Non-SMC)
       bool hmr_ok = false;
       double hmr_sl = 0.0;
-      if(g_rules[r].sig_hammer_ss)
+      if(en_hmr && nonsmc_ema_ok)
       {
          double anchor = 0.0;
          bool hit = is_buy ? IsStrongHammer(sym, tf, shift, anchor, dummy_p)
@@ -5246,64 +6979,114 @@ void CheckDirectionSignal(const int r, const bool is_buy, const double ask, cons
          if(hit)
          {
             hmr_ok = true;
+            if(g_is_tester) g_tdiag.hmr_hits++;
             hmr_sl = ComputeStopLossPrice(sym, tf, ptype, anchor, entry_p, spread, digits,
                                           g_rules[r].sl_mode, g_rules[r].sl_value, g_rules[r].sl_target_buy, g_rules[r].sl_target_sell);
          }
       }
 
-      // 3. Pure Stochastic (M5+ strictly confirms M1 OB/OS; also required by COMBO ENG/HMR)
+      // 3. Stochastic (OHLC biasa + Filter EMA Non-SMC; M5+ wajib konfirmasi M1 OB/OS proporsional)
+      // - Mode ANY (STOCH mandiri): wajib masih di <OS / >OB pada bar sinyal
+      // - Mode COMBO (ENG+S+HA / HMR+S+HA): cukup pernah di <OS / >OB dalam 1..InpStochRecentBars bar terakhir + berbelok searah
       bool stoch_ok = false;
       double stoch_sl = 0.0;
-      if(needs_stoch_gate)
+      if(en_stoch && nonsmc_ema_ok)
       {
-         if(CheckStochOnly(sym, tf, shift, is_buy))
+         if(CheckStochOnly(sym, tf, shift, is_buy, is_combo_mode))
          {
             stoch_ok = true;
+            if(g_is_tester) g_tdiag.stoch_hits++;
             double anchor = is_buy ? iLow(sym, tf, shift) : iHigh(sym, tf, shift);
             stoch_sl = ComputeStopLossPrice(sym, tf, ptype, anchor, entry_p, spread, digits,
                                             g_rules[r].sl_mode, g_rules[r].sl_value, g_rules[r].sl_target_buy, g_rules[r].sl_target_sell);
          }
       }
 
-      // 4. Breakout Pola N (Bullish N / Inverted N) — uniform SL anchor directly from entry_p
-      bool nbrk_ok = false;
-      double nbrk_sl = 0.0;
-      if(g_rules[r].sig_n_breakout)
+      // 4. Break High/Low Terdekat (HL-BRK — OHLC biasa + Filter EMA Non-SMC + Compression, tanpa SMC/IDM/POI/Fibo)
+      bool hlbrk_ok = false;
+      double hlbrk_sl = 0.0;
+      if(en_hlbrk && nonsmc_ema_ok)
       {
-         if(IsNPatternBreakout(sym, tf, shift, is_buy))
+         if(IsNearestHighLowBreakout(sym, tf, shift, is_buy))
          {
-            nbrk_ok = true;
-            nbrk_sl = ComputeStopLossPrice(sym, tf, ptype, entry_p, entry_p, spread, digits,
-                                           g_rules[r].sl_mode, g_rules[r].sl_value, g_rules[r].sl_target_buy, g_rules[r].sl_target_sell);
+            hlbrk_ok = true;
+            if(g_is_tester) g_tdiag.hlbrk_hits++;
+            hlbrk_sl = ComputeStopLossPrice(sym, tf, ptype, entry_p, entry_p, spread, digits,
+                                            g_rules[r].sl_mode, g_rules[r].sl_value, g_rules[r].sl_target_buy, g_rules[r].sl_target_sell);
          }
       }
 
-      if(g_rules[r].signal_mode == SIGNAL_MODE_COMBO)
+      // 5. SMC + POI (OHLC biasa: Breakout BOS/CHoCH tanpa Fibo + Retracement POI wajib Fibo 50% & konfirmasi ENG/HMR/STOCH)
+      bool smc_ok = false;
+      double smc_sl = 0.0;
+      string smc_detail = "POI";
+      if(en_smc)
       {
-         // COMBO: ENG+STOCH+HA, HMR/SS+STOCH+HA (Reversal HA), and N-BRK+HA (Breakout HA without STOCH).
-         // Standalone STOCH+HA is intentionally excluded from COMBO mode.
-         bool any_rev_hit = stoch_ok && ((g_rules[r].sig_engulfing && eng_ok) || (g_rules[r].sig_hammer_ss && hmr_ok));
-         bool ha_rev_ok   = any_rev_hit ? CheckHeikinAshi(sym, tf, shift, is_buy, true) : false;
+         double smc_anchor = 0.0;
+         bool smc_brk = false;
+         if(IsSMCPOISignal(sym, tf, shift, is_buy, smc_anchor, smc_brk, smc_detail))
+         {
+            smc_ok = true;
+            if(g_is_tester) g_tdiag.smc_hits++;
+            double sl_ref = (smc_brk || smc_anchor <= 0.0) ? entry_p : smc_anchor;
+            smc_sl = ComputeStopLossPrice(sym, tf, ptype, sl_ref, entry_p, spread, digits,
+                                          g_rules[r].sl_mode, g_rules[r].sl_value, g_rules[r].sl_target_buy, g_rules[r].sl_target_sell);
+         }
+      }
 
-         if(g_rules[r].sig_engulfing && eng_ok && stoch_ok && ha_rev_ok)
+      double min_sl_req = (g_rules[r].min_sl_spread_mult > 0.0 && spread > 0.0) ? (spread * g_rules[r].min_sl_spread_mult) : 0.0;
+      bool smc_sl_ok   = (min_sl_req <= 0.0 || MathAbs(entry_p - smc_sl)   >= min_sl_req);
+      bool hlbrk_sl_ok = (min_sl_req <= 0.0 || MathAbs(entry_p - hlbrk_sl) >= min_sl_req);
+      bool stoch_sl_ok = (min_sl_req <= 0.0 || MathAbs(entry_p - stoch_sl) >= min_sl_req);
+      bool eng_sl_ok   = (min_sl_req <= 0.0 || MathAbs(entry_p - eng_sl)   >= min_sl_req);
+      bool hmr_sl_ok   = (min_sl_req <= 0.0 || MathAbs(entry_p - hmr_sl)   >= min_sl_req);
+      bool blocked_by_min_sl_only = false;
+
+      if(is_combo_mode)
+      {
+         // Prioritas COMBO jika sinyal bersamaan: SMC -> HL-BRK -> ENG -> HMR/SS
+         // - SMC+HA, ENG+S+HA, HMR+S+HA -> HA lebih kecil ATAU warna searah (allow_smaller_bar = true)
+         // - HL-BRK+HA -> HANYA warna HA searah (allow_smaller_bar = false, disengaja tanpa "lebih kecil")
+         // - Cek min_sl_spread_mult per kandidat agar sinyal yang jarak SL-nya terlalu sempit tidak memblokir sinyal valid lain di bar yang sama
+         bool any_rev_ha_hit = (en_smc && smc_ok) || (en_eng && eng_ok && stoch_ok) || (en_hmr && hmr_ok && stoch_ok);
+         bool ha_rev_ok      = any_rev_ha_hit ? CheckHeikinAshi(sym, tf, shift, is_buy, true) : false;
+         bool ha_brk_ok      = (en_hlbrk && hlbrk_ok) ? CheckHeikinAshi(sym, tf, shift, is_buy, false) : false;
+
+         if(en_smc && smc_ok && ha_rev_ok && smc_sl_ok)
+         { trigger = true; sig_name = "COMBO[SMC[" + smc_detail + "]+HA]"; chosen_sl = smc_sl; }
+         else if(en_hlbrk && hlbrk_ok && ha_brk_ok && hlbrk_sl_ok)
+         { trigger = true; sig_name = "COMBO[HL-BRK+HA]"; chosen_sl = hlbrk_sl; }
+         else if(en_eng && eng_ok && stoch_ok && ha_rev_ok && eng_sl_ok)
          { trigger = true; sig_name = "COMBO[ENG+STOCH+HA]"; chosen_sl = eng_sl; }
-         else if(g_rules[r].sig_hammer_ss && hmr_ok && stoch_ok && ha_rev_ok)
+         else if(en_hmr && hmr_ok && stoch_ok && ha_rev_ok && hmr_sl_ok)
          { trigger = true; sig_name = is_buy ? "COMBO[HAMMER+STOCH+HA]" : "COMBO[SHOOTING+STOCH+HA]"; chosen_sl = hmr_sl; }
-         else if(g_rules[r].sig_n_breakout && nbrk_ok && CheckHeikinAshi(sym, tf, shift, is_buy, false))
-         { trigger = true; sig_name = "COMBO[N-BRK+HA]"; chosen_sl = nbrk_sl; }
+         else
+         {
+            bool any_ha_passed = (en_smc && smc_ok && ha_rev_ok) || (en_hlbrk && hlbrk_ok && ha_brk_ok) ||
+                                 (en_eng && eng_ok && stoch_ok && ha_rev_ok) || (en_hmr && hmr_ok && stoch_ok && ha_rev_ok);
+            if(any_ha_passed) blocked_by_min_sl_only = true;
+            else if(g_is_tester && (any_rev_ha_hit || (en_hlbrk && hlbrk_ok))) g_tdiag.combo_ha_fails++;
+         }
       }
       else
       {
-         // ANY (OR): 4 standalone signals without HA requirement
-         if(g_rules[r].sig_engulfing && eng_ok)
-         { trigger = true; sig_name = "ENG"; chosen_sl = eng_sl; }
-         else if(g_rules[r].sig_hammer_ss && hmr_ok)
-         { trigger = true; sig_name = is_buy ? "HAMMER" : "SHOOTING"; chosen_sl = hmr_sl; }
-         else if(g_rules[r].sig_n_breakout && nbrk_ok)
-         { trigger = true; sig_name = "N-BRK"; chosen_sl = nbrk_sl; }
-         else if(g_rules[r].sig_stoch_ha && stoch_ok)
+         // Prioritas ANY jika sinyal bersamaan: SMC -> HL-BRK -> STOCH -> ENG -> HMR/SS (OHLC biasa tanpa HA)
+         // Cek min_sl_spread_mult per kandidat agar satu sinyal tidak memblokir sinyal valid lain di bar yang sama
+         if(en_smc && smc_ok && smc_sl_ok)
+         { trigger = true; sig_name = "SMC[" + smc_detail + "]"; chosen_sl = smc_sl; }
+         else if(en_hlbrk && hlbrk_ok && hlbrk_sl_ok)
+         { trigger = true; sig_name = "HL-BRK"; chosen_sl = hlbrk_sl; }
+         else if(en_stoch && stoch_ok && stoch_sl_ok)
          { trigger = true; sig_name = "STOCH"; chosen_sl = stoch_sl; }
+         else if(en_eng && eng_ok && eng_sl_ok)
+         { trigger = true; sig_name = "ENG"; chosen_sl = eng_sl; }
+         else if(en_hmr && hmr_ok && hmr_sl_ok)
+         { trigger = true; sig_name = is_buy ? "HAMMER" : "SHOOTING"; chosen_sl = hmr_sl; }
+         else if((en_smc && smc_ok) || (en_hlbrk && hlbrk_ok) || (en_stoch && stoch_ok) || (en_eng && eng_ok) || (en_hmr && hmr_ok))
+            blocked_by_min_sl_only = true;
       }
+
+      if(blocked_by_min_sl_only && g_is_tester) g_tdiag.spread_blocks++;
    }
    if(!trigger)
    {
@@ -5316,14 +7099,23 @@ void CheckDirectionSignal(const int r, const bool is_buy, const double ask, cons
       return;
    }
 
-   // Anti-Pingpong Safety Guard: Min SL-to-Spread & Max Spread (only blocks new initial entries)
+   if(g_is_tester) g_tdiag.trigger_hits++;
+
+   // Anti-Pingpong Safety Guard: Min SL-to-Spread (juga untuk RE-ENTRY) & Max Spread
    double sl_dist_check = MathAbs(entry_p - chosen_sl);
    if(g_rules[r].min_sl_spread_mult > 0.0 && spread > 0.0 && sl_dist_check < (spread * g_rules[r].min_sl_spread_mult))
+   {
+      if(g_is_tester) g_tdiag.spread_blocks++;
       return;
+   }
    if(g_rules[r].max_spread_pips > 0.0)
    {
       double pip_sz = MathMax(0.00001, GetSmartPipSize(sym));
-      if((spread / pip_sz) > g_rules[r].max_spread_pips) return;
+      if((spread / pip_sz) > g_rules[r].max_spread_pips)
+      {
+         if(g_is_tester) g_tdiag.spread_blocks++;
+         return;
+      }
    }
 
    // Point 8: Realtime Orderflow Tick Filter (Bid/Ask Imbalance + Tick Volume Spike + Tick Speed)
@@ -5334,7 +7126,11 @@ void CheckDirectionSignal(const int r, const bool is_buy, const double ask, cons
                                       g_rules[r].tick_imb_ratio, g_rules[r].tick_vol_mult,
                                       g_rules[r].tick_speed_mult, g_rules[r].tick_min_burst,
                                       g_rules[r].tick_flow_logic, diag))
+      {
+         if(g_is_tester) g_tdiag.tick_fail++;
          return; // In TF CLOSE confirm window, marker stays unconsumed until burst fires or window expires
+      }
+      if(g_is_tester) g_tdiag.tick_pass++;
    }
 
    if(is_buy) { g_rules[r].last_bull_bar = cur_bar_time; g_rules[r].bull_last_checked_bar = cur_bar_time; }
@@ -5346,8 +7142,34 @@ void CheckDirectionSignal(const int r, const bool is_buy, const double ask, cons
 //+------------------------------------------------------------------+
 //| LIFECYCLE HANDLERS                                               |
 //+------------------------------------------------------------------+
+void PrintTesterDiagnostics()
+{
+   if(!g_is_tester) return;
+   string mode_s = (InpDefaultSigMode == SIGNAL_MODE_COMBO) ? "COMBO" : "ANY";
+   string smc_m  = (InpSMCEngineMode == SMC_ENGINE_FULL) ? "FULL" : "INC";
+   string ema_m  = (InpNonSMCEmaMode == NONSMC_EMA_WITH_TREND) ? "WITH_TREND" : ((InpNonSMCEmaMode == NONSMC_EMA_COUNTER_TREND) ? "COUNTER_TREND" : "OFF");
+   Print("================ [STOP-REVERSE V1 TESTER DIAGNOSTICS] ================");
+   PrintFormat("Mode: %s | TF: %s | SMC_Engine: %s | AntiChopBlk: %I64d | SmartReEntryRevert: %I64d | EntriesOpened: %I64d",
+               mode_s, TimeframeToShortStr(InpTimeframe), smc_m, g_tdiag.anti_chop_blocks, g_tdiag.smart_reentry_reverts, g_tdiag.entries_opened);
+   PrintFormat("EMA(%d %s) -> Pass: %I64d | Fail: %I64d",
+               InpNonSMCEmaPeriod, ema_m, g_tdiag.ema_pass, g_tdiag.ema_fail);
+   PrintFormat("RawHits  -> SMC: %I64d | HL-BRK: %I64d | ENG: %I64d | HMR/SS: %I64d | STOCH: %I64d | ComboHA_Fail: %I64d",
+               g_tdiag.smc_hits, g_tdiag.hlbrk_hits, g_tdiag.eng_hits, g_tdiag.hmr_hits, g_tdiag.stoch_hits, g_tdiag.combo_ha_fails);
+   PrintFormat("PostSig  -> Triggered: %I64d | SpreadBlk: %I64d | TickPass: %I64d | TickFail: %I64d (LowTicks: %I64d)",
+               g_tdiag.trigger_hits, g_tdiag.spread_blocks, g_tdiag.tick_pass, g_tdiag.tick_fail, g_tdiag.tick_low_ticks);
+   PrintFormat("Entries  -> SMC: %I64d | HL-BRK: %I64d | STOCH: %I64d | ENG: %I64d | HMR/SS: %I64d | RE-ENTRY: %I64d (Cont: %I64d)",
+               g_tdiag.entries_by_sig[0], g_tdiag.entries_by_sig[1], g_tdiag.entries_by_sig[4],
+               g_tdiag.entries_by_sig[2], g_tdiag.entries_by_sig[3], g_tdiag.entries_by_sig[5], g_tdiag.entries_cont);
+   Print("=========================================================================");
+}
+
 int OnInit()
 {
+   g_is_tester = IsTesterMode();
+   ZeroMemory(g_tdiag);
+   ArrayResize(g_rules, 0);
+   ArrayResize(g_be_list, 0);
+   ArrayResize(g_smc_cache, 0);
    ArrayInitialize(g_processed_deals, 0);
    m_trade.SetExpertMagicNumber(InpMagicNumber);
    m_trade.SetDeviationInPoints(InpSlippage);
@@ -5380,10 +7202,15 @@ int OnInit()
       g_rules[0].risk_reward_ratio  = InpRiskRewardRatio;
       g_rules[0].tp_target_buy      = "";
       g_rules[0].tp_target_sell     = "";
-      g_rules[0].sig_engulfing      = InpDefaultSigEng;
-      g_rules[0].sig_hammer_ss      = InpDefaultSigHmrSS;
-      g_rules[0].sig_stoch_ha       = InpDefaultSigStochHA;
-      g_rules[0].sig_n_breakout     = InpDefaultSigNBreak;
+      g_rules[0].sig_engulfing      = InpAnySigEng;
+      g_rules[0].sig_hammer_ss      = InpAnySigHmrSS;
+      g_rules[0].sig_stoch_ha       = InpAnySigStoch;
+      g_rules[0].sig_hl_breakout    = InpAnySigHLBreak;
+      g_rules[0].sig_smc_poi        = InpAnySigSMC;
+      g_rules[0].combo_sig_eng      = InpComboSigEng;
+      g_rules[0].combo_sig_hmr      = InpComboSigHmrSS;
+      g_rules[0].combo_sig_hlbrk    = InpComboSigHLBreak;
+      g_rules[0].combo_sig_smc      = InpComboSigSMC;
       g_rules[0].signal_mode        = InpDefaultSigMode;
       g_rules[0].martingale_mult    = InpMartingaleMult;
       g_rules[0].entry_split        = InpEntrySplit;
@@ -5421,7 +7248,7 @@ int OnInit()
       g_rules[0].use_anti_chop         = InpUseAntiChop;
       g_rules[0].min_adx               = InpMinADX;
       g_rules[0].min_atr_ratio         = InpMinATRRatio;
-      g_rules[0].stop_buf_atr_pct      = InpStopBufAtrPct;
+      g_rules[0].stop_buf_atr_pct      = 0.0;
       g_rules[0].mart_primary_rr       = InpMartPrimaryRRMult;
       g_rules[0].enable_profit_reentry = InpEnableProfitReentry;
       g_rules[0].reentry_use_trend     = InpReentryUseTrend;
@@ -5449,10 +7276,12 @@ void OnDeinit(const int reason)
 {
    EventKillTimer();
    WriteMonthlyReportTxt(true);
-   for(int i = 0; i < ArraySize(g_rules); i++)
-      g_rules[i].rule_id = i + 1;
-   SaveStateToFile();
+   SyncRuleIdsAndSave();
+   PrintTesterDiagnostics();
    ReleaseStochCache();
+   ArrayResize(g_smc_cache, 0);
+   ArrayResize(g_rules, 0);
+   ArrayResize(g_be_list, 0);
    ReleaseMarketBooks();
    DestroyDashboardUI();
 }
@@ -5475,9 +7304,7 @@ void ScanAllRules()
       if(g_rules[r].max_orders > 0 && g_rules[r].orders_opened_count >= g_rules[r].max_orders)
       {
          g_rules[r].active = false;
-         for(int i = 0; i < ArraySize(g_rules); i++)
-      g_rules[i].rule_id = i + 1;
-   SaveStateToFile();
+         SyncRuleIdsAndSave();
          UpdateDashboardUI();
          continue;
       }
@@ -5499,36 +7326,47 @@ void ScanAllRules()
       {
          g_rules[r].session_pause_until = 0;
          g_rules[r].session_pause_label = "";
-         for(int i = 0; i < ArraySize(g_rules); i++)
-      g_rules[i].rule_id = i + 1;
-   SaveStateToFile();
+         SyncRuleIdsAndSave();
       }
 
-      // Gate 2: Active Martingale Cycle (with pending Stop Orders waiting for THIS rule) blocks fresh entries
-      bool blocked_cycle = (g_rules[r].cycle_active || CountRulePendingStopOrders(r) > 0);
-
-      // Gate 3: Open Positions & Continuation Mode
-      // - Normal Signal Mode (first cycle or after loss): checks ALL open positions of rule
-      // - Profit Re-Entry Mode (last_cycle_won == true): surviving 1/3 Runner does NOT block as an active primary cycle,
-      //   only Primary (2/3 or W0) positions block — AND if any open position (including 1/3) exists, its SL MUST be in profit (Continuation)!
       bool reentry_mode = (g_rules[r].enable_profit_reentry && g_rules[r].last_cycle_won);
       if(!g_rules[r].enable_profit_reentry && g_rules[r].last_cycle_won)
          g_rules[r].last_cycle_won = false;
       int  open_all     = CountRuleOpenPositions(r);
       int  open_primary = CountRulePrimaryOpenPositions(r);
+      bool all_open_be  = (open_all > 0 && AreRuleOpenPositionsSLInProfit(r));
+
+      // Gate 2: Active Martingale Cycle blocks fresh entries UNLESS Continuation is ON and ALL open positions are strictly in profit (BE+)
+      bool blocked_cycle = (g_rules[r].cycle_active || CountRulePendingStopOrders(r) > 0);
+      if(blocked_cycle && g_rules[r].continuation_mode && all_open_be)
+      {
+         // Semua posisi terbuka rule sudah bebas risiko (SL > Profit): bersihkan pending stop lama jika ada & izinkan entri Continuation!
+         if(CountRulePendingStopOrders(r) > 0)
+         {
+            CancelCyclePendingOrders(r);
+            g_rules[r].wave_stop_placed = true;
+            SyncRuleIdsAndSave();
+         }
+         blocked_cycle = false;
+      }
+
+      // Gate 3: Open Positions & Continuation Mode
+      // - Normal Signal Mode (first cycle or after loss): checks ALL open positions of rule
+      // - Profit Re-Entry Mode (last_cycle_won == true): surviving 1/3 Runner does NOT block as an active primary cycle,
+      //   only Primary (2/3 or W0) positions block — AND if any open position (including 1/3) exists, its SL MUST be in profit (Continuation)!
       bool blocked_open = false;
 
       if(reentry_mode)
       {
          if(open_primary > 0)
          {
-            if(!g_rules[r].continuation_mode || !AreRuleOpenPositionsSLInProfit(r))
+            if(!g_rules[r].continuation_mode || !all_open_be)
                blocked_open = true;
          }
          else if(open_all > 0)
          {
             // Only 1/3 Runner(s) remain from prior profit cycle: NOT a blocker, but still must satisfy SL-in-profit!
-            if(!AreRuleOpenPositionsSLInProfit(r))
+            if(!all_open_be)
                blocked_open = true;
          }
       }
@@ -5536,7 +7374,7 @@ void ScanAllRules()
       {
          if(!g_rules[r].continuation_mode && open_all > 0)
             blocked_open = true;
-         else if(g_rules[r].continuation_mode && open_all > 0 && !AreRuleOpenPositionsSLInProfit(r))
+         else if(g_rules[r].continuation_mode && open_all > 0 && !all_open_be)
             blocked_open = true;
       }
 
@@ -5551,6 +7389,7 @@ void ScanAllRules()
       // Gate 4: Anti-Chop Regime Filter (blocks NEW W0/Re-Entry ONLY if BOTH ADX < MinADX AND ATR(14) < MinRatio*ATR(50))
       if(g_rules[r].use_anti_chop && IsDeadChopRegime(sym, g_rules[r].timeframe, g_rules[r].min_adx, g_rules[r].min_atr_ratio))
       {
+         if(g_is_tester) g_tdiag.anti_chop_blocks++;
          ResetRuleRealtimeState(r);
          continue;
       }
@@ -5574,9 +7413,8 @@ void ScanAllRules()
             {
                g_rules[r].last_cycle_won = false;
                reentry_mode = false;
-               for(int i = 0; i < ArraySize(g_rules); i++)
-      g_rules[i].rule_id = i + 1;
-   SaveStateToFile();
+               if(g_is_tester) g_tdiag.smart_reentry_reverts++;
+               SyncRuleIdsAndSave();
                PrintFormat("[SMART RE-ENTRY OFF] Rule #%d %s trend/ext invalid (EMA=%.5f ADX=%.1f) -> reverted to Signal mode",
                            r + 1, sym, ema20, adx14);
             }
@@ -5589,7 +7427,7 @@ void ScanAllRules()
                   if(!m_position.SelectByIndex(p)) continue;
                   if(m_position.Symbol() != sym || m_position.Magic() != InpMagicNumber) continue;
                   string pcmt = m_position.Comment();
-                  if(StringFind(pcmt, "SX|R") == 0 && !CommentMatchesRule(pcmt, g_rules[r].rule_id)) continue;
+                  if(StringFind(pcmt, "SXP|R") == 0 && !CommentMatchesRule(pcmt, g_rules[r].rule_id)) continue;
                   double dist_r = buy_win ? (bid - m_position.PriceOpen()) : (m_position.PriceOpen() - ask);
                   if(dist_r < atr14 * g_rules[r].reentry_runner_clr) { runner_clear = false; break; }
                }
@@ -5670,8 +7508,10 @@ void ScanAllRules()
 
 void OnTimer()
 {
-   // Keep multi-symbol rules, DD alert, cycle sync, BE safeguards, live cooldown/session labels & preview responsive
+   // Keep multi-symbol rules, DD alert, cycle sync & BE safeguards responsive; skip UI redraw in non-visual Tester
    ScanAllRules();
+   if(g_is_tester && MQLInfoInteger(MQL_VISUAL_MODE) == 0) return;
+
    UpdatePreviewTerminalBox();
    datetime now_gmt = TimeGMT();
    for(int i = 0; i < ArraySize(g_rules); i++)
