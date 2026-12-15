@@ -51,7 +51,7 @@ Dokumen ini disusun bergaya panduan pengguna (*user manual*) untuk menjelaskan s
 
 ### 2.3 Pemisahan Kategori BE Netral vs Loss & Profit
 - **Di V1:** Posisi yang terkena SL di area BE (`Open ± Spread`) bisa salah diklasifikasikan sebagai **Loss** (jika net minus kecil karena komisi/slippage) atau **Win** (memicu Re-Entry secara tidak sengaja).
-- **Di ExpV2:** `SBETracking` membedakan secara tegas antara `be_applied` (BE murni `Open ± Spread`, termasuk **Auto-BE 70%** saat BE Guard aktif) dan `locked_profit_floor` (SL dikunci profit oleh BE Guard Floor, Runner Lock Stage 1-2, maupun **+50% Profit Lock saat Trail TP / RT Trail TP** — dilarang memperpanjang TP bila SL belum minimal BE).
+- **Di ExpV2:** `SBETracking` membedakan secara tegas antara `be_applied` (BE murni `Open ± Spread`) dan `locked_profit_floor` (SL dikunci profit oleh BE Guard Floor / Runner Lock Stage 1-2). `ApplyTrailTPExtension()` menyelaraskan `[TRAIL TP]` & `[RT TRAIL TP]` agar **dilarang memperpanjang TP bila SL gagal pindah ke minimal `BE ± Spread`**, sekaligus tetap membiarkan `TP1` tercapai penuh tanpa *Auto-BE* prematur di tengah jalan.
   - Kena SL saat **BE murni** -> **`[BE NEUTRAL]`** (tidak dihitung SL/Loss, tidak dihitung TP/Win, siklus reset 1x, dicatat terpisah di `BE Neutral` pada laporan `.txt`).
   - Kena SL saat **`locked_profit_floor == true`** -> tetap dihitung **`[PROFIT SL]` (Win)**.
 
@@ -60,7 +60,7 @@ Dokumen ini disusun bergaya panduan pengguna (*user manual*) untuk menjelaskan s
 - **Perbaikan Final di ExpV2:**
   - **Kalibrasi IDM & Fibo `55%`:** Default `InpSMCIdmAtrMult = 1.00`, `InpSMCIdmRequirePivot = true`, `InpSMCIdmNoInsideBar = true` (agar IDM terpisah dari zona POI asal), serta parameter `InpSMCFibPct = 55.0` berlaku seragam di External & Internal.
   - **Dual-Layer SMC sebagai Bonus Konfirmasi (`InpSMCDualLayer = false` Default):** Struktur Internal (aktif setelah External IDM terambil -> reversal -> `iIDM`) tidak membuka posisi mandiri di tengah leg, melainkan hanya menambah **bonus `+15` skor** pada External POI saat `int_trend == ext_trend`.
-  - **Pengaman Anti-Chop SMC:** Retracement POI External mewajibkan `ext_idm_taken` (`InpSMCReqIdmForPoi`), breakout `BOS`/`CHoCH`/`iCHoCH` wajib memiliki Shared Confirmation atau Strong Displacement (`InpSMCBreakoutNeedConf`), plus **Opposing POI Clearance** (`>= 1.0x SL`) dan sanity check ukuran zona (`1.5x spread .. 2.5x ATR`).
+  - **Pengaman Anti-Chop SMC (Opsional — Default OFF Paritas V1):** Tersedia parameter `InpSMCReqIdmForPoi` (`false`), `InpSMCBreakoutNeedConf` (`false`), & `InpSMCOppPoiClearMult` (`0.0`), plus sanity check ukuran zona (`1.5x spread .. 2.5x ATR`). Default disetel **OFF** agar frekuensi & keluwesan sinyal tetap seimbang seperti `V1`, namun siap diaktifkan bila ingin penyaringan ketat.
   - **Quality Scoring:** Seluruh kandidat (POI External, `iPOI` / `iCHoCH` Internal, Breakout, dan NEWS) diberi skor kualitas terlebih dahulu sebelum tie-breaker.
 
 ### 2.5 Penyederhanaan Sinyal ke Strategi Utuh + News Calendar + Burst 2 + Independen

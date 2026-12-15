@@ -399,9 +399,9 @@ input int                   InpSMCHistoryBars   = 1500;              // SMC: Max
 input double                InpSMCFibPct        = 55.0;              // SMC: Min Kedalaman Retrace Fibonacci (% Disc/Prem, Default 55%)
 input bool                  InpSMCDualLayer       = false;           // SMC: Dual-Layer Confirmation Bonus (+15 Skor Ext POI, Default OFF)
 input bool                  InpSMCAllowCounterInt = false;           // SMC: Izinkan Counter-Trend Internal (iBOS Lawan External)
-input bool                  InpSMCReqIdmForPoi    = true;            // SMC: Wajib External IDM Taken untuk Entry POI External
-input bool                  InpSMCBreakoutNeedConf= true;            // SMC: Breakout BOS/CHoCH Wajib Shared Conf / Strong Impulse
-input double                InpSMCOppPoiClearMult = 1.0;             // SMC: Min Jarak Bersih ke Opposing POI (x SL, 0.0 = Off)
+input bool                  InpSMCReqIdmForPoi    = false;           // SMC: Wajib External IDM Taken untuk Entry POI External (Default OFF = Paritas V1)
+input bool                  InpSMCBreakoutNeedConf= false;           // SMC: Breakout BOS/CHoCH Wajib Shared Conf / Strong Impulse (Default OFF = Paritas V1)
+input double                InpSMCOppPoiClearMult = 0.0;             // SMC: Min Jarak Bersih ke Opposing POI (x SL, 0.0 = Off / Paritas V1)
 input int                   InpATRPeriod        = 14;                // ATR Period (Rule TF strictly, M1=M1)
 input double                InpBodyRatioMult    = 1.0;               // Shared Confirm: Min Engulfing Body Ratio vs Prev Bar
 input int                   InpStochLength      = 14;                // Shared Confirm: Stochastic Length
@@ -4425,9 +4425,9 @@ void SyncBEGuardConfigForRule(const int r)
 // 2. Runner mandatory BE (± Spread) on Primary TP hit (Point 2)
 // 3. Runner No-TP automatic BE to Entry #1 TP price at 2.5x TP1 profit (Point 3)
 // 4. Guaranteed Floor (post-BE/milestone) + Decaying Target (if TP > 0) + Rejection Kill-Switch (works w/ No TP)
-// Shared helper for STEP B2 [TRAIL TP] & STEP B3 [RT TRAIL TP]:
-// NEVER extends TP unless SL is confirmed >= BE (locks +50% of current gain, min BE+spread),
-// keeps prev_tp_level & trail_cycle synced for Guaranteed Floor, and prevents BE NEUTRAL mislabeling.
+// Shared helper for STEP B2 [TRAIL TP] & STEP B3 [RT TRAIL TP] (Paritas V1 + Safety Gate):
+// NEVER extends TP unless SL can safely sit at >= BE (open +/- spread); sets BE without choking TP1 early,
+// keeps prev_tp_level & trail_cycle synced so Guaranteed Floor locks 100% TP1 on penetration.
 bool ApplyTrailTPExtension(const int be_idx, const ulong tkt, const string sym, const ENUM_TIMEFRAMES t_tf,
                            const ENUM_POSITION_TYPE ptype, const int digits, const double open_p,
                            const double bid, const double ask, const double pt, const double eps,
@@ -4438,24 +4438,20 @@ bool ApplyTrailTPExtension(const int be_idx, const ulong tkt, const string sym, 
    bool tp_valid = (ptype == POSITION_TYPE_BUY) ? (new_tp > cur_tp + pt) : (new_tp < cur_tp - pt);
    if(!tp_valid) return false;
 
-   double gain_now = (ptype == POSITION_TYPE_BUY) ? (bid - open_p) : (open_p - ask);
-   if(gain_now <= be_offset) return false;
-
-   double lock_dist = MathMax(be_offset, gain_now * 0.50);
-   double new_sl    = cur_sl;
+   double be_sl  = (ptype == POSITION_TYPE_BUY) ? NormalizeDouble(open_p + be_offset, digits)
+                                                : NormalizeDouble(open_p - be_offset, digits);
+   double new_sl = cur_sl;
 
    if(ptype == POSITION_TYPE_BUY)
    {
-      double cand_sl = NormalizeDouble(MathMin(open_p + lock_dist, bid - min_safe_dist), digits);
-      if(cand_sl > open_p + eps && (new_sl <= 0.0 || cand_sl > new_sl + eps))
-         new_sl = cand_sl;
+      if((bid - be_sl) >= min_safe_dist && (new_sl <= 0.0 || be_sl > new_sl + eps))
+         new_sl = be_sl;
       if(new_sl <= open_p + eps) return false; // Refuse TP extension if SL cannot even move >= BE!
    }
    else
    {
-      double cand_sl = NormalizeDouble(MathMax(open_p - lock_dist, ask + min_safe_dist), digits);
-      if(cand_sl < open_p - eps && (new_sl <= 0.0 || cand_sl < new_sl - eps))
-         new_sl = cand_sl;
+      if((be_sl - ask) >= min_safe_dist && (new_sl <= 0.0 || be_sl < new_sl - eps))
+         new_sl = be_sl;
       if(new_sl <= 0.0 || new_sl >= open_p - eps) return false;
    }
 
@@ -4467,12 +4463,6 @@ bool ApplyTrailTPExtension(const int be_idx, const ulong tkt, const string sym, 
    g_be_list[be_idx].trail_cycle++;
    g_be_list[be_idx].be_applied    = true;
    if(g_be_list[be_idx].be_bar_time == 0) g_be_list[be_idx].be_bar_time = iTime(sym, t_tf, 0);
-
-   if(MathAbs(cur_sl - open_p) > (be_offset + MathMax(pt * 5.0, be_offset * 0.15)))
-   {
-      g_be_list[be_idx].locked_profit_floor = true;
-      g_be_list[be_idx].floor_ref_price     = cur_sl;
-   }
 
    if(!g_be_list[be_idx].is_runner && !g_be_list[be_idx].cleared_stop_on_tr)
    {
@@ -4748,49 +4738,6 @@ void ProcessBEProtection()
                      }
                   }
                }
-            }
-         }
-      }
-
-      // STEP B4 (Best-Practice Auto-BE Guard at >= 70% TP1):
-      // Protects single-entry (EntrySplit=1) & primary trades even when RelVol/Burst spikes do not fire,
-      // arming STEP C (Kill-Switch & Decaying Target) without pushing TP away.
-      if(g_be_list[i].enable_be_guard && !g_be_list[i].be_applied && cur_tp > 0.0)
-      {
-         double base_tp_d_be = (g_be_list[i].initial_tp_dist > 0.0) ? g_be_list[i].initial_tp_dist : MathAbs(cur_tp - open_p);
-         double gain_be      = (ptype == POSITION_TYPE_BUY) ? (bid - open_p) : (open_p - ask);
-         if(base_tp_d_be > 0.0 && gain_be >= (base_tp_d_be * 0.70))
-         {
-            double be_sl = (ptype == POSITION_TYPE_BUY) ? NormalizeDouble(open_p + be_offset, digits)
-                                                        : NormalizeDouble(open_p - be_offset, digits);
-            bool can_be = (ptype == POSITION_TYPE_BUY)
-                          ? ((bid - be_sl) >= min_safe_dist && be_sl > cur_sl + eps)
-                          : ((be_sl - ask) >= min_safe_dist && (cur_sl == 0.0 || be_sl < cur_sl - eps));
-            if(can_be && m_trade.PositionModify(tkt, be_sl, cur_tp))
-            {
-               cur_sl = be_sl;
-               g_be_list[i].be_applied = true;
-               if(g_be_list[i].be_bar_time == 0) g_be_list[i].be_bar_time = iTime(sym, g_be_list[i].timeframe, 0);
-               if(!g_be_list[i].is_runner && !g_be_list[i].cleared_stop_on_tr)
-               {
-                  int r_be = (g_be_list[i].rule_id > 0) ? FindRuleIndexById(g_be_list[i].rule_id) : g_be_list[i].rule_idx;
-                  if(r_be >= 0 && r_be < ArraySize(g_rules))
-                  {
-                     CancelCyclePendingOrders(r_be);
-                     g_rules[r_be].wave_stop_placed = true;
-                     for(int k = 0; k < g_rules[r_be].wave_pos_cnt; k++)
-                     {
-                        ulong r_tk = g_rules[r_be].wave_pos_tickets[k];
-                        if(r_tk != tkt && g_rules[r_be].wave_pos_is_runner[k] && PositionSelectByTicket(r_tk))
-                           MarkRunnerForImmediateBE(r_tk);
-                     }
-                     m_position.SelectByTicket(tkt);
-                     g_be_list[i].cleared_stop_on_tr = true;
-                     SyncRuleIdsAndSave();
-                  }
-               }
-               PrintFormat("[AUTO BE 70%%] %s #%I64u (%s) reached >=70%% TP1 -> SL moved to BE at %.5f",
-                           sym, tkt, (ptype == POSITION_TYPE_BUY ? "BUY" : "SELL"), cur_sl);
             }
          }
       }
