@@ -94,12 +94,11 @@ Detektor **Engulfing**, **Hammer / Shooting Star**, dan **Stochastic** dipakai s
 
 ### 6.2 Arsitektur SMC + POI Dual-Layer (IDM-Coupled) & Pengaman Kualitas
 - **Body-Close Invalidation:** Zona Demand (BUY) baru hangus jika **body close menembus di bawah batas bawah zona (`Close < Bottom`)**, dan zona Supply (SELL) baru hangus jika **`Close > Top`** (berlaku untuk External maupun Internal POI).
-- **Dual-Layer IDM-Coupled (`InpSMCDualLayer = true`) & Kalibrasi IDM/Fibonacci:**
+- **Dual-Layer IDM-Coupled (`InpSMCDualLayer = false` Default) & Kalibrasi IDM/Fibonacci:**
   1. **Syarat IDM Ketat (`InpSMCIdmAtrMult = 1.00`, `InpSMCIdmRequirePivot = true`, `InpSMCIdmNoInsideBar = true`):** Calon IDM wajib berjarak minimal `1.0x ATR`, menonjol kiri & kanan, serta bukan inside bar agar IDM berada di luar zona Supply/Demand calon High/Low yang sama.
   2. **External -> Inducement -> Valid Extreme:** Saat pasar tren turun (Bearish), titik terendah berjalan **belum valid** sampai External menyapu **External Inducement (`ext_idm`)**.
-  3. **Inisialisasi Internal sebagai Reversal:** Begitu External IDM tersapu (`eLL` valid), Struktur Internal otomatis aktif sebagai **Uptrend (reversal dari tren External)** guna mengawal fase pullback, lalu mencari **Internal Uptrend IDM (`iIDM`)** (memakai parameter IDM yang sama persis dengan External) untuk memvalidkan `iHH` & `iHL`. (Berlaku simetris untuk External Uptrend).
-  4. **Fibonacci Retracement (`InpSMCFibPct = 55.0`):** Berlaku seragam di **External dan Internal** — BUY hanya pada zona retracement minimal `55%` ke bawah dari puncak (`Discount`), SELL minimal `55%` ke atas dari dasar (`Premium`), dapat disesuaikan lewat parameter.
-  5. **Internal Alignment (`iCHoCH` & `iPOI`):** Saat harga masuk area External Discount/Premium lalu mematahkan struktur internal kembali searah External (`iCHoCH`), tercipta **Alignment (`Ext == Int`)** yang memetakan `iPOI` presisi. Entry *Counter-Trend* Internal (`iBOS` melawan External) dibuat **OFF by default** (`InpSMCAllowCounterInt = false`).
+  3. **Dual-Layer sebagai Bonus Konfirmasi (`+15` Skor, Bukan Entry Mandiri):** Jika `InpSMCDualLayer = true` diaktifkan, Internal Structure (yang mulai sebagai reversal setelah `ext_idm` terambil, lalu mencari `iIDM` dan `iCHoCH`) **tidak** membuka entry mandiri di tengah leg, melainkan memberi **bonus `+15` skor** pada External POI yang sudah valid ketika `int_trend == ext_trend`.
+  4. **Fibonacci Retracement (`InpSMCFibPct = 55.0`):** BUY hanya pada zona retracement minimal `55%` ke bawah dari puncak (`Discount`), SELL minimal `55%` ke atas dari dasar (`Premium`), dapat disesuaikan lewat parameter.
 - **4 Pengaman Anti-Chop SMC:**
   - `InpSMCReqIdmForPoi` *(Default `true`)*: POI Retracement External hanya boleh di-entry sesudah External IDM tersapu (mencegah *early entry* sebelum likuiditas diambil).
   - `InpSMCBreakoutNeedConf` *(Default `true`)*: Breakout `BOS`/`CHoCH`/`iCHoCH` wajib memiliki minimal 1 **Shared Confirmation** *atau* **Strong Displacement** (`body >= 1.0x ATR` dengan sumbu ekstrem `<= 35%`).

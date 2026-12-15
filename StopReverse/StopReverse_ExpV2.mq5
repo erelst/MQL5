@@ -394,7 +394,7 @@ input bool                  InpSMCIdmRequirePivot = true;            // SMC: Waj
 input bool                  InpSMCIdmNoInsideBar  = true;            // SMC: Larang Inside Bar Sebagai Candle IDM (Default ON)
 input int                   InpSMCHistoryBars   = 1500;              // SMC: Max Lookback Struktur (Bar)
 input double                InpSMCFibPct        = 55.0;              // SMC: Min Kedalaman Retrace Fibonacci (% Disc/Prem, Default 55%)
-input bool                  InpSMCDualLayer       = true;            // SMC: Dual-Layer (External IDM -> Internal Structure)
+input bool                  InpSMCDualLayer       = false;           // SMC: Dual-Layer Confirmation Bonus (+15 Skor Ext POI, Default OFF)
 input bool                  InpSMCAllowCounterInt = false;           // SMC: Izinkan Counter-Trend Internal (iBOS Lawan External)
 input bool                  InpSMCReqIdmForPoi    = true;            // SMC: Wajib External IDM Taken untuk Entry POI External
 input bool                  InpSMCBreakoutNeedConf= true;            // SMC: Breakout BOS/CHoCH Wajib Shared Conf / Strong Impulse
@@ -3392,149 +3392,7 @@ bool EvaluateBestSignalCandidate(const int r, const bool check_buy, const int sh
             }
          }
 
-         // 1B. Dual-Layer Internal Candidates (hanya saat External IDM terambil -> Internal aktif)
-         if(InpSMCDualLayer && g_smc_cache[cidx].int_active && g_smc_cache[cidx].int_trend != 0)
-         {
-            int itrend        = g_smc_cache[cidx].int_trend;
-            double il_hi      = g_smc_cache[cidx].int_leg_high;
-            double il_lo      = g_smc_cache[cidx].int_leg_low;
-            double il_mid     = GetSMCFibThreshold(il_hi, il_lo, check_buy);
-            bool i_choch_live = dir_matches && (itrend != trend) &&
-                                ((check_buy && c > g_smc_cache[cidx].int_choch_target) ||
-                                 (!check_buy && c < g_smc_cache[cidx].int_choch_target));
-            bool i_choch_bar1 = dir_matches && int_aligned &&
-                                (g_smc_cache[cidx].int_last_choch_time == g_smc_cache[cidx].last_closed_bar_time) &&
-                                (g_smc_cache[cidx].int_last_event_dir == (check_buy ? 1 : -1));
-
-            // 1B-i: Pro-Trend Internal Retracement POI (iPOI) setelah Internal iCHoCH selaras dengan External
-            if(dir_matches && int_aligned && il_hi > il_lo && has_shared_conf &&
-               (g_smc_cache[cidx].int_idm_taken || i_choch_bar1))
-            {
-               for(int z = g_smc_cache[cidx].int_zone_cnt - 1; z >= 0 && cand_cnt < 16; z--)
-               {
-                  if(g_smc_cache[cidx].int_zones[z].is_mitigated) continue;
-                  if(g_smc_cache[cidx].int_zones[z].is_bull != check_buy) continue;
-                  double ztop = g_smc_cache[cidx].int_zones[z].top;
-                  double zbot = g_smc_cache[cidx].int_zones[z].bottom;
-                  if(!IsSMCPoiWidthSane(ztop, zbot, spread, atr_val)) continue;
-                  double zmid = (ztop + zbot) * 0.5;
-                  bool ext_half_ok = (fib_mid <= 0.0) || (check_buy ? (zmid <= fib_mid) : (zmid >= fib_mid));
-                  bool int_half_ok = check_buy ? (zmid <= il_mid) : (zmid >= il_mid);
-                  if(!ext_half_ok && !int_half_ok) continue;
-
-                  if((l <= ztop && h >= zbot) || (prev_l <= ztop && prev_h >= zbot))
-                  {
-                     any_raw_hit = true;
-                     if(g_is_tester) g_tdiag.smc_int_hits++;
-                     if(!ha_ok) continue;
-                     any_passed_ha = true;
-
-                     double sl_ref = (conf_anchor > 0.0) ? conf_anchor : entry_p;
-                     double sl_p   = ComputeStopLossPrice(sym, tf, ptype, sl_ref, entry_p, spread, digits,
-                                                          g_rules[r].sl_mode, g_rules[r].sl_value,
-                                                          g_rules[r].sl_target_buy, g_rules[r].sl_target_sell);
-                     double sl_d = MathAbs(entry_p - sl_p);
-                     if(min_sl_req > 0.0 && sl_d < min_sl_req) continue;
-                     if(InpSMCOppPoiClearMult > 0.0 && HasCloseOpposingSMCPoi(cidx, check_buy, entry_p, sl_d * InpSMCOppPoiClearMult))
-                     {
-                        if(g_is_tester) g_tdiag.opp_poi_blocks++;
-                        continue;
-                     }
-
-                     int sc = 35 + (15 * conf_count) + 10; // Pro-trend Internal Alignment
-                     if(ext_half_ok && int_half_ok) sc += 10;
-                     if(is_combo_mode && ha_ok) sc += 10;
-                     if(spread > 0.0 && sl_d >= spread * 3.0) sc += 5;
-
-                     cands[cand_cnt].sig_name   = is_combo_mode ? "COMBO[SMC[iPOI]+HA]" : "SMC[iPOI]";
-                     cands[cand_cnt].sl_price   = sl_p;
-                     cands[cand_cnt].score      = sc;
-                     cands[cand_cnt].tie_prio   = 55;
-                     cands[cand_cnt].has_poi    = true;
-                     cands[cand_cnt].poi_top    = ztop;
-                     cands[cand_cnt].poi_bottom = zbot;
-                     cand_cnt++;
-                     break;
-                  }
-               }
-            }
-
-            // 1B-ii: Pro-Trend Internal Alignment Trigger (iCHoCH di area Discount/Premium External)
-            bool ext_zone_side_ok = (fib_mid <= 0.0) || (check_buy ? (c <= fib_mid || l <= fib_mid) : (c >= fib_mid || h >= fib_mid));
-            if((i_choch_live || i_choch_bar1) && ext_zone_side_ok && brk_conf_ok && cand_cnt < 16)
-            {
-               any_raw_hit = true;
-               if(g_is_tester) g_tdiag.smc_int_hits++;
-               if(ha_ok)
-               {
-                  any_passed_ha = true;
-                  double sl_ref = (conf_anchor > 0.0) ? conf_anchor : entry_p;
-                  double sl_p   = ComputeStopLossPrice(sym, tf, ptype, sl_ref, entry_p, spread, digits,
-                                                       g_rules[r].sl_mode, g_rules[r].sl_value,
-                                                       g_rules[r].sl_target_buy, g_rules[r].sl_target_sell);
-                  double sl_d = MathAbs(entry_p - sl_p);
-                  if(min_sl_req <= 0.0 || sl_d >= min_sl_req)
-                  {
-                     if(InpSMCOppPoiClearMult > 0.0 && HasCloseOpposingSMCPoi(cidx, check_buy, entry_p, sl_d * InpSMCOppPoiClearMult))
-                     {
-                        if(g_is_tester) g_tdiag.opp_poi_blocks++;
-                     }
-                     else
-                     {
-                        int sc = 35 + (15 * conf_count) + (strong_disp ? 10 : 0);
-                        if(is_combo_mode && ha_ok) sc += 10;
-                        if(spread > 0.0 && sl_d >= spread * 3.0) sc += 5;
-
-                        cands[cand_cnt].sig_name   = is_combo_mode ? "COMBO[SMC[iCHoCH]+HA]" : "SMC[iCHoCH]";
-                        cands[cand_cnt].sl_price   = sl_p;
-                        cands[cand_cnt].score      = sc;
-                        cands[cand_cnt].tie_prio   = 45;
-                        cands[cand_cnt].has_poi    = false;
-                        cands[cand_cnt].poi_top    = 0.0;
-                        cands[cand_cnt].poi_bottom = 0.0;
-                        cand_cnt++;
-                     }
-                  }
-               }
-            }
-
-            // 1B-iii: Opsional Counter-Trend iBOS (Default OFF agar tidak melawan External)
-            if(InpSMCAllowCounterInt && !dir_matches && g_smc_cache[cidx].int_idm_taken && brk_conf_ok && cand_cnt < 16)
-            {
-               bool ibos_ct = (itrend == 1 && check_buy && c > g_smc_cache[cidx].int_bos_target) ||
-                              (itrend == -1 && !check_buy && c < g_smc_cache[cidx].int_bos_target);
-               if(ibos_ct)
-               {
-                  any_raw_hit = true;
-                  if(g_is_tester) g_tdiag.smc_int_hits++;
-                  if(ha_ok)
-                  {
-                     any_passed_ha = true;
-                     double sl_ref = (conf_anchor > 0.0) ? conf_anchor : entry_p;
-                     double sl_p   = ComputeStopLossPrice(sym, tf, ptype, sl_ref, entry_p, spread, digits,
-                                                          g_rules[r].sl_mode, g_rules[r].sl_value,
-                                                          g_rules[r].sl_target_buy, g_rules[r].sl_target_sell);
-                     double sl_d = MathAbs(entry_p - sl_p);
-                     double ct_clr = MathMax(1.5, InpSMCOppPoiClearMult);
-                     if((min_sl_req <= 0.0 || sl_d >= min_sl_req) && !HasCloseOpposingSMCPoi(cidx, check_buy, entry_p, sl_d * ct_clr))
-                     {
-                        int sc = 25 + (15 * conf_count) + (strong_disp ? 10 : 0);
-                        if(is_combo_mode && ha_ok) sc += 10;
-                        cands[cand_cnt].sig_name   = is_combo_mode ? "COMBO[SMC[iBOS]+HA]" : "SMC[iBOS]";
-                        cands[cand_cnt].sl_price   = sl_p;
-                        cands[cand_cnt].score      = sc;
-                        cands[cand_cnt].tie_prio   = 15;
-                        cands[cand_cnt].has_poi    = false;
-                        cands[cand_cnt].poi_top    = 0.0;
-                        cands[cand_cnt].poi_bottom = 0.0;
-                        cand_cnt++;
-                     }
-                  }
-               }
-            }
-         }
-
-         // 1C. Validated Breakout CHoCH / BOS External (Wajib Shared Conf atau Strong Displacement jika InpSMCBreakoutNeedConf=true!)
+         // 1B. Validated Breakout CHoCH / BOS External (Wajib Shared Conf atau Strong Displacement jika InpSMCBreakoutNeedConf=true!)
          bool is_choch = (trend == 1 && !check_buy && c < choch_target) ||
                          (trend == -1 && check_buy && c > choch_target);
          bool is_bos   = (trend == 1 && check_buy && idm_taken && c > bos_target) ||

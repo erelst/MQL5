@@ -201,7 +201,7 @@ check('input bool                  InpSMCIdmRequirePivot = true;' in code, "Miss
 check('input bool                  InpSMCIdmNoInsideBar  = true;' in code, "Missing InpSMCIdmNoInsideBar = true")
 check('input double                InpSMCFibPct        = 55.0;' in code, "Missing InpSMCFibPct = 55.0")
 check('double GetSMCFibThreshold(' in code, "Missing GetSMCFibThreshold()")
-check('input bool                  InpSMCDualLayer       = true;' in code, "Missing InpSMCDualLayer = true")
+check('input bool                  InpSMCDualLayer       = false;' in code, "Missing InpSMCDualLayer = false default")
 check('input bool                  InpSMCAllowCounterInt = false;' in code, "Missing InpSMCAllowCounterInt = false")
 check('input bool                  InpSMCReqIdmForPoi    = true;' in code, "Missing InpSMCReqIdmForPoi = true")
 check('input bool                  InpSMCBreakoutNeedConf= true;' in code, "Missing InpSMCBreakoutNeedConf = true")
