@@ -1,27 +1,27 @@
 //+------------------------------------------------------------------+
 //|                                            SMC_POI_Indicator.mq5 |
-//|     SMC + POI Visualizer Indicator (Parity: StopReverse_ExpV2)   |
+//|   SMC + POI Pro Visualizer (External ExpV2 Parity + Internal)    |
 //+------------------------------------------------------------------+
 #property copyright "StopReverse SMC+POI Series"
-#property version   "1.00"
-#property description "Visualisasi Lengkap Smart Money Concept (SMC) & 8 Zona POI selaras StopReverse_ExpV2: Swing HH/HL/LH/LL, BOS, CHoCH, IDM & Sweep, 50% EQ, 61.8% OTE, serta OB/FVG/RBR/DBD/DBR/RBD/BB/IFVG."
+#property version   "2.00"
+#property description "Visualisasi Pro Dual-Layer SMC & 8 Zona POI (External Parity StopReverse_ExpV2 + Internal Sub-Structure & Live-Leg POI), HUD Card, serta Auto Pro Chart Theme (TradingView Dark Slate / Obsidian / Light)."
 #property indicator_chart_window
 #property indicator_buffers 5
 #property indicator_plots   5
 
-//--- Data Window & iCustom Buffers (DRAW_NONE agar chart tetap bersih)
+//--- Data Window & iCustom Buffers (External ExpV2 Parity, DRAW_NONE)
 #property indicator_type1   DRAW_NONE
-#property indicator_label1  "SMC Trend (1=Bull,-1=Bear)"
+#property indicator_label1  "SMC Ext Trend (1=Bull,-1=Bear)"
 #property indicator_type2   DRAW_NONE
-#property indicator_label2  "Struct Event (1=BOS+,2=CHoCH+,-1=BOS-,-2=CHoCH-)"
+#property indicator_label2  "Ext Event (1=BOS+,2=CHoCH+,-1=BOS-,-2=CHoCH-)"
 #property indicator_type3   DRAW_NONE
-#property indicator_label3  "Active IDM Level"
+#property indicator_label3  "Ext Active IDM Level"
 #property indicator_type4   DRAW_NONE
-#property indicator_label4  "BOS Target"
+#property indicator_label4  "Ext BOS Target"
 #property indicator_type5   DRAW_NONE
-#property indicator_label5  "CHoCH Target"
+#property indicator_label5  "Ext CHoCH Target"
 
-//--- Enum untuk posisi HUD
+//--- Enum untuk posisi HUD & Tema Chart Profesional
 enum ENUM_HUD_CORNER
 {
    HUD_TOP_RIGHT    = CORNER_RIGHT_UPPER, // Kanan Atas
@@ -30,58 +30,102 @@ enum ENUM_HUD_CORNER
    HUD_BOTTOM_LEFT  = CORNER_LEFT_LOWER   // Kiri Bawah
 };
 
-//--- INPUTS: Parity dengan StopReverse_ExpV2.mq5
-input group "=== 1. SMC STRUCTURE ENGINE (PARITY EXPV2) ==="
-input int             InpATRPeriod          = 14;             // ATR Period (Wilder ATR untuk IDM & POI)
-input int             InpSMCHistoryBars     = 1500;           // Max Lookback Struktur Historis (Bar)
-input double          InpSMCIdmAtrMult      = 0.50;           // Min Jarak IDM (x ATR, 0.0 = Off)
-input bool            InpSMCIdmRequirePivot = false;          // Wajib Candle IDM Menonjol Kiri & Kanan
-input bool            InpSMCIdmNoInsideBar  = false;          // Larang Inside Bar Sebagai Candle IDM
+enum ENUM_PRO_CHART_THEME
+{
+   THEME_TV_DARK   = 0, // TradingView Dark Slate (#131722, Emerald/Coral)
+   THEME_OBSIDIAN  = 1, // Obsidian Pro Dark (#0B0E14, Mint/Rose)
+   THEME_LIGHT_PRO = 2, // Clean Light Pro (#F8FAFC, Teal/Crimson)
+   THEME_NONE      = 3  // Jangan Ubah Tema Chart
+};
 
-input group "=== 2. VISUALISASI TITIK & STRUKTUR ==="
-input bool            InpShowSwings         = true;           // Tampilkan Titik Swing (HH / HL / LH / LL)
-input bool            InpShowBOS            = true;           // Tampilkan Garis & Label BOS
-input bool            InpShowCHoCH          = true;           // Tampilkan Garis & Label CHoCH
-input bool            InpShowIDM            = true;           // Tampilkan Garis IDM & Titik IDM Sweep
-input bool            InpShowWickSweeps     = true;           // Tampilkan Titik Wick Sweep (Target Shift)
-input bool            InpShowActiveTargets  = true;           // Tampilkan Proyeksi Garis BOS & CHoCH Aktif
-input bool            InpShowEquilibrium    = true;           // Tampilkan Garis 50% Equilibrium (Disc/Prem)
-input bool            InpShowOTE618         = true;           // Tampilkan Garis 61.8% Golden Zone (OTE)
-input int             InpMaxHistoryStruct   = 60;             // Maks Riwayat Garis BOS/CHoCH/IDM
+//--- INPUTS
+input group "=== 1. PRO CHART THEME & LAYOUT ==="
+input ENUM_PRO_CHART_THEME InpChartTheme        = THEME_TV_DARK; // Tema Chart Profesional Otomatis
+input bool                 InpHideGrid          = true;          // Sembunyikan Grid Chart
+input bool                 InpHideVolume        = true;          // Sembunyikan Histogram Volume Bawah
+input double               InpChartShiftPct     = 18.0;          // Ruang Kanan Chart Shift (10% - 35%)
+input bool                 InpRestoreChartOnRemove = true;       // Kembalikan Tema Asli Saat Indikator Dilepas
 
-input group "=== 3. VISUALISASI 8 ZONA POI ==="
-input bool            InpShowOB             = true;           // Tampilkan Zona Order Block (OB)
-input bool            InpShowFVG            = true;           // Tampilkan Zona Fair Value Gap (FVG)
-input bool            InpShowSD             = true;           // Tampilkan Zona S&D (RBR / DBD / DBR / RBD)
-input bool            InpShowBB             = true;           // Tampilkan Zona Breaker Block (BB)
-input bool            InpShowIFVG           = true;           // Tampilkan Zona Inversion FVG (IFVG)
-input bool            InpShowMitigatedPOI   = true;           // Tampilkan Zona Tembus / Termitigasi (Redup)
-input int             InpMaxMitigatedShow   = 15;             // Maks Zona Tembus yang Ditampilkan
-input int             InpMaxActivePOIs      = 32;             // Maks Zona POI Aktif yang Ditampilkan
-input bool            InpFillPOIBoxes       = true;           // Isi Warna Kotak POI (Di Belakang Candle)
-input int             InpRightProjectBars   = 14;             // Proyeksi Kanan Kotak & Target Aktif (Bar)
+input group "=== 2. EXTERNAL SMC ENGINE (PARITY EXPV2) ==="
+input int                  InpATRPeriod          = 14;           // ATR Period (Wilder ATR untuk IDM & POI)
+input int                  InpSMCHistoryBars     = 1500;         // Max Lookback Struktur Eksternal (Bar)
+input double               InpSMCIdmAtrMult      = 0.50;         // Min Jarak IDM (x ATR, 0.0 = Off)
+input bool                 InpSMCIdmRequirePivot = false;        // Wajib Candle IDM Menonjol Kiri & Kanan
+input bool                 InpSMCIdmNoInsideBar  = false;        // Larang Inside Bar Sebagai Candle IDM
 
-input group "=== 4. WARNA & HUD STATUS ==="
-input color           InpClrBullStruct      = clrDodgerBlue;  // Warna Struktur Bullish (BOS/HH/HL)
-input color           InpClrBearStruct      = clrTomato;      // Warna Struktur Bearish (BOS/LH/LL)
-input color           InpClrBullCHoCH       = clrAqua;        // Warna CHoCH Bullish
-input color           InpClrBearCHoCH       = clrMagenta;     // Warna CHoCH Bearish
-input color           InpClrIDM             = clrGold;        // Warna IDM & IDM Sweep
-input color           InpClrEQ50            = clrSilver;      // Warna Garis 50% Equilibrium
-input color           InpClrOTE618          = clrGoldenrod;   // Warna Garis 61.8% OTE
-input color           InpClrBullOB          = C'20,72,128';   // Warna Kotak Bull OB
-input color           InpClrBearOB          = C'124,36,44';   // Warna Kotak Bear OB
-input color           InpClrBullFVG         = C'18,92,84';    // Warna Kotak Bull FVG
-input color           InpClrBearFVG         = C'118,68,20';   // Warna Kotak Bear FVG
-input color           InpClrBullSD          = C'24,96,48';    // Warna Kotak Bull S&D (RBR/DBR)
-input color           InpClrBearSD          = C'128,54,28';   // Warna Kotak Bear S&D (DBD/RBD)
-input color           InpClrBullBB          = C'74,44,122';   // Warna Kotak Bull BB / IFVG
-input color           InpClrBearBB          = C'112,32,88';   // Warna Kotak Bear BB / IFVG
-input bool            InpShowHUD            = true;           // Tampilkan HUD Ringkas Status SMC+POI
-input ENUM_HUD_CORNER InpHUDCorner          = HUD_TOP_RIGHT;  // Posisi Pojok HUD
-input int             InpFontSize           = 8;              // Ukuran Font Label Chart
+input group "=== 3. INTERNAL SUB-STRUCTURE & LIVE POI ==="
+input bool                 InpShowInternalSMC    = true;         // Aktifkan Struktur Internal (iBOS/iCHoCH/iPOI)
+input int                  InpInternalLookback   = 250;          // Lookback Struktur Internal (Bar Terbaru)
+input int                  InpInternalPivotLen   = 3;            // Panjang Pivot Swing Internal (2-6 Bar)
+input int                  InpMaxInternalPOIs    = 14;           // Maks Kotak POI Internal Aktif di Layar
 
-//--- Struct Data Visual & State
+input group "=== 4. VISUALISASI TITIK & STRUKTUR ==="
+input bool                 InpShowSwings         = true;         // Tampilkan Titik Swing (HH/HL/LH/LL & i-Swings)
+input bool                 InpShowBOS            = true;         // Tampilkan Garis & Label BOS / iBOS
+input bool                 InpShowCHoCH          = true;         // Tampilkan Garis & Label CHoCH / iCHoCH
+input bool                 InpShowIDM            = true;         // Tampilkan Garis IDM & Titik IDM Sweep
+input bool                 InpShowWickSweeps     = true;         // Tampilkan Titik Wick Sweep (Target Shift)
+input bool                 InpShowActiveTargets  = true;         // Tampilkan Proyeksi Garis BOS & CHoCH Aktif
+input bool                 InpShowEquilibrium    = true;         // Tampilkan Garis 50% Equilibrium (Disc/Prem)
+input bool                 InpShowOTE618         = true;         // Tampilkan Garis 61.8% Golden Zone (OTE)
+input int                  InpMaxHistoryStruct   = 60;           // Maks Riwayat Garis BOS/CHoCH/IDM
+
+input group "=== 5. VISUALISASI 8 ZONA POI ==="
+input bool                 InpShowOB             = true;         // Tampilkan Zona Order Block (OB)
+input bool                 InpShowFVG            = true;         // Tampilkan Zona Fair Value Gap (FVG)
+input bool                 InpShowSD             = true;         // Tampilkan Zona S&D (RBR / DBD / DBR / RBD)
+input bool                 InpShowBB             = true;         // Tampilkan Zona Breaker Block (BB)
+input bool                 InpShowIFVG           = true;         // Tampilkan Zona Inversion FVG (IFVG)
+input bool                 InpShowMitigatedPOI   = true;         // Tampilkan Zona Tembus / Termitigasi (Redup)
+input int                  InpMaxMitigatedShow   = 15;           // Maks Zona Tembus yang Ditampilkan
+input int                  InpMaxActivePOIs      = 32;           // Maks Zona POI Eksternal Aktif
+input bool                 InpFillPOIBoxes       = true;         // Isi Warna Kotak POI (Di Belakang Candle)
+input int                  InpRightProjectBars   = 12;           // Proyeksi Kanan Kotak & Target Aktif (Bar)
+
+input group "=== 6. PALET WARNA PRO & HUD CARD ==="
+input color                InpClrBullStruct      = C'56,189,248';  // Bullish Struktur (Sky Blue)
+input color                InpClrBearStruct      = C'251,113,133'; // Bearish Struktur (Soft Rose)
+input color                InpClrBullCHoCH       = C'45,212,191';  // CHoCH Bullish (Teal Bright)
+input color                InpClrBearCHoCH       = C'244,114,182'; // CHoCH Bearish (Pink Accent)
+input color                InpClrIDM             = C'251,191,36';  // IDM & IDM Sweep (Amber Gold)
+input color                InpClrEQ50            = C'148,163,184'; // Garis 50% Equilibrium (Slate)
+input color                InpClrOTE618          = C'217,119,6';   // Garis 61.8% OTE (Warm Gold)
+input color                InpClrBullOB          = C'20,59,77';    // Isi Bull OB (Deep Cyan)
+input color                InpClrBearOB          = C'74,29,40';    // Isi Bear OB (Deep Wine)
+input color                InpClrBullFVG         = C'19,62,56';    // Isi Bull FVG (Deep Emerald)
+input color                InpClrBearFVG         = C'75,50,25';    // Isi Bear FVG (Deep Amber)
+input color                InpClrBullSD          = C'25,68,48';    // Isi Bull S&D (Forest Mint)
+input color                InpClrBearSD          = C'79,42,29';    // Isi Bear S&D (Terracotta)
+input color                InpClrBullBB          = C'46,34,82';    // Isi Bull BB / IFVG (Deep Indigo)
+input color                InpClrBearBB          = C'74,29,71';    // Isi Bear BB / IFVG (Deep Plum)
+input bool                 InpShowHUD            = true;           // Tampilkan HUD Card Status SMC+POI
+input ENUM_HUD_CORNER      InpHUDCorner          = HUD_TOP_RIGHT;  // Posisi Pojok HUD Card
+input int                  InpFontSize           = 8;              // Ukuran Font Label Chart
+
+//--- Struct Data Visual, State & Theme Backup
+struct SChartThemeBackup
+{
+   bool   saved;
+   long   clr_bg;
+   long   clr_fg;
+   long   clr_grid;
+   long   clr_bull;
+   long   clr_bear;
+   long   clr_up;
+   long   clr_down;
+   long   clr_line;
+   long   clr_vol;
+   long   clr_bid;
+   long   clr_ask;
+   long   show_grid;
+   long   show_sep;
+   long   show_vol;
+   long   chart_mode;
+   long   chart_shift;
+   long   chart_fg;
+   double shift_size;
+};
+
 struct SSMCPoiZone
 {
    double   top;
@@ -99,7 +143,7 @@ struct SSMCSwingMark
    datetime time;
    double   price;
    bool     is_high;
-   string   label;         // "HH", "HL", "LH", "LL"
+   string   label;         // "HH", "HL", "LH", "LL" / "iHH", "iHL", "iLH", "iLL"
 };
 
 struct SSMCStructLine
@@ -112,7 +156,7 @@ struct SSMCStructLine
    string   label;
 };
 
-//--- Buffers
+//--- Buffers (External ExpV2 Parity)
 double ExtTrendBuf[];
 double ExtEventBuf[];
 double ExtIdmBuf[];
@@ -120,24 +164,150 @@ double ExtBosBuf[];
 double ExtChochBuf[];
 
 //--- State Global Indikator
-string        g_prefix          = "";
-datetime      g_last_bar_time   = 0;
-int           g_last_trend      = 0;
-double        g_last_bos        = 0.0;
-double        g_last_choch      = 0.0;
-datetime      g_last_bos_time   = 0;
-datetime      g_last_choch_time = 0;
-double        g_last_leg_hi     = 0.0;
-double        g_last_leg_lo     = 0.0;
-datetime      g_last_ext_time   = 0;
-datetime      g_last_orig_time  = 0;
-bool          g_last_idm_valid  = false;
-bool          g_last_idm_taken  = false;
-double        g_last_idm_level  = 0.0;
-datetime      g_last_idm_src_t  = 0;
-double        g_last_atr        = 0.0;
-int           g_last_active_cnt = 0;
-SSMCPoiZone   g_active_zones[64];
+SChartThemeBackup g_theme_backup;
+string            g_prefix          = "";
+datetime          g_last_bar_time   = 0;
+
+// External State (ExpV2)
+int               g_last_trend      = 0;
+double            g_last_bos        = 0.0;
+double            g_last_choch      = 0.0;
+datetime          g_last_bos_time   = 0;
+datetime          g_last_choch_time = 0;
+double            g_last_leg_hi     = 0.0;
+double            g_last_leg_lo     = 0.0;
+datetime          g_last_ext_time   = 0;
+datetime          g_last_orig_time  = 0;
+bool              g_last_idm_valid  = false;
+bool              g_last_idm_taken  = false;
+double            g_last_idm_level  = 0.0;
+datetime          g_last_idm_src_t  = 0;
+double            g_last_atr        = 0.0;
+int               g_last_active_cnt = 0;
+SSMCPoiZone       g_active_zones[64];
+
+// Internal State (Local Sub-Structure)
+int               g_int_trend       = 0;
+double            g_int_bos         = 0.0;
+double            g_int_choch       = 0.0;
+datetime          g_int_bos_time    = 0;
+datetime          g_int_choch_time  = 0;
+int               g_int_active_cnt  = 0;
+SSMCPoiZone       g_int_zones[64];
+
+//+------------------------------------------------------------------+
+//| Professional Chart Theme Manager (Backup / Apply / Restore)      |
+//+------------------------------------------------------------------+
+void BackupChartTheme()
+{
+   if(g_theme_backup.saved) return;
+   g_theme_backup.clr_bg      = ChartGetInteger(0, CHART_COLOR_BACKGROUND);
+   g_theme_backup.clr_fg      = ChartGetInteger(0, CHART_COLOR_FOREGROUND);
+   g_theme_backup.clr_grid    = ChartGetInteger(0, CHART_COLOR_GRID);
+   g_theme_backup.clr_bull    = ChartGetInteger(0, CHART_COLOR_CANDLE_BULL);
+   g_theme_backup.clr_bear    = ChartGetInteger(0, CHART_COLOR_CANDLE_BEAR);
+   g_theme_backup.clr_up      = ChartGetInteger(0, CHART_COLOR_CHART_UP);
+   g_theme_backup.clr_down    = ChartGetInteger(0, CHART_COLOR_CHART_DOWN);
+   g_theme_backup.clr_line    = ChartGetInteger(0, CHART_COLOR_CHART_LINE);
+   g_theme_backup.clr_vol     = ChartGetInteger(0, CHART_COLOR_VOLUME);
+   g_theme_backup.clr_bid     = ChartGetInteger(0, CHART_COLOR_BID);
+   g_theme_backup.clr_ask     = ChartGetInteger(0, CHART_COLOR_ASK);
+   g_theme_backup.show_grid   = ChartGetInteger(0, CHART_SHOW_GRID);
+   g_theme_backup.show_sep    = ChartGetInteger(0, CHART_SHOW_PERIOD_SEP);
+   g_theme_backup.show_vol    = ChartGetInteger(0, CHART_SHOW_VOLUMES);
+   g_theme_backup.chart_mode  = ChartGetInteger(0, CHART_MODE);
+   g_theme_backup.chart_shift = ChartGetInteger(0, CHART_SHIFT);
+   g_theme_backup.chart_fg    = ChartGetInteger(0, CHART_FOREGROUND);
+   g_theme_backup.shift_size  = ChartGetDouble(0, CHART_SHIFT_SIZE);
+   g_theme_backup.saved       = true;
+}
+
+void ApplyChartTheme()
+{
+   if(InpChartTheme == THEME_NONE) return;
+   BackupChartTheme();
+
+   color bg, fg, grid, bull, bear, vol, bid, ask;
+   if(InpChartTheme == THEME_OBSIDIAN)
+   {
+      bg   = C'11,14,20';    // #0B0E14
+      fg   = C'148,163,184'; // #94A3B8
+      grid = C'24,30,43';
+      bull = C'16,185,129';  // #10B981
+      bear = C'244,63,94';   // #F43F5E
+      vol  = C'38,45,61';
+      bid  = C'100,116,139';
+      ask  = C'244,63,94';
+   }
+   else if(InpChartTheme == THEME_LIGHT_PRO)
+   {
+      bg   = C'248,250,252'; // #F8FAFC
+      fg   = C'51,65,85';    // #334155
+      grid = C'226,232,240';
+      bull = C'13,148,136';  // #0D9488
+      bear = C'225,29,72';   // #E11D48
+      vol  = C'203,213,225';
+      bid  = C'100,116,139';
+      ask  = C'225,29,72';
+   }
+   else // THEME_TV_DARK (Default)
+   {
+      bg   = C'19,23,34';    // #131722 TradingView Dark Slate
+      fg   = C'156,163,175'; // #9CA3AF
+      grid = C'30,36,52';
+      bull = C'38,166,154';  // #26A69A Emerald Teal
+      bear = C'239,83,80';   // #EF5350 Coral Red
+      vol  = C'42,48,66';
+      bid  = C'107,114,128';
+      ask  = C'239,83,80';
+   }
+
+   ChartSetInteger(0, CHART_COLOR_BACKGROUND, bg);
+   ChartSetInteger(0, CHART_COLOR_FOREGROUND, fg);
+   ChartSetInteger(0, CHART_COLOR_GRID, grid);
+   ChartSetInteger(0, CHART_COLOR_CANDLE_BULL, bull);
+   ChartSetInteger(0, CHART_COLOR_CHART_UP, bull);
+   ChartSetInteger(0, CHART_COLOR_CANDLE_BEAR, bear);
+   ChartSetInteger(0, CHART_COLOR_CHART_DOWN, bear);
+   ChartSetInteger(0, CHART_COLOR_CHART_LINE, bull);
+   ChartSetInteger(0, CHART_COLOR_VOLUME, vol);
+   ChartSetInteger(0, CHART_COLOR_BID, bid);
+   ChartSetInteger(0, CHART_COLOR_ASK, ask);
+
+   ChartSetInteger(0, CHART_MODE, CHART_CANDLES);
+   ChartSetInteger(0, CHART_FOREGROUND, false);
+   ChartSetInteger(0, CHART_SHOW_GRID, !InpHideGrid);
+   ChartSetInteger(0, CHART_SHOW_PERIOD_SEP, false);
+   if(InpHideVolume)
+      ChartSetInteger(0, CHART_SHOW_VOLUMES, CHART_VOLUME_HIDE);
+
+   double shift_pct = MathMin(35.0, MathMax(10.0, InpChartShiftPct));
+   ChartSetInteger(0, CHART_SHIFT, true);
+   ChartSetDouble(0, CHART_SHIFT_SIZE, shift_pct);
+}
+
+void RestoreChartTheme()
+{
+   if(!g_theme_backup.saved) return;
+   ChartSetInteger(0, CHART_COLOR_BACKGROUND, g_theme_backup.clr_bg);
+   ChartSetInteger(0, CHART_COLOR_FOREGROUND, g_theme_backup.clr_fg);
+   ChartSetInteger(0, CHART_COLOR_GRID, g_theme_backup.clr_grid);
+   ChartSetInteger(0, CHART_COLOR_CANDLE_BULL, g_theme_backup.clr_bull);
+   ChartSetInteger(0, CHART_COLOR_CANDLE_BEAR, g_theme_backup.clr_bear);
+   ChartSetInteger(0, CHART_COLOR_CHART_UP, g_theme_backup.clr_up);
+   ChartSetInteger(0, CHART_COLOR_CHART_DOWN, g_theme_backup.clr_down);
+   ChartSetInteger(0, CHART_COLOR_CHART_LINE, g_theme_backup.clr_line);
+   ChartSetInteger(0, CHART_COLOR_VOLUME, g_theme_backup.clr_vol);
+   ChartSetInteger(0, CHART_COLOR_BID, g_theme_backup.clr_bid);
+   ChartSetInteger(0, CHART_COLOR_ASK, g_theme_backup.clr_ask);
+   ChartSetInteger(0, CHART_SHOW_GRID, g_theme_backup.show_grid);
+   ChartSetInteger(0, CHART_SHOW_PERIOD_SEP, g_theme_backup.show_sep);
+   ChartSetInteger(0, CHART_SHOW_VOLUMES, g_theme_backup.show_vol);
+   ChartSetInteger(0, CHART_MODE, g_theme_backup.chart_mode);
+   ChartSetInteger(0, CHART_SHIFT, g_theme_backup.chart_shift);
+   ChartSetInteger(0, CHART_FOREGROUND, g_theme_backup.chart_fg);
+   ChartSetDouble(0, CHART_SHIFT_SIZE, g_theme_backup.shift_size);
+}
 
 //+------------------------------------------------------------------+
 //| Helper Nama & Warna                                              |
@@ -167,10 +337,32 @@ bool IsPoiKindEnabled(const int kind)
 
 color GetPoiColor(const int kind, const bool is_bull)
 {
+   if(InpChartTheme == THEME_LIGHT_PRO)
+   {
+      if(kind == 1) return is_bull ? C'207,236,252' : C'253,216,222';
+      if(kind == 2) return is_bull ? C'204,244,234' : C'254,233,200';
+      if(kind >= 3 && kind <= 6) return is_bull ? C'212,245,222' : C'254,221,206';
+      return is_bull ? C'226,217,252' : C'249,215,244';
+   }
    if(kind == 1) return is_bull ? InpClrBullOB  : InpClrBearOB;
    if(kind == 2) return is_bull ? InpClrBullFVG : InpClrBearFVG;
    if(kind >= 3 && kind <= 6) return is_bull ? InpClrBullSD : InpClrBearSD;
    return is_bull ? InpClrBullBB : InpClrBearBB;
+}
+
+color GetPoiAccentTextColor(const int kind, const bool is_bull)
+{
+   if(InpChartTheme == THEME_LIGHT_PRO)
+   {
+      if(kind == 1) return is_bull ? C'3,105,161'   : C'190,18,60';
+      if(kind == 2) return is_bull ? C'4,120,87'    : C'180,83,9';
+      if(kind >= 3 && kind <= 6) return is_bull ? C'21,128,61' : C'194,65,12';
+      return is_bull ? C'109,40,217' : C'162,28,175';
+   }
+   if(kind == 1) return is_bull ? C'56,189,248'  : C'251,113,133';
+   if(kind == 2) return is_bull ? C'52,211,153'  : C'251,191,36';
+   if(kind >= 3 && kind <= 6) return is_bull ? C'74,222,128' : C'251,146,60';
+   return is_bull ? C'167,139,250' : C'244,114,182';
 }
 
 color ScaleColor(const color clr, const double factor)
@@ -538,7 +730,7 @@ void PushStructLine(SSMCStructLine &lines[], int &line_cnt, const datetime t1, c
 }
 
 //+------------------------------------------------------------------+
-//| Step 1 Bar Tertutup Mesin SMC + Rekam Titik/Garis/Zona           |
+//| Layer 1: External SMC Step (100% Parity StopReverse_ExpV2.mq5)   |
 //+------------------------------------------------------------------+
 void StepSMCStructureBarVisual(const MqlRates &rates[], const int i, const int atr_p, const double idm_mult,
                                 const bool req_pivot, const bool no_inside,
@@ -561,7 +753,7 @@ void StepSMCStructureBarVisual(const MqlRates &rates[], const int i, const int a
    double h = rates[i].high, l = rates[i].low, c = rates[i].close;
    double min_idm_dist = (idm_mult > 0.0) ? (atr_val * idm_mult) : 0.0;
 
-   // Body-Close Invalidation per zona (identik dengan StopReverse_ExpV2) + rekam zona tembus
+   // Body-Close Invalidation per zona
    for(int z = 0; z < zone_cnt; z++)
    {
       if(zones[z].is_mitigated) continue;
@@ -672,7 +864,6 @@ void StepSMCStructureBarVisual(const MqlRates &rates[], const int i, const int a
          }
       }
 
-      // CHoCH Bearish (Body Break -> catat zona lama sebagai CHoCH-cleared lalu reset aktif)
       if(c < choch_target)
       {
          out_bar_event = -2;
@@ -709,7 +900,6 @@ void StepSMCStructureBarVisual(const MqlRates &rates[], const int i, const int a
          choch_time   = rates[i].time;
       }
 
-      // BOS Bullish
       if(idm_taken)
       {
          if(c > bos_target)
@@ -758,7 +948,7 @@ void StepSMCStructureBarVisual(const MqlRates &rates[], const int i, const int a
          }
       }
    }
-   else // trend == -1 (Bearish)
+   else // trend == -1
    {
       if(l < leg_low)
       {
@@ -848,7 +1038,6 @@ void StepSMCStructureBarVisual(const MqlRates &rates[], const int i, const int a
          }
       }
 
-      // CHoCH Bullish
       if(c > choch_target)
       {
          out_bar_event = 2;
@@ -885,7 +1074,6 @@ void StepSMCStructureBarVisual(const MqlRates &rates[], const int i, const int a
          choch_time   = rates[i].time;
       }
 
-      // BOS Bearish
       if(idm_taken)
       {
          if(c < bos_target)
@@ -934,6 +1122,226 @@ void StepSMCStructureBarVisual(const MqlRates &rates[], const int i, const int a
          }
       }
    }
+}
+
+//+------------------------------------------------------------------+
+//| Layer 2: Internal Sub-Structure & Live-Leg POI (Lokal Layar)     |
+//+------------------------------------------------------------------+
+void ComputeInternalSMC(const datetime &time[], const double &open[], const double &high[],
+                        const double &low[], const double &close[], const int rates_total, const int atr_p,
+                        SSMCSwingMark &int_swings[], int &int_swing_cnt,
+                        SSMCStructLine &int_lines[], int &int_line_cnt,
+                        SSMCPoiZone &int_broken[], int &int_broken_cnt, const int cap_broken)
+{
+   g_int_trend      = 0;
+   g_int_bos        = 0.0;
+   g_int_choch      = 0.0;
+   g_int_bos_time   = 0;
+   g_int_choch_time = 0;
+   g_int_active_cnt = 0;
+   int_swing_cnt    = 0;
+   int_line_cnt     = 0;
+   int_broken_cnt   = 0;
+   if(!InpShowInternalSMC || rates_total < 30) return;
+
+   int lookback = MathMin(rates_total, MathMax(60, InpInternalLookback));
+   int st       = rates_total - lookback;
+   int n        = lookback;
+   int end_i    = n - 2; // Bar tertutup (non-repaint)
+   int L        = MathMin(6, MathMax(2, InpInternalPivotLen));
+   if(end_i <= L * 2 + 2) return;
+
+   MqlRates irates[];
+   ArrayResize(irates, n);
+   for(int b = 0; b < n; b++)
+   {
+      int s = st + b;
+      irates[b].time  = time[s];
+      irates[b].open  = open[s];
+      irates[b].high  = high[s];
+      irates[b].low   = low[s];
+      irates[b].close = close[s];
+   }
+
+   double atr_val = 0.0;
+   int atr_init = MathMin(end_i, MathMax(5, atr_p));
+   for(int a = 1; a <= atr_init; a++)
+      atr_val += MathMax(irates[a].high - irates[a].low,
+                 MathMax(MathAbs(irates[a].high - irates[a - 1].close), MathAbs(irates[a].low - irates[a - 1].close)));
+   atr_val /= (double)MathMax(1, atr_init);
+
+   double   last_sh = 0.0, prev_sh = 0.0, last_sl = 0.0, prev_sl = 0.0;
+   datetime last_sh_t = 0, last_sl_t = 0;
+   int      last_sh_idx = -1, last_sl_idx = -1;
+   bool     sh_broken = false, sl_broken = false;
+   int      trend = 0;
+   int      last_leg_start = MathMax(2, L);
+
+   SSMCPoiZone zones[64];
+   int zone_cnt = 0;
+
+   for(int i = L * 2; i <= end_i; i++)
+   {
+      double tr = MathMax(irates[i].high - irates[i].low,
+                  MathMax(MathAbs(irates[i].high - irates[i - 1].close), MathAbs(irates[i].low - irates[i - 1].close)));
+      atr_val = ((atr_val * (atr_p - 1)) + tr) / (double)atr_p;
+
+      double c = irates[i].close;
+      for(int z = 0; z < zone_cnt; z++)
+      {
+         if(zones[z].is_mitigated) continue;
+         if((zones[z].is_bull && c < zones[z].bottom) || (!zones[z].is_bull && c > zones[z].top))
+         {
+            zones[z].is_mitigated = true;
+            RecordBrokenPoi(zones[z], irates[i].time, 1, int_broken, int_broken_cnt, cap_broken);
+         }
+      }
+
+      // Konfirmasi pivot pada bar piv = i - L
+      int piv = i - L;
+      bool is_hi = true, is_lo = true, strict_hi = false, strict_lo = false;
+      for(int k = piv - L; k <= piv + L; k++)
+      {
+         if(k == piv) continue;
+         if(irates[k].high > irates[piv].high) is_hi = false;
+         if(irates[k].high < irates[piv].high) strict_hi = true;
+         if(irates[k].low  < irates[piv].low)  is_lo = false;
+         if(irates[k].low  > irates[piv].low)  strict_lo = true;
+      }
+
+      if(is_hi && strict_hi)
+      {
+         prev_sh     = last_sh;
+         last_sh     = irates[piv].high;
+         last_sh_t   = irates[piv].time;
+         last_sh_idx = piv;
+         sh_broken   = false;
+         string swl  = (prev_sh <= 0.0 || last_sh >= prev_sh) ? "iHH" : "iLH";
+         PushSwingMark(int_swings, int_swing_cnt, last_sh_t, last_sh, true, swl);
+      }
+      if(is_lo && strict_lo)
+      {
+         prev_sl     = last_sl;
+         last_sl     = irates[piv].low;
+         last_sl_t   = irates[piv].time;
+         last_sl_idx = piv;
+         sl_broken   = false;
+         string swl  = (prev_sl <= 0.0 || last_sl >= prev_sl) ? "iHL" : "iLL";
+         PushSwingMark(int_swings, int_swing_cnt, last_sl_t, last_sl, false, swl);
+      }
+
+      // Internal Bullish Break (iBOS / iCHoCH)
+      if(last_sh > 0.0 && !sh_broken && c > last_sh)
+      {
+         sh_broken = true;
+         bool is_choch = (trend == -1);
+         PushStructLine(int_lines, int_line_cnt, last_sh_t, irates[i].time, last_sh, true,
+                        is_choch ? 2 : 1, is_choch ? "iCHoCH" : "iBOS");
+         if(is_choch)
+         {
+            for(int z = 0; z < zone_cnt; z++)
+               if(!zones[z].is_mitigated && !zones[z].is_bull)
+               {
+                  zones[z].is_mitigated = true;
+                  RecordBrokenPoi(zones[z], irates[i].time, 2, int_broken, int_broken_cnt, cap_broken);
+               }
+         }
+         int orig = MathMax(2, last_sh_idx);
+         double lo_v = irates[orig].low;
+         for(int k = orig; k <= i; k++)
+            if(irates[k].low < lo_v) { lo_v = irates[k].low; orig = k; }
+         MapSMCLegPOIs(irates, orig, i, true, atr_val, zones, zone_cnt);
+         trend          = 1;
+         last_leg_start = orig;
+      }
+
+      // Internal Bearish Break (iBOS / iCHoCH)
+      if(last_sl > 0.0 && !sl_broken && c < last_sl)
+      {
+         sl_broken = true;
+         bool is_choch = (trend == 1);
+         PushStructLine(int_lines, int_line_cnt, last_sl_t, irates[i].time, last_sl, false,
+                        is_choch ? 2 : 1, is_choch ? "iCHoCH" : "iBOS");
+         if(is_choch)
+         {
+            for(int z = 0; z < zone_cnt; z++)
+               if(!zones[z].is_mitigated && zones[z].is_bull)
+               {
+                  zones[z].is_mitigated = true;
+                  RecordBrokenPoi(zones[z], irates[i].time, 2, int_broken, int_broken_cnt, cap_broken);
+               }
+         }
+         int orig = MathMax(2, last_sl_idx);
+         double hi_v = irates[orig].high;
+         for(int k = orig; k <= i; k++)
+            if(irates[k].high > hi_v) { hi_v = irates[k].high; orig = k; }
+         MapSMCLegPOIs(irates, orig, i, false, atr_val, zones, zone_cnt);
+         trend          = -1;
+         last_leg_start = orig;
+      }
+   }
+
+   // Petakan juga POI segar pada leg impulsif terakhir yang sedang berjalan
+   int live_leg_s = MathMax(2, last_leg_start);
+   if(end_i - live_leg_s >= 2 && atr_val > 0.0)
+   {
+      bool live_bull = (trend != 0) ? (trend == 1) : (irates[end_i].close >= irates[live_leg_s].open);
+      int prev_cnt   = zone_cnt;
+      MapSMCLegPOIs(irates, live_leg_s, end_i, live_bull, atr_val, zones, zone_cnt);
+      for(int z = prev_cnt; z < zone_cnt; z++)
+      {
+         for(int b = live_leg_s; b <= end_i; b++)
+         {
+            if(irates[b].time <= zones[z].bar_time) continue;
+            if((zones[z].is_bull && irates[b].close < zones[z].bottom) ||
+               (!zones[z].is_bull && irates[b].close > zones[z].top))
+            {
+               zones[z].is_mitigated = true;
+               RecordBrokenPoi(zones[z], irates[b].time, 1, int_broken, int_broken_cnt, cap_broken);
+               break;
+            }
+         }
+      }
+   }
+
+   CompactSMCPoiZones(zones, zone_cnt);
+
+   g_int_trend = trend;
+   if(trend == 1)
+   {
+      g_int_bos        = (!sh_broken && last_sh > 0.0) ? last_sh : irates[end_i].high;
+      g_int_bos_time   = (!sh_broken && last_sh_t > 0) ? last_sh_t : irates[end_i].time;
+      g_int_choch      = last_sl;
+      g_int_choch_time = last_sl_t;
+   }
+   else if(trend == -1)
+   {
+      g_int_bos        = (!sl_broken && last_sl > 0.0) ? last_sl : irates[end_i].low;
+      g_int_bos_time   = (!sl_broken && last_sl_t > 0) ? last_sl_t : irates[end_i].time;
+      g_int_choch      = last_sh;
+      g_int_choch_time = last_sh_t;
+   }
+
+   g_int_active_cnt = zone_cnt;
+   for(int z = 0; z < zone_cnt; z++)
+      g_int_zones[z] = zones[z];
+   if(g_last_atr <= 0.0 && atr_val > 0.0)
+      g_last_atr = atr_val;
+}
+
+bool IsDuplicateOfExternalPoi(const SSMCPoiZone &iz)
+{
+   for(int e = 0; e < g_last_active_cnt; e++)
+   {
+      if(g_active_zones[e].is_mitigated) continue;
+      if(g_active_zones[e].bar_time == iz.bar_time &&
+         g_active_zones[e].poi_kind == iz.poi_kind &&
+         g_active_zones[e].is_bull  == iz.is_bull &&
+         MathAbs(g_active_zones[e].top - iz.top) < 1e-6 &&
+         MathAbs(g_active_zones[e].bottom - iz.bottom) < 1e-6)
+         return true;
+   }
+   return false;
 }
 
 //+------------------------------------------------------------------+
@@ -996,59 +1404,120 @@ void DrawChartText(const string name, const datetime t, const double p, const st
    ObjectSetInteger(0, name, OBJPROP_HIDDEN, true);
 }
 
+//+------------------------------------------------------------------+
+//| Professional HUD Card (OBJ_RECTANGLE_LABEL + 5 Baris Informasi)  |
+//+------------------------------------------------------------------+
 void UpdateHUD(const double cur_high, const double cur_low, const double prev_high, const double prev_low, const double cur_close)
 {
    if(!InpShowHUD) return;
 
-   int line_cnt = 4;
-   string lines[5];
-
-   string tr_str = (g_last_trend == 1) ? "BULLISH (+)" : ((g_last_trend == -1) ? "BEARISH (-)" : "NEUTRAL");
-   string idm_str = "NONE";
-   if(g_last_idm_taken)      idm_str = "TAKEN (BOS Ready)";
-   else if(g_last_idm_valid) idm_str = "ACTIVE @ " + DoubleToString(g_last_idm_level, _Digits);
-
    string tf_str = EnumToString((ENUM_TIMEFRAMES)_Period);
    if(StringFind(tf_str, "PERIOD_") == 0) tf_str = StringSubstr(tf_str, 7);
 
-   lines[0] = StringFormat("SMC+POI | %s (%s) | Trend: %s | IDM: %s",
-                           _Symbol, tf_str, tr_str, idm_str);
+   string ext_tr = (g_last_trend == 1) ? "BULL" : ((g_last_trend == -1) ? "BEAR" : "WAIT");
+   string int_tr = (g_int_trend  == 1) ? "BULL" : ((g_int_trend  == -1) ? "BEAR" : "WAIT");
+   string idm_st = g_last_idm_taken ? "TAKEN" : (g_last_idm_valid ? ("ACT@" + DoubleToString(g_last_idm_level, _Digits)) : "NONE");
 
    double eq50 = (g_last_leg_hi > g_last_leg_lo) ? (g_last_leg_hi + g_last_leg_lo) * 0.5 : 0.0;
-   string zone_pos = "N/A";
-   if(eq50 > 0.0)
-      zone_pos = (cur_close <= eq50) ? "DISCOUNT (<=50%)" : "PREMIUM (>=50%)";
+   string eq_pos = (eq50 > 0.0) ? ((cur_close <= eq50) ? "DISC" : "PREM") : "-";
 
-   lines[1] = StringFormat("BOS: %s | CHoCH: %s | EQ50: %s (%s)",
-                           (g_last_bos > 0.0 ? DoubleToString(g_last_bos, _Digits) : "-"),
-                           (g_last_choch > 0.0 ? DoubleToString(g_last_choch, _Digits) : "-"),
-                           (eq50 > 0.0 ? DoubleToString(eq50, _Digits) : "-"),
-                           zone_pos);
-
-   int bull_ok = 0, bear_ok = 0;
+   int ext_ok = 0;
    string touch_hit = "";
+   double near_dist = 1e18;
+   string near_str  = "None";
+
    for(int z = g_last_active_cnt - 1; z >= 0; z--)
    {
-      if(g_active_zones[z].is_mitigated) continue;
-      if(!IsPoiKindEnabled(g_active_zones[z].poi_kind)) continue;
+      if(g_active_zones[z].is_mitigated || !IsPoiKindEnabled(g_active_zones[z].poi_kind)) continue;
       double zmid = (g_active_zones[z].top + g_active_zones[z].bottom) * 0.5;
+      bool same_d = (g_active_zones[z].is_bull && g_last_trend == 1) || (!g_active_zones[z].is_bull && g_last_trend == -1);
       bool fib_ok = (eq50 > 0.0) ? (g_active_zones[z].is_bull ? (zmid <= eq50) : (zmid >= eq50)) : true;
-      if(g_active_zones[z].is_bull && g_last_trend == 1 && fib_ok)   bull_ok++;
-      if(!g_active_zones[z].is_bull && g_last_trend == -1 && fib_ok) bear_ok++;
+      if(same_d && fib_ok) ext_ok++;
 
       bool touched = (cur_low <= g_active_zones[z].top && cur_high >= g_active_zones[z].bottom) ||
                      (prev_low <= g_active_zones[z].top && prev_high >= g_active_zones[z].bottom);
+      string tag = "Ext " + (g_active_zones[z].is_bull ? "Bull " : "Bear ") + SMCPoiKindToStr(g_active_zones[z].poi_kind);
       if(touched && touch_hit == "")
-         touch_hit = (g_active_zones[z].is_bull ? "Bull " : "Bear ") + SMCPoiKindToStr(g_active_zones[z].poi_kind) +
-                     (fib_ok ? " [50% OK]" : " [WAIT EQ]");
+         touch_hit = tag + (fib_ok ? " [50% OK]" : " [WAIT EQ]");
+
+      double d = MathAbs(zmid - cur_close);
+      if(d < near_dist)
+      {
+         near_dist = d;
+         double diff = zmid - cur_close;
+         near_str  = StringFormat("%s @ %s (%s%s)", tag, DoubleToString(zmid, _Digits),
+                                  (diff >= 0.0 ? "+" : "-"), DoubleToString(MathAbs(diff), _Digits));
+      }
    }
 
-   lines[2] = StringFormat("Active POI: %d total | Valid 50%% (Bull:%d Bear:%d)",
-                           g_last_active_cnt, bull_ok, bear_ok);
-   lines[3] = (touch_hit != "") ? ("TOUCHING POI: " + touch_hit) : "TOUCHING POI: None";
+   for(int z = g_int_active_cnt - 1; z >= 0; z--)
+   {
+      if(g_int_zones[z].is_mitigated || !IsPoiKindEnabled(g_int_zones[z].poi_kind)) continue;
+      double zmid = (g_int_zones[z].top + g_int_zones[z].bottom) * 0.5;
+      bool touched = (cur_low <= g_int_zones[z].top && cur_high >= g_int_zones[z].bottom) ||
+                     (prev_low <= g_int_zones[z].top && prev_high >= g_int_zones[z].bottom);
+      string tag = "Int " + (g_int_zones[z].is_bull ? "Bull " : "Bear ") + SMCPoiKindToStr(g_int_zones[z].poi_kind);
+      if(touched && touch_hit == "")
+         touch_hit = tag + " [LOCAL]";
 
+      double d = MathAbs(zmid - cur_close);
+      if(d < near_dist)
+      {
+         near_dist = d;
+         double diff = zmid - cur_close;
+         near_str  = StringFormat("%s @ %s (%s%s)", tag, DoubleToString(zmid, _Digits),
+                                  (diff >= 0.0 ? "+" : "-"), DoubleToString(MathAbs(diff), _Digits));
+      }
+   }
+
+   int line_cnt = 5;
+   string lines[5];
+   lines[0] = StringFormat("SMC+POI PRO | %s (%s) | EXT:%s | INT:%s", _Symbol, tf_str, ext_tr, int_tr);
+   lines[1] = StringFormat("EXT BOS: %s | CHoCH: %s | IDM: %s",
+                           (g_last_bos > 0.0 ? DoubleToString(g_last_bos, _Digits) : "-"),
+                           (g_last_choch > 0.0 ? DoubleToString(g_last_choch, _Digits) : "-"),
+                           idm_st);
+   lines[2] = StringFormat("INT iBOS: %s | iCHoCH: %s | EQ50: %s (%s)",
+                           (g_int_bos > 0.0 ? DoubleToString(g_int_bos, _Digits) : "-"),
+                           (g_int_choch > 0.0 ? DoubleToString(g_int_choch, _Digits) : "-"),
+                           (eq50 > 0.0 ? DoubleToString(eq50, _Digits) : "-"),
+                           eq_pos);
+   lines[3] = StringFormat("Active POI: %d Ext (50%% OK:%d) | %d Int", g_last_active_cnt, ext_ok, g_int_active_cnt);
+   lines[4] = (touch_hit != "") ? ("TOUCHING: " + touch_hit) : ("NEAREST: " + near_str);
+
+   bool is_light    = (InpChartTheme == THEME_LIGHT_PRO);
    bool right_side  = (InpHUDCorner == HUD_TOP_RIGHT || InpHUDCorner == HUD_BOTTOM_RIGHT);
    bool bottom_side = (InpHUDCorner == HUD_BOTTOM_RIGHT || InpHUDCorner == HUD_BOTTOM_LEFT);
+
+   int fsize   = MathMax(8, InpFontSize);
+   int row_h   = fsize + 8;
+   int pad_x   = 10;
+   int pad_y   = 8;
+   int margin  = 10;
+   int max_ch  = 42;
+   for(int k = 0; k < line_cnt; k++)
+      if(StringLen(lines[k]) > max_ch) max_ch = StringLen(lines[k]);
+   int card_w  = MathMax(380, max_ch * (int)MathRound(fsize * 0.95) + pad_x * 2 + 12);
+   int card_h  = pad_y * 2 + line_cnt * row_h;
+
+   // Kartu Latar Belakang HUD (OBJ_RECTANGLE_LABEL, anchor fixed upper-left)
+   string bg_nm = g_prefix + "HUD_BG";
+   if(ObjectFind(0, bg_nm) < 0)
+      ObjectCreate(0, bg_nm, OBJ_RECTANGLE_LABEL, 0, 0, 0);
+   ObjectSetInteger(0, bg_nm, OBJPROP_CORNER, (ENUM_BASE_CORNER)InpHUDCorner);
+   ObjectSetInteger(0, bg_nm, OBJPROP_XSIZE, card_w);
+   ObjectSetInteger(0, bg_nm, OBJPROP_YSIZE, card_h);
+   ObjectSetInteger(0, bg_nm, OBJPROP_XDISTANCE, right_side ? (card_w + margin) : margin);
+   ObjectSetInteger(0, bg_nm, OBJPROP_YDISTANCE, bottom_side ? (card_h + margin) : margin);
+   ObjectSetInteger(0, bg_nm, OBJPROP_BGCOLOR, is_light ? C'255,255,255' : C'22,27,39');
+   ObjectSetInteger(0, bg_nm, OBJPROP_BORDER_TYPE, BORDER_FLAT);
+   ObjectSetInteger(0, bg_nm, OBJPROP_COLOR, is_light ? C'203,213,225' : C'51,65,85');
+   ObjectSetInteger(0, bg_nm, OBJPROP_WIDTH, 1);
+   ObjectSetInteger(0, bg_nm, OBJPROP_BACK, false);
+   ObjectSetInteger(0, bg_nm, OBJPROP_SELECTABLE, false);
+   ObjectSetInteger(0, bg_nm, OBJPROP_HIDDEN, true);
+   ObjectSetInteger(0, bg_nm, OBJPROP_ZORDER, 10);
+
    ENUM_ANCHOR_POINT anc = right_side ? (bottom_side ? ANCHOR_RIGHT_LOWER : ANCHOR_RIGHT_UPPER)
                                       : (bottom_side ? ANCHOR_LEFT_LOWER  : ANCHOR_LEFT_UPPER);
 
@@ -1059,40 +1528,51 @@ void UpdateHUD(const double cur_high, const double cur_low, const double prev_hi
          ObjectCreate(0, nm, OBJ_LABEL, 0, 0, 0);
       ObjectSetInteger(0, nm, OBJPROP_CORNER, (ENUM_BASE_CORNER)InpHUDCorner);
       ObjectSetInteger(0, nm, OBJPROP_ANCHOR, anc);
-      ObjectSetInteger(0, nm, OBJPROP_XDISTANCE, 12);
+      ObjectSetInteger(0, nm, OBJPROP_XDISTANCE, margin + pad_x);
       int y_idx = bottom_side ? (line_cnt - 1 - k) : k;
-      ObjectSetInteger(0, nm, OBJPROP_YDISTANCE, 14 + y_idx * 15);
+      ObjectSetInteger(0, nm, OBJPROP_YDISTANCE, margin + pad_y + y_idx * row_h);
       ObjectSetString(0, nm, OBJPROP_FONT, "Consolas");
-      ObjectSetInteger(0, nm, OBJPROP_FONTSIZE, MathMax(8, InpFontSize));
+      ObjectSetInteger(0, nm, OBJPROP_FONTSIZE, fsize);
+      ObjectSetInteger(0, nm, OBJPROP_BACK, false);
       ObjectSetInteger(0, nm, OBJPROP_SELECTABLE, false);
       ObjectSetInteger(0, nm, OBJPROP_HIDDEN, true);
+      ObjectSetInteger(0, nm, OBJPROP_ZORDER, 11);
       ObjectSetString(0, nm, OBJPROP_TEXT, lines[k]);
 
-      color c = clrWhiteSmoke;
-      if(k == 0) c = (g_last_trend == 1) ? InpClrBullStruct : ((g_last_trend == -1) ? InpClrBearStruct : clrSilver);
-      else if(k == 3 && touch_hit != "") c = clrYellow;
-      else if(k == 1 || k == 2) c = clrLightGray;
+      color c = is_light ? C'30,41,59' : C'226,232,240';
+      if(k == 0)
+         c = (g_last_trend == 1) ? InpClrBullStruct : ((g_last_trend == -1) ? InpClrBearStruct : InpClrEQ50);
+      else if(k == 4)
+         c = (touch_hit != "") ? (is_light ? C'180,83,9' : C'250,204,21') : (is_light ? C'15,118,110' : C'52,211,153');
+      else if(k == 1 || k == 2 || k == 3)
+         c = is_light ? C'71,85,105' : C'148,163,184';
       ObjectSetInteger(0, nm, OBJPROP_COLOR, c);
    }
 }
 
 //+------------------------------------------------------------------+
-//| Gambar Ulang Seluruh Titik, Garis, & Zona POI (On New Bar/Init)  |
+//| Gambar Ulang Seluruh Titik, Garis, & Zona POI (Dual-Layer)       |
 //+------------------------------------------------------------------+
 void RenderSMCVisuals(const datetime last_bar_t, const double cur_high, const double cur_low,
                       const double prev_high, const double prev_low, const double cur_close,
                       const SSMCSwingMark &swings[], const int swing_cnt,
                       const SSMCStructLine &slines[], const int sline_cnt,
-                      const SSMCPoiZone &broken_zones[], const int broken_cnt)
+                      const SSMCPoiZone &broken_zones[], const int broken_cnt,
+                      const SSMCSwingMark &int_swings[], const int int_swing_cnt,
+                      const SSMCStructLine &int_lines[], const int int_line_cnt,
+                      const SSMCPoiZone &int_broken[], const int int_broken_cnt)
 {
    ObjectsDeleteAll(0, g_prefix + "S_");
 
    int sec = MathMax(60, PeriodSeconds(_Period));
-   datetime proj_t   = last_bar_t + (datetime)(MathMax(2, InpRightProjectBars) * sec);
-   datetime label_t  = last_bar_t + (datetime)(MathMax(2, InpRightProjectBars - 1) * sec);
-   double   swing_pad = (g_last_atr > 0.0) ? (g_last_atr * 0.18) : (SymbolInfoDouble(_Symbol, SYMBOL_POINT) * 30.0);
+   bool shift_on = (ChartGetInteger(0, CHART_SHIFT) != 0);
+   int proj_bars = shift_on ? MathMax(2, InpRightProjectBars) : 0;
+   datetime proj_t  = last_bar_t + (datetime)(proj_bars * sec);
+   datetime label_t = shift_on ? (last_bar_t + (datetime)(MathMax(1, proj_bars - 1) * sec)) : last_bar_t;
+   double swing_pad = (g_last_atr > 0.0) ? (g_last_atr * 0.18) : (SymbolInfoDouble(_Symbol, SYMBOL_POINT) * 30.0);
 
-   // 1. Garis Struktur Historis (BOS, CHoCH, IDM Sweep, Wick Sweep)
+   // ==================== LAYER 1: EXTERNAL (EXPV2 PARITY) ====================
+   // 1. Garis Struktur Historis External (BOS, CHoCH, IDM Sweep, Wick Sweep)
    int start_l = MathMax(0, sline_cnt - MathMax(10, InpMaxHistoryStruct));
    for(int k = start_l; k < sline_cnt; k++)
    {
@@ -1105,38 +1585,25 @@ void RenderSMCVisuals(const datetime last_bar_t, const double cur_high, const do
       if(kd == 4)
       {
          DrawSwingDot(g_prefix + "S_SWP_" + IntegerToString(k), slines[k].t1, slines[k].price,
-                      clrSilver, slines[k].is_bull, 251, 1,
-                      "Wick Sweep @ " + DoubleToString(slines[k].price, _Digits));
+                      InpClrEQ50, slines[k].is_bull, 251, 1,
+                      "Ext Wick Sweep @ " + DoubleToString(slines[k].price, _Digits));
          continue;
       }
 
       color lclr = InpClrIDM;
       ENUM_LINE_STYLE lst = STYLE_DOT;
       int lw = 1;
-      if(kd == 1)
-      {
-         lclr = slines[k].is_bull ? InpClrBullStruct : InpClrBearStruct;
-         lst  = STYLE_SOLID;
-         lw   = 1;
-      }
-      else if(kd == 2)
-      {
-         lclr = slines[k].is_bull ? InpClrBullCHoCH : InpClrBearCHoCH;
-         lst  = STYLE_DASH;
-         lw   = 2;
-      }
+      if(kd == 1)      { lclr = slines[k].is_bull ? InpClrBullStruct : InpClrBearStruct; lst = STYLE_SOLID; lw = 2; }
+      else if(kd == 2) { lclr = slines[k].is_bull ? InpClrBullCHoCH  : InpClrBearCHoCH;  lst = STYLE_DASH;  lw = 2; }
 
-      string ln_name = g_prefix + "S_LN_" + IntegerToString(k);
-      DrawTrendLine(ln_name, slines[k].t1, slines[k].price, slines[k].t2, slines[k].price,
-                    lclr, lst, lw, slines[k].label + " @ " + DoubleToString(slines[k].price, _Digits));
-
+      DrawTrendLine(g_prefix + "S_LN_" + IntegerToString(k), slines[k].t1, slines[k].price, slines[k].t2, slines[k].price,
+                    lclr, lst, lw, "Ext " + slines[k].label + " @ " + DoubleToString(slines[k].price, _Digits));
       datetime mid_t = (datetime)(((long)slines[k].t1 + (long)slines[k].t2) / 2);
       DrawChartText(g_prefix + "S_LNT_" + IntegerToString(k), mid_t, slines[k].price, slines[k].label,
-                    lclr, MathMax(7, InpFontSize),
-                    slines[k].is_bull ? ANCHOR_LOWER : ANCHOR_UPPER);
+                    lclr, MathMax(7, InpFontSize), slines[k].is_bull ? ANCHOR_LOWER : ANCHOR_UPPER);
    }
 
-   // 2. Titik Swing (HH, HL, LH, LL) + Titik Leg Aktif
+   // 2. Titik Swing External (HH, HL, LH, LL) + Calon Ekstrem Leg Aktif
    if(InpShowSwings)
    {
       int start_sw = MathMax(0, swing_cnt - MathMax(20, InpMaxHistoryStruct * 2));
@@ -1145,83 +1612,70 @@ void RenderSMCVisuals(const datetime last_bar_t, const double cur_high, const do
          color sc = (swings[s].label == "HH" || swings[s].label == "HL") ? InpClrBullStruct : InpClrBearStruct;
          double yp = swings[s].price + (swings[s].is_high ? swing_pad : -swing_pad);
          DrawSwingDot(g_prefix + "S_SWD_" + IntegerToString(s), swings[s].time, swings[s].price,
-                      sc, swings[s].is_high, 159, 1,
-                      swings[s].label + " @ " + DoubleToString(swings[s].price, _Digits));
-         DrawChartText(g_prefix + "S_SW_" + IntegerToString(s), swings[s].time, yp,
-                       swings[s].label, sc, InpFontSize,
-                       swings[s].is_high ? ANCHOR_LOWER : ANCHOR_UPPER);
+                      sc, swings[s].is_high, 159, 2, swings[s].label + " @ " + DoubleToString(swings[s].price, _Digits));
+         DrawChartText(g_prefix + "S_SW_" + IntegerToString(s), swings[s].time, yp, swings[s].label,
+                       sc, InpFontSize, swings[s].is_high ? ANCHOR_LOWER : ANCHOR_UPPER);
       }
 
-      // Titik calon extreme leg berjalan
       if(g_last_trend != 0 && g_last_ext_time > 0)
       {
          bool ext_hi = (g_last_trend == 1);
          double ep_dot = ext_hi ? g_last_leg_hi : g_last_leg_lo;
          double ep = ep_dot + (ext_hi ? swing_pad : -swing_pad);
          color ec = ext_hi ? InpClrBullStruct : InpClrBearStruct;
-         DrawSwingDot(g_prefix + "S_SWD_CUR", g_last_ext_time, ep_dot,
-                      ec, ext_hi, 159, 2,
+         DrawSwingDot(g_prefix + "S_SWD_CUR", g_last_ext_time, ep_dot, ec, ext_hi, 159, 2,
                       (ext_hi ? "Pending HH @ " : "Pending LL @ ") + DoubleToString(ep_dot, _Digits));
-         DrawChartText(g_prefix + "S_SW_CUR", g_last_ext_time, ep,
-                       ext_hi ? "HH?" : "LL?", ec, InpFontSize,
-                       ext_hi ? ANCHOR_LOWER : ANCHOR_UPPER);
+         DrawChartText(g_prefix + "S_SW_CUR", g_last_ext_time, ep, ext_hi ? "HH?" : "LL?",
+                       ec, InpFontSize, ext_hi ? ANCHOR_LOWER : ANCHOR_UPPER);
       }
    }
 
-   // 3. Proyeksi Aktif: BOS Target, CHoCH Target, IDM Active, 50% EQ & 61.8% OTE
+   // 3. Proyeksi Target External (BOS, CHoCH, IDM Active, 50% EQ, 61.8% OTE)
    if(g_last_trend != 0)
    {
       if(InpShowActiveTargets && g_last_bos > 0.0 && g_last_bos_time > 0)
       {
          color bc = (g_last_trend == 1) ? InpClrBullStruct : InpClrBearStruct;
          string blbl = g_last_idm_taken ? "BOS Target (Ready)" : "BOS Target (Wait IDM)";
-         DrawTrendLine(g_prefix + "S_ACT_BOS", g_last_bos_time, g_last_bos, proj_t, g_last_bos,
-                       bc, STYLE_DASHDOT, 1, blbl);
+         DrawTrendLine(g_prefix + "S_ACT_BOS", g_last_bos_time, g_last_bos, proj_t, g_last_bos, bc, STYLE_DASHDOT, 1, blbl);
          DrawChartText(g_prefix + "S_ACT_BOST", label_t, g_last_bos, blbl, bc, InpFontSize,
                        (g_last_trend == 1) ? ANCHOR_RIGHT_LOWER : ANCHOR_RIGHT_UPPER);
       }
-
       if(InpShowActiveTargets && g_last_choch > 0.0 && g_last_choch_time > 0)
       {
          color cc = (g_last_trend == 1) ? InpClrBearCHoCH : InpClrBullCHoCH;
-         DrawTrendLine(g_prefix + "S_ACT_CHOCH", g_last_choch_time, g_last_choch, proj_t, g_last_choch,
-                       cc, STYLE_DASHDOT, 1, "CHoCH Target");
+         DrawTrendLine(g_prefix + "S_ACT_CHOCH", g_last_choch_time, g_last_choch, proj_t, g_last_choch, cc, STYLE_DASHDOT, 1, "CHoCH Target");
          DrawChartText(g_prefix + "S_ACT_CHOCHT", label_t, g_last_choch, "CHoCH Target", cc, InpFontSize,
                        (g_last_trend == 1) ? ANCHOR_RIGHT_UPPER : ANCHOR_RIGHT_LOWER);
       }
-
       if(InpShowIDM && g_last_idm_valid && !g_last_idm_taken && g_last_idm_level > 0.0)
       {
          datetime it1 = (g_last_idm_src_t > 0) ? g_last_idm_src_t : last_bar_t;
-         DrawTrendLine(g_prefix + "S_ACT_IDM", it1, g_last_idm_level, proj_t, g_last_idm_level,
-                       InpClrIDM, STYLE_DOT, 1, "Active IDM");
+         DrawTrendLine(g_prefix + "S_ACT_IDM", it1, g_last_idm_level, proj_t, g_last_idm_level, InpClrIDM, STYLE_DOT, 1, "Active IDM");
          DrawChartText(g_prefix + "S_ACT_IDMT", label_t, g_last_idm_level, "IDM (Active)", InpClrIDM, InpFontSize,
                        (g_last_trend == 1) ? ANCHOR_RIGHT_UPPER : ANCHOR_RIGHT_LOWER);
       }
-
       if(g_last_leg_hi > g_last_leg_lo)
       {
          datetime eq_t1 = (g_last_orig_time > 0) ? g_last_orig_time : last_bar_t;
          double eq50 = (g_last_leg_hi + g_last_leg_lo) * 0.5;
          if(InpShowEquilibrium)
          {
-            DrawTrendLine(g_prefix + "S_ACT_EQ", eq_t1, eq50, proj_t, eq50,
-                          InpClrEQ50, STYLE_DASH, 1, "50% Equilibrium");
-            string eq_lbl = (g_last_trend == 1) ? "50% EQ (Below = Discount)" : "50% EQ (Above = Premium)";
+            DrawTrendLine(g_prefix + "S_ACT_EQ", eq_t1, eq50, proj_t, eq50, InpClrEQ50, STYLE_DASH, 1, "50% Equilibrium");
+            string eq_lbl = (g_last_trend == 1) ? "50% EQ (Below=Discount)" : "50% EQ (Above=Premium)";
             DrawChartText(g_prefix + "S_ACT_EQT", label_t, eq50, eq_lbl, InpClrEQ50, InpFontSize, ANCHOR_RIGHT_LOWER);
          }
          if(InpShowOTE618)
          {
             double ote = (g_last_trend == 1) ? (g_last_leg_hi - (g_last_leg_hi - g_last_leg_lo) * 0.618)
                                              : (g_last_leg_lo + (g_last_leg_hi - g_last_leg_lo) * 0.618);
-            DrawTrendLine(g_prefix + "S_ACT_OTE", eq_t1, ote, proj_t, ote,
-                          InpClrOTE618, STYLE_DOT, 1, "61.8% OTE");
+            DrawTrendLine(g_prefix + "S_ACT_OTE", eq_t1, ote, proj_t, ote, InpClrOTE618, STYLE_DOT, 1, "61.8% OTE");
             DrawChartText(g_prefix + "S_ACT_OTET", label_t, ote, "61.8% OTE", InpClrOTE618, InpFontSize, ANCHOR_RIGHT_UPPER);
          }
       }
    }
 
-   // 4. Zona POI Tembus / Termitigasi (Default ON sesuai permintaan, tampil redup & berhenti di bar tembus)
+   // 4. Zona POI External Tembus / Termitigasi
    if(InpShowMitigatedPOI && broken_cnt > 0)
    {
       int start_b = MathMax(0, broken_cnt - MathMax(1, InpMaxMitigatedShow));
@@ -1229,7 +1683,7 @@ void RenderSMCVisuals(const datetime last_bar_t, const double cur_high, const do
       {
          if(!IsPoiKindEnabled(broken_zones[b].poi_kind)) continue;
          datetime t2 = (broken_zones[b].end_time > broken_zones[b].bar_time) ? broken_zones[b].end_time : (broken_zones[b].bar_time + sec);
-         color bclr = ScaleColor(GetPoiColor(broken_zones[b].poi_kind, broken_zones[b].is_bull), 0.70);
+         color bclr = ScaleColor(GetPoiAccentTextColor(broken_zones[b].poi_kind, broken_zones[b].is_bull), 0.55);
          string tag = (broken_zones[b].broken_reason == 2) ? "[CHoCH]" : "[BROKEN]";
          string pnm = (broken_zones[b].is_bull ? "Bull " : "Bear ") + SMCPoiKindToStr(broken_zones[b].poi_kind) + " " + tag;
          DrawZoneRect(g_prefix + "S_BRK_" + IntegerToString(b), broken_zones[b].bar_time, broken_zones[b].top,
@@ -1239,7 +1693,7 @@ void RenderSMCVisuals(const datetime last_bar_t, const double cur_high, const do
       }
    }
 
-   // 5. Zona POI Aktif (Fresh) + Status 50% Fibo & Active Touch
+   // 5. Zona POI External Aktif (Fresh) + Status 50% Fibo
    double fib_mid  = (g_last_leg_hi > g_last_leg_lo) ? (g_last_leg_hi + g_last_leg_lo) * 0.5 : 0.0;
    double fib_deep = (g_last_leg_hi > g_last_leg_lo)
                      ? ((g_last_trend == 1) ? (g_last_leg_hi - (g_last_leg_hi - g_last_leg_lo) * 0.618)
@@ -1250,12 +1704,8 @@ void RenderSMCVisuals(const datetime last_bar_t, const double cur_high, const do
    int max_act   = MathMax(1, InpMaxActivePOIs);
    for(int z = g_last_active_cnt - 1; z >= 0 && drawn_act < max_act; z--)
    {
-      if(g_active_zones[z].is_mitigated) continue;
-      if(!IsPoiKindEnabled(g_active_zones[z].poi_kind)) continue;
-
-      double ztop = g_active_zones[z].top;
-      double zbot = g_active_zones[z].bottom;
-      double zmid = (ztop + zbot) * 0.5;
+      if(g_active_zones[z].is_mitigated || !IsPoiKindEnabled(g_active_zones[z].poi_kind)) continue;
+      double ztop = g_active_zones[z].top, zbot = g_active_zones[z].bottom, zmid = (ztop + zbot) * 0.5;
       bool same_dir = (g_active_zones[z].is_bull && g_last_trend == 1) || (!g_active_zones[z].is_bull && g_last_trend == -1);
       bool fib_ok   = (fib_mid > 0.0) ? (g_active_zones[z].is_bull ? (zmid <= fib_mid) : (zmid >= fib_mid)) : true;
       bool deep_ok  = (fib_deep > 0.0) ? (g_active_zones[z].is_bull ? (zmid <= fib_deep) : (zmid >= fib_deep)) : false;
@@ -1271,8 +1721,8 @@ void RenderSMCVisuals(const datetime last_bar_t, const double cur_high, const do
       if(touched) lbl += " *TOUCH*";
 
       color base_clr = GetPoiColor(g_active_zones[z].poi_kind, g_active_zones[z].is_bull);
-      color box_clr  = (same_dir && fib_ok) ? base_clr : ScaleColor(base_clr, 0.72);
-      color txt_clr  = touched ? clrYellow : ((same_dir && fib_ok) ? clrWhiteSmoke : clrSilver);
+      color box_clr  = (same_dir && fib_ok) ? base_clr : ScaleColor(base_clr, 0.78);
+      color txt_clr  = touched ? C'250,204,21' : GetPoiAccentTextColor(g_active_zones[z].poi_kind, g_active_zones[z].is_bull);
 
       DrawZoneRect(g_prefix + "S_POI_" + IntegerToString(z), g_active_zones[z].bar_time, ztop,
                    proj_t, zbot, box_clr, InpFillPOIBoxes,
@@ -1281,6 +1731,105 @@ void RenderSMCVisuals(const datetime last_bar_t, const double cur_high, const do
       DrawChartText(g_prefix + "S_POIT_" + IntegerToString(z), label_t, zmid, lbl, txt_clr,
                     MathMax(7, InpFontSize), ANCHOR_RIGHT);
       drawn_act++;
+   }
+
+   // ==================== LAYER 2: INTERNAL SUB-STRUCTURE ====================
+   if(InpShowInternalSMC)
+   {
+      int start_il = MathMax(0, int_line_cnt - MathMax(8, InpMaxHistoryStruct / 2));
+      for(int k = start_il; k < int_line_cnt; k++)
+      {
+         if(int_lines[k].kind == 1 && !InpShowBOS) continue;
+         if(int_lines[k].kind == 2 && !InpShowCHoCH) continue;
+         color iclr = (int_lines[k].kind == 2)
+                      ? (int_lines[k].is_bull ? InpClrBullCHoCH  : InpClrBearCHoCH)
+                      : (int_lines[k].is_bull ? InpClrBullStruct : InpClrBearStruct);
+         iclr = ScaleColor(iclr, 0.85);
+         DrawTrendLine(g_prefix + "S_ILN_" + IntegerToString(k), int_lines[k].t1, int_lines[k].price,
+                       int_lines[k].t2, int_lines[k].price, iclr,
+                       (int_lines[k].kind == 2 ? STYLE_DASH : STYLE_DOT), 1,
+                       int_lines[k].label + " @ " + DoubleToString(int_lines[k].price, _Digits));
+         datetime mid_t = (datetime)(((long)int_lines[k].t1 + (long)int_lines[k].t2) / 2);
+         DrawChartText(g_prefix + "S_ILNT_" + IntegerToString(k), mid_t, int_lines[k].price,
+                       int_lines[k].label, iclr, MathMax(7, InpFontSize - 1),
+                       int_lines[k].is_bull ? ANCHOR_LOWER : ANCHOR_UPPER);
+      }
+
+      if(InpShowSwings)
+      {
+         int start_isw = MathMax(0, int_swing_cnt - MathMax(16, InpMaxHistoryStruct));
+         for(int s = start_isw; s < int_swing_cnt; s++)
+         {
+            color sc = (int_swings[s].label == "iHH" || int_swings[s].label == "iHL") ? InpClrBullStruct : InpClrBearStruct;
+            sc = ScaleColor(sc, 0.80);
+            double yp = int_swings[s].price + (int_swings[s].is_high ? swing_pad * 0.75 : -swing_pad * 0.75);
+            DrawSwingDot(g_prefix + "S_ISWD_" + IntegerToString(s), int_swings[s].time, int_swings[s].price,
+                         sc, int_swings[s].is_high, 159, 1,
+                         int_swings[s].label + " @ " + DoubleToString(int_swings[s].price, _Digits));
+            DrawChartText(g_prefix + "S_ISW_" + IntegerToString(s), int_swings[s].time, yp,
+                          int_swings[s].label, sc, MathMax(7, InpFontSize - 1),
+                          int_swings[s].is_high ? ANCHOR_LOWER : ANCHOR_UPPER);
+         }
+      }
+
+      if(InpShowActiveTargets && g_int_trend != 0)
+      {
+         if(g_int_bos > 0.0 && g_int_bos_time > 0)
+         {
+            color bc = ScaleColor((g_int_trend == 1) ? InpClrBullStruct : InpClrBearStruct, 0.85);
+            DrawTrendLine(g_prefix + "S_IACT_BOS", g_int_bos_time, g_int_bos, proj_t, g_int_bos, bc, STYLE_DOT, 1, "Internal iBOS Target");
+            DrawChartText(g_prefix + "S_IACT_BOST", label_t, g_int_bos, "iBOS Target", bc, MathMax(7, InpFontSize - 1),
+                          (g_int_trend == 1) ? ANCHOR_RIGHT_LOWER : ANCHOR_RIGHT_UPPER);
+         }
+         if(g_int_choch > 0.0 && g_int_choch_time > 0)
+         {
+            color cc = ScaleColor((g_int_trend == 1) ? InpClrBearCHoCH : InpClrBullCHoCH, 0.85);
+            DrawTrendLine(g_prefix + "S_IACT_CH", g_int_choch_time, g_int_choch, proj_t, g_int_choch, cc, STYLE_DOT, 1, "Internal iCHoCH Target");
+            DrawChartText(g_prefix + "S_IACT_CHT", label_t, g_int_choch, "iCHoCH Target", cc, MathMax(7, InpFontSize - 1),
+                          (g_int_trend == 1) ? ANCHOR_RIGHT_UPPER : ANCHOR_RIGHT_LOWER);
+         }
+      }
+
+      // Zona POI Internal Tembus (Redup)
+      if(InpShowMitigatedPOI && int_broken_cnt > 0)
+      {
+         int cap_ib = MathMax(1, InpMaxMitigatedShow / 2);
+         int start_ib = MathMax(0, int_broken_cnt - cap_ib);
+         for(int b = start_ib; b < int_broken_cnt; b++)
+         {
+            if(!IsPoiKindEnabled(int_broken[b].poi_kind)) continue;
+            datetime t2 = (int_broken[b].end_time > int_broken[b].bar_time) ? int_broken[b].end_time : (int_broken[b].bar_time + sec);
+            color bclr = ScaleColor(GetPoiAccentTextColor(int_broken[b].poi_kind, int_broken[b].is_bull), 0.48);
+            string tag = (int_broken[b].broken_reason == 2) ? "[iCHoCH]" : "[BROKEN]";
+            string pnm = "i" + (int_broken[b].is_bull ? "Bull " : "Bear ") + SMCPoiKindToStr(int_broken[b].poi_kind) + " " + tag;
+            DrawZoneRect(g_prefix + "S_IBRK_" + IntegerToString(b), int_broken[b].bar_time, int_broken[b].top,
+                         t2, int_broken[b].bottom, bclr, false, STYLE_DOT, 1, pnm);
+         }
+      }
+
+      // Zona POI Internal Aktif (Langsung Terlihat di Candle Layar)
+      int drawn_int = 0;
+      int max_int   = MathMax(1, InpMaxInternalPOIs);
+      for(int z = g_int_active_cnt - 1; z >= 0 && drawn_int < max_int; z--)
+      {
+         if(g_int_zones[z].is_mitigated || !IsPoiKindEnabled(g_int_zones[z].poi_kind)) continue;
+         if(IsDuplicateOfExternalPoi(g_int_zones[z])) continue;
+
+         double ztop = g_int_zones[z].top, zbot = g_int_zones[z].bottom, zmid = (ztop + zbot) * 0.5;
+         bool touched = (cur_low <= ztop && cur_high >= zbot) || (prev_low <= ztop && prev_high >= zbot);
+         string lbl = "i" + (g_int_zones[z].is_bull ? "Bull " : "Bear ") + SMCPoiKindToStr(g_int_zones[z].poi_kind);
+         if(touched) lbl += " *TOUCH*";
+
+         color box_clr = GetPoiColor(g_int_zones[z].poi_kind, g_int_zones[z].is_bull);
+         color txt_clr = touched ? C'250,204,21' : GetPoiAccentTextColor(g_int_zones[z].poi_kind, g_int_zones[z].is_bull);
+
+         DrawZoneRect(g_prefix + "S_IPOI_" + IntegerToString(z), g_int_zones[z].bar_time, ztop,
+                      proj_t, zbot, box_clr, InpFillPOIBoxes, touched ? STYLE_SOLID : STYLE_DOT,
+                      touched ? 2 : 1, lbl);
+         DrawChartText(g_prefix + "S_IPOIT_" + IntegerToString(z), label_t, zmid, lbl, txt_clr,
+                       MathMax(7, InpFontSize - 1), ANCHOR_RIGHT);
+         drawn_int++;
+      }
    }
 
    UpdateHUD(cur_high, cur_low, prev_high, prev_low, cur_close);
@@ -1303,9 +1852,12 @@ int OnInit()
       PlotIndexSetDouble(p, PLOT_EMPTY_VALUE, (p <= 1) ? 0.0 : EMPTY_VALUE);
    }
 
-   IndicatorSetString(INDICATOR_SHORTNAME, "SMC+POI Visualizer (ExpV2)");
-   g_prefix = StringFormat("SMCPOI_%I64u_%I64u_", ChartID(), GetTickCount64());
+   IndicatorSetString(INDICATOR_SHORTNAME, "SMC+POI Pro Visualizer (v2)");
+   g_prefix        = StringFormat("SMCPOI_%I64u_%I64u_", ChartID(), GetTickCount64());
    g_last_bar_time = 0;
+   g_theme_backup.saved = false;
+
+   ApplyChartTheme();
    return INIT_SUCCEEDED;
 }
 
@@ -1313,6 +1865,8 @@ void OnDeinit(const int reason)
 {
    if(g_prefix != "")
       ObjectsDeleteAll(0, g_prefix);
+   if(InpRestoreChartOnRemove && (reason == REASON_REMOVE || reason == REASON_PARAMETERS))
+      RestoreChartTheme();
    ChartRedraw(0);
 }
 
@@ -1329,7 +1883,6 @@ int OnCalculate(const int rates_total,
 {
    if(rates_total < 40) return 0;
 
-   // Bersihkan slot buffer baru atau init awal
    if(prev_calculated == 0)
    {
       ArrayInitialize(ExtTrendBuf, 0.0);
@@ -1356,12 +1909,8 @@ int OnCalculate(const int rates_total,
 
    if(!need_recalc)
    {
-      double ch = high[rates_total - 1];
-      double cl = low[rates_total - 1];
-      double ph = high[rates_total - 2];
-      double pl = low[rates_total - 2];
-      double cc = close[rates_total - 1];
-      UpdateHUD(ch, cl, ph, pl, cc);
+      UpdateHUD(high[rates_total - 1], low[rates_total - 1],
+                high[rates_total - 2], low[rates_total - 2], close[rates_total - 1]);
       return rates_total;
    }
 
@@ -1372,8 +1921,23 @@ int OnCalculate(const int rates_total,
    int max_hist  = MathMax(150, InpSMCHistoryBars);
    int win_start = MathMax(0, rates_total - max_hist);
 
-   // Seed dari awal jendela InpSMCHistoryBars agar seluruh titik historis layar tergambar;
-   // jika belum ada break di jendela tersebut, mundur hingga seluruh bar tersedia.
+   // --- Layer 2: Internal Sub-Structure & Live-Leg POI ---
+   int cap_broken = MathMax(1, InpMaxMitigatedShow);
+   SSMCSwingMark  int_swings[];
+   int            int_swing_cnt = 0;
+   ArrayResize(int_swings, MathMax(40, InpMaxHistoryStruct * 2));
+   SSMCStructLine int_lines[];
+   int            int_line_cnt = 0;
+   ArrayResize(int_lines, MathMax(40, InpMaxHistoryStruct));
+   SSMCPoiZone    int_broken[];
+   int            int_broken_cnt = 0;
+   ArrayResize(int_broken, cap_broken);
+
+   ComputeInternalSMC(time, open, high, low, close, rates_total, atr_p,
+                      int_swings, int_swing_cnt, int_lines, int_line_cnt,
+                      int_broken, int_broken_cnt, cap_broken);
+
+   // --- Layer 1: External SMC + POI (100% Parity StopReverse_ExpV2) ---
    MqlRates rates[];
    int n = 0, replay_end = 0;
    int start_trend = 0, seed_idx = -1, seed_swing_idx = -1, seed_origin_idx = -1;
@@ -1389,7 +1953,7 @@ int OnCalculate(const int rates_total,
    {
       int st = pass_starts[pass];
       n = rates_total - st;
-      replay_end = n - 2; // Evaluasi hanya bar tertutup (non-repaint)
+      replay_end = n - 2;
       if(replay_end < atr_p + 10) continue;
 
       ArrayResize(rates, n);
@@ -1484,12 +2048,30 @@ int OnCalculate(const int rates_total,
       if(start_trend != 0) break;
    }
 
+   SSMCSwingMark swings[];
+   int swing_cnt = 0;
+   ArrayResize(swings, MathMax(40, InpMaxHistoryStruct * 3));
+
+   SSMCStructLine slines[];
+   int sline_cnt = 0;
+   ArrayResize(slines, MathMax(40, InpMaxHistoryStruct * 2));
+
+   SSMCPoiZone broken_zones[];
+   int broken_cnt = 0;
+   ArrayResize(broken_zones, cap_broken);
+
+   int live_idx = rates_total - 1;
+
    if(start_trend == 0 || seed_idx < 0 || seed_idx > replay_end)
    {
       g_last_trend      = 0;
       g_last_active_cnt = 0;
-      ObjectsDeleteAll(0, g_prefix + "S_");
-      UpdateHUD(high[rates_total - 1], low[rates_total - 1], high[rates_total - 2], low[rates_total - 2], close[rates_total - 1]);
+      g_last_atr        = 0.0;
+      RenderSMCVisuals(cur_bar_t, high[live_idx], low[live_idx],
+                       high[live_idx - 1], low[live_idx - 1], close[live_idx],
+                       swings, swing_cnt, slines, sline_cnt, broken_zones, broken_cnt,
+                       int_swings, int_swing_cnt, int_lines, int_line_cnt, int_broken, int_broken_cnt);
+      ChartRedraw(0);
       return rates_total;
    }
 
@@ -1517,20 +2099,6 @@ int OnCalculate(const int rates_total,
                  MathMax(MathAbs(rates[a].high - rates[a - 1].close), MathAbs(rates[a].low - rates[a - 1].close)));
    atr_val /= (double)MathMax(1, seed_idx - atr_start + 1);
 
-   SSMCSwingMark swings[];
-   int swing_cnt = 0;
-   ArrayResize(swings, MathMax(40, InpMaxHistoryStruct * 3));
-
-   SSMCStructLine slines[];
-   int sline_cnt = 0;
-   ArrayResize(slines, MathMax(40, InpMaxHistoryStruct * 2));
-
-   int cap_broken = MathMax(1, InpMaxMitigatedShow);
-   SSMCPoiZone broken_zones[];
-   int broken_cnt = 0;
-   ArrayResize(broken_zones, cap_broken);
-
-   // Catat event seed awal + POI leg awal
    if(seed_swing_idx >= 0 && seed_origin_idx >= 0)
    {
       if(start_trend == 1)
@@ -1593,8 +2161,6 @@ int OnCalculate(const int rates_total,
    for(int z = 0; z < zone_cnt; z++)
       g_active_zones[z] = zones[z];
 
-   // Salin status terkini ke bar live agar Data Window di bar 0 tetap informatif
-   int live_idx = rates_total - 1;
    ExtTrendBuf[live_idx] = (double)trend;
    ExtEventBuf[live_idx] = 0.0;
    ExtIdmBuf[live_idx]   = (idm_valid && !idm_taken && idm_level > 0.0) ? idm_level : EMPTY_VALUE;
@@ -1603,7 +2169,8 @@ int OnCalculate(const int rates_total,
 
    RenderSMCVisuals(cur_bar_t, high[live_idx], low[live_idx],
                     high[live_idx - 1], low[live_idx - 1], close[live_idx],
-                    swings, swing_cnt, slines, sline_cnt, broken_zones, broken_cnt);
+                    swings, swing_cnt, slines, sline_cnt, broken_zones, broken_cnt,
+                    int_swings, int_swing_cnt, int_lines, int_line_cnt, int_broken, int_broken_cnt);
    ChartRedraw(0);
 
    return rates_total;

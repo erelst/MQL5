@@ -1,62 +1,53 @@
-# Indikator SMC + POI (`SMC_POI_Indicator.mq5`)
+# Indikator SMC + POI Pro (`SMC_POI_Indicator.mq5` v2.00)
 
-Indikator visual Smart Money Concept (SMC) & Point of Interest (POI) untuk MetaTrader 5 yang memiliki **keselarasan logika 100% (*parity*)** dengan Expert Advisor [`StopReverse_ExpV2.mq5`](../StopReverse/StopReverse_ExpV2.mq5). Begitu dilampirkan (*attach*) ke chart pada timeframe mana pun, seluruh titik struktur dan zona POI langsung tergambar di chart utama.
+Indikator visual **Dual-Layer Smart Money Concept (SMC) & Point of Interest (POI)** untuk MetaTrader 5 dengan **Auto Pro Chart Theme** (gaya TradingView Dark Slate / Obsidian / Light Pro) dan **keselarasan logika 100% (*parity*)** terhadap Expert Advisor [`StopReverse_ExpV2.mq5`](../StopReverse/StopReverse_ExpV2.mq5).
 
 ---
 
 ## Cara Memasang (Install)
-1. Salin file `SMC_POI_Indicator.mq5` ke folder `MQL5\Indicators\` pada instalasi MetaTrader 5 Anda.
-2. Buka di **MetaEditor** lalu tekan **F7 (Compile)** hingga muncul `0 errors, 0 warnings`.
-3. Seret (*drag & drop*) indikator ke chart simbol & timeframe yang diinginkan (mis. `BTCUSD M1`, `XAUUSD M15`, `EURUSD H1`).
+1. Salin file `SMC_POI_Indicator.mq5` ke folder `MQL5\Indicators\` di MetaTrader 5 Anda.
+2. Buka di **MetaEditor** lalu tekan **F7 (Compile)** hingga `0 errors, 0 warnings`.
+3. Seret (*drag & drop*) indikator ke chart simbol & timeframe apa pun (mis. `XAUUSD M5`, `BTCUSD M1`, `EURUSD H1`).
+4. Chart otomatis dirapikan ke gaya **TradingView Dark Slate (`#131722`)** dengan ruang kanan `18%` (*Chart Shift*), dan otomatis kembali ke tampilan asli saat indikator dilepas (*Remove*, dapat diatur lewat `InpRestoreChartOnRemove`).
 
 ---
 
-## Legenda Visual di Chart
+## Arsitektur Dual-Layer (Kenapa Selalu Terlihat di Layar)
 
-### 1. Titik & Garis Struktur SMC
-- **`HH` / `HL` / `LH` / `LL`** *(Titik bulat + label)*: Titik ayunan struktur utama (*Higher High*, *Higher Low*, *Lower High*, *Lower Low*).
-- **`HH?` / `LL?`** *(Titik bulat tebal)*: Calon ekstrem *leg* struktur yang sedang berjalan.
-- **`BOS`** *(Garis solid horizontal + label)*: *Break of Structure* (penembusan searah tren via *Body Close*, dan **wajib** sudah menyapu `IDM` terlebih dahulu).
-- **`CHoCH`** *(Garis putus tebal + label)*: *Change of Character* (pembalikan tren via *Body Close*; membatalkan zona POI tren sebelumnya yang belum terpakai dengan label `[CHoCH]`).
-- **`IDM (Active)` / `IDM x`** *(Garis titik emas/kuning)*: Level *Inducement* terdekat pada *leg* berjalan. Jika tersapu *wick/equal high-low*, berubah menjadi riwayat **`IDM x`** dan status BOS menjadi **`Ready`**.
-- **Wick Sweep (`x` abu-abu)**: Pergeseran target `BOS` atau `CHoCH` akibat sapuan sumbu (*wick*) tanpa *body-close break*.
-- **Proyeksi Kanan (`BOS Target`, `CHoCH Target`, `50% EQ`, `61.8% OTE`)**:
-  - `50% EQ`: Garis tengah `leg_high..leg_low`. Untuk Buy sah berada di bawah `50%` (**Discount**), sedangkan Sell di atas `50%` (**Premium**).
-  - `61.8% OTE`: Area diskon/premium dalam (*deep retracement* yang mendapat prioritas/bonus skor pada `StopReverse_ExpV2`).
-
-### 2. 8 Jenis Zona POI (`OBJ_RECTANGLE` di belakang candle)
-| Kategori | Arti Singkatan | Warna Default (Bull / Bear) |
-|---|---|---|
-| **OB** | Order Block | Biru Tua / Merah Bata |
-| **FVG** | Fair Value Gap | Teal / Cokelat Amber |
-| **RBR / DBD** | Continuation S&D (*Rally-Base-Rally* / *Drop-Base-Drop*) | Hijau / Oranye |
-| **DBR / RBD** | Reversal S&D (*Drop-Base-Rally* / *Rally-Base-Drop*) | Hijau / Oranye |
-| **BB** | Breaker Block | Ungu / Pink Tua |
-| **IFVG** | Inversion Fair Value Gap | Ungu / Pink Tua |
-
-- **Status pada Label Zona Aktif (memanjang ke kanan):**
-  - `[DISC OK]` / `[PREM OK]`: Searah tren & berada di area sah 50% Fibo.
-  - `[61.8%*]`: Searah tren & sudah masuk area dalam `61.8% OTE`.
-  - `[WAIT EQ]`: Searah tren namun posisi zona belum melewati batas `50% EQ`.
-  - `[CT]`: Zona berlawanan arah tren utama saat ini.
-  - `*TOUCH*`: High/Low candle berjalan atau bar tertutup sebelumnya menyentuh zona POI ini.
-- **Zona Tembus / Termitigasi (Default ON):**
-  - Kotak berhenti tepat di bar *Body-Close* penembus atau bar `CHoCH`, tampil redup bergaris titik tanpa isi dengan label `[BROKEN]` atau `[CHoCH]` (maksimal `InpMaxMitigatedShow = 15` zona terakhir).
+1. **Layer 1 — External / Major SMC + POI (100% Parity `StopReverse_ExpV2`):**
+   - Memindai hingga `InpSMCHistoryBars` (default `1500` bar) menggunakan aturan penuh `StopReverse_ExpV2.mq5` (`IDM`, *Body-Close* `BOS`/`CHoCH`, *Wick Sweep*, `50% EQ`, `61.8% OTE`, dan 8 jenis POI).
+   - Digambar dengan garis tebal/solid (`BOS`, `CHoCH`, `HH/HL/LH/LL`) dan kotak POI besar berlabel `[DISC OK]`, `[PREM OK]`, `[61.8%*]`, `[WAIT EQ]`, `[CT]`, serta `*TOUCH*`.
+2. **Layer 2 — Internal Sub-Structure & Live-Leg POI (`InpShowInternalSMC = true`):**
+   - Menangkap struktur lokal di dalam *leg* eksternal besar pada `InpInternalLookback` (`250`) bar terbaru dengan pivot `InpInternalPivotLen` (`3` bar): **`iHH/iHL/iLH/iLL`**, **`iBOS`**, **`iCHoCH`**, serta **Internal & Live-Leg POI** (`iOB`, `iFVG`, `iRBR/iDBD/iDBR/iRBD`, `iBB`, `iIFVG`).
+   - Sehingga saat leg eksternal besar berada di luar jendela zoom layar, struktur lokal & zona POI segar di sekitar candle live tetap langsung tervisualisasi rapi.
 
 ---
 
-## Ringkasan Input Penting
-- **Group 1 — SMC Structure Engine:** `InpATRPeriod` (14), `InpSMCHistoryBars` (1500), `InpSMCIdmAtrMult` (0.50), `InpSMCIdmRequirePivot` (false), `InpSMCIdmNoInsideBar` (false) — sama persis dengan `StopReverse_ExpV2.mq5`.
-- **Group 2 — Structure Points Visualization:** Saklar masing-masing titik (`Swings`, `BOS`, `CHoCH`, `IDM`, `Wick Sweeps`, `Active Targets`, `50% EQ`, `61.8% OTE`) dan batas riwayat `InpMaxHistoryStruct`.
-- **Group 3 — POI Zones Visualization:** Filter per jenis (`OB`, `FVG`, `S&D`, `BB`, `IFVG`), `InpShowMitigatedPOI` (`true`), `InpMaxMitigatedShow` (`15`), `InpMaxActivePOIs` (`32`), `InpFillPOIBoxes` (`true`), `InpRightProjectBars` (`14`).
-- **Group 4 — Warna & HUD:** Penyesuaian warna semua elemen, saklar `InpShowHUD` (`true`), posisi pojok `InpHUDCorner`, dan ukuran font `InpFontSize`.
+## Preset Tema Chart Profesional (`InpChartTheme`)
+- **`THEME_TV_DARK` *(Default)*:** Latar `#131722`, candle Emerald Teal (`#26A69A`) & Coral Red (`#EF5350`), grid mati, volume tersembunyi, *Chart Shift* `18%`.
+- **`THEME_OBSIDIAN`:** Latar `#0B0E14` gelap pekat modern dengan candle Mint & Rose.
+- **`THEME_LIGHT_PRO`:** Latar `#F8FAFC` terang bersih dengan palet kotak POI pastel yang kontras.
+- **`THEME_NONE`:** Membiarkan tema chart asli Anda tidak berubah.
+
+---
+
+## Legenda 8 Jenis Zona POI & HUD Card
+| Kategori | Arti Singkatan | Isi Kotak (Dark Theme) | Teks Aksen |
+|---|---|---|---|
+| **OB** | Order Block | Deep Cyan / Deep Wine | Sky Blue / Soft Rose |
+| **FVG** | Fair Value Gap | Deep Emerald / Deep Amber | Emerald / Amber |
+| **RBR / DBD / DBR / RBD** | Supply & Demand (Continuation & Reversal) | Forest Mint / Terracotta | Mint Green / Orange |
+| **BB / IFVG** | Breaker Block & Inversion FVG | Deep Indigo / Deep Plum | Lavender / Pink |
+
+- **Zona Tembus / Termitigasi (`InpShowMitigatedPOI = true`):** Kotak berhenti tepat di bar *Body-Close* penembus atau `CHoCH`, bergaris titik redup tanpa isi berlabel `[BROKEN]` atau `[CHoCH]`.
+- **HUD Card (`OBJ_RECTANGLE_LABEL`):** Kartu status berlatar gelap solid dengan border halus (tidak tembus candle), menampilkan tren **EXT & INT**, level `BOS`/`CHoCH`/`IDM`/`iBOS`/`iCHoCH`/`EQ50`, jumlah POI aktif, serta **TOUCHING / NEAREST POI** (lengkap dengan jarak harga agar POI di luar layar langsung diketahui).
 
 ---
 
 ## Buffer Data Window (`Ctrl+D`) & `iCustom()`
-Indikator menyediakan 5 buffer `DRAW_NONE`:
-- Buffer `0`: `SMC Trend` (`+1` Bullish, `-1` Bearish, `0` Netral)
-- Buffer `1`: `Struct Event` (`+1` Bull BOS, `+2` Bull CHoCH, `-1` Bear BOS, `-2` Bear CHoCH)
-- Buffer `2`: `Active IDM Level`
-- Buffer `3`: `BOS Target`
-- Buffer `4`: `CHoCH Target`
+5 buffer `DRAW_NONE` (berbasis Layer 1 External `ExpV2`):
+- Buffer `0`: `SMC Ext Trend` (`+1` Bullish, `-1` Bearish, `0` Netral)
+- Buffer `1`: `Ext Event` (`+1` Bull BOS, `+2` Bull CHoCH, `-1` Bear BOS, `-2` Bear CHoCH)
+- Buffer `2`: `Ext Active IDM Level`
+- Buffer `3`: `Ext BOS Target`
+- Buffer `4`: `Ext CHoCH Target`

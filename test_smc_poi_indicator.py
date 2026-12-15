@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static, structural, and ExpV2-parity verification suite for SMC_POI_Indicator.mq5."""
+"""Static, structural, Pro-Theme, Dual-Layer, and ExpV2-parity verification suite for SMC_POI_Indicator.mq5."""
 import re
 import sys
 
@@ -93,9 +93,9 @@ for fn in ["int OnInit()", "void OnDeinit(const int reason)", "int OnCalculate("
     check(fn in ind_code, f"Missing lifecycle handler: {fn}")
 check("ObjectsDeleteAll(0, g_prefix)" in ind_code, "OnDeinit must clean all chart objects via prefix")
 
-# 3. Ensure valid MQL5 enums (OBJ_TEXT uses ENUM_ANCHOR_POINT ANCHOR_LOWER/UPPER, never ANCHOR_TOP/BOTTOM)
+# 3. Valid MQL5 enums (OBJ_TEXT uses ENUM_ANCHOR_POINT ANCHOR_LOWER/UPPER, never ANCHOR_TOP/BOTTOM)
 draw_text_calls = re.findall(r"DrawChartText\([^;]+\);", clean_ind, re.S)
-check(len(draw_text_calls) >= 6, "Expected multiple DrawChartText calls")
+check(len(draw_text_calls) >= 8, "Expected multiple DrawChartText calls")
 for call in draw_text_calls:
     check("ANCHOR_TOP" not in call and "ANCHOR_BOTTOM" not in call,
           f"Invalid ENUM_ANCHOR_POINT in DrawChartText: {call}")
@@ -104,15 +104,55 @@ check("OBJ_RECTANGLE" in ind_code and "OBJPROP_BACK, true" in ind_code,
 check("DRAW_NONE" in ind_code and "SetIndexBuffer(" in ind_code,
       "Must map DRAW_NONE Data Window buffers")
 
-# 4. Verify user defaults
+# 4. Pro Chart Theme & HUD Card checks
+for token in [
+    "enum ENUM_PRO_CHART_THEME",
+    "THEME_TV_DARK",
+    "THEME_OBSIDIAN",
+    "THEME_LIGHT_PRO",
+    "THEME_NONE",
+    "BackupChartTheme()",
+    "ApplyChartTheme()",
+    "RestoreChartTheme()",
+    "CHART_COLOR_BACKGROUND",
+    "CHART_COLOR_CANDLE_BULL",
+    "CHART_COLOR_CANDLE_BEAR",
+    "CHART_SHIFT_SIZE",
+    "CHART_SHOW_VOLUMES",
+    "CHART_VOLUME_HIDE",
+    "OBJ_RECTANGLE_LABEL",
+    "NEAREST: ",
+]:
+    check(token in ind_code, f"Missing Pro Theme / HUD Card token: {token}")
+
+# 5. Dual-Layer Internal SMC + Live-Leg POI checks
+for token in [
+    "InpShowInternalSMC",
+    "ComputeInternalSMC",
+    "IsDuplicateOfExternalPoi",
+    '"iBOS"',
+    '"iCHoCH"',
+    '"iHH"',
+    '"iHL"',
+    '"iLH"',
+    '"iLL"',
+    "ChartGetInteger(0, CHART_SHIFT)",
+]:
+    check(token in ind_code, f"Missing Dual-Layer Internal SMC token: {token}")
+
+# 6. Verify user defaults
 inputs = re.findall(r"^\s*input\s+.+?;", ind_code, re.M)
-check(len(inputs) >= 35, f"Expected >= 35 inputs, found {len(inputs)}")
+check(len(inputs) >= 48, f"Expected >= 48 inputs, found {len(inputs)}")
 check(re.search(r"InpShowMitigatedPOI\s*=\s*true", ind_code) is not None,
-      "Mitigated/broken POI zones must be ON by default per user request")
+      "Mitigated/broken POI zones must be ON by default")
+check(re.search(r"InpShowInternalSMC\s*=\s*true", ind_code) is not None,
+      "Internal SMC layer must be ON by default")
+check(re.search(r"InpChartTheme\s*=\s*THEME_TV_DARK", ind_code) is not None,
+      "Default chart theme must be THEME_TV_DARK")
 check("[DISC OK]" in ind_code and "[PREM OK]" in ind_code and "[WAIT EQ]" in ind_code and "[61.8%*]" in ind_code,
       "Must label POIs with 50% EQ and 61.8% OTE status")
 
-# 5. SMC+POI Logic Parity with StopReverse_ExpV2.mq5
+# 7. External SMC+POI Logic Parity with StopReverse_ExpV2.mq5
 for kind_num, kind_str in [(1, "OB"), (2, "FVG"), (3, "RBR"), (4, "DBD"), (5, "DBR"), (6, "RBD"), (7, "BB"), (8, "IFVG")]:
     check(f'if(kind == {kind_num}) return "{kind_str}";' in ind_code, f"Missing POI kind {kind_num}={kind_str}")
     check(f'if(kind == {kind_num}) return "{kind_str}";' in ea_code, f"EA missing POI kind {kind_num}={kind_str}")
@@ -131,7 +171,6 @@ for shared_fn in [
     check(shared_fn in ind_code, f"Indicator missing SMC helper: {shared_fn}")
     check(shared_fn in ea_code, f"EA missing SMC helper: {shared_fn}")
 
-# Parity check on MapSMCLegPOIs thresholds & IDM defaults
 for token in [
     "InpSMCIdmAtrMult      = 0.50",
     "InpSMCIdmRequirePivot = false",
@@ -142,15 +181,10 @@ for token in [
     "0.55 * atr_val",
     "0.50 * kr",
     "0.5 * atr_val",
+    "zones[z].is_bull && c < zones[z].bottom",
+    "!zones[z].is_bull && c > zones[z].top",
+    "replay_end = n - 2",
 ]:
     check(token in ind_code, f"Parity token missing in indicator: {token}")
 
-# Parity check on body-close invalidation & non-repainting closed-bar evaluation
-check("zones[z].is_bull && c < zones[z].bottom" in ind_code, "Must use body-close bull invalidation")
-check("!zones[z].is_bull && c > zones[z].top" in ind_code, "Must use body-close bear invalidation")
-check("replay_end = n - 2" in ind_code, "Must step structure on closed bars (non-repainting)")
-
-# 6. No unused helper functions
-check("ExtendRightEdgeOnTick" not in ind_code, "Remove unused helper ExtendRightEdgeOnTick")
-
-print(f"ALL INDICATOR CHECKS PASSED ({len(ind_code.splitlines())} lines, {len(inputs)} inputs verified in SMC_POI_Indicator.mq5)")
+print(f"ALL INDICATOR V2 CHECKS PASSED ({len(ind_code.splitlines())} lines, {len(inputs)} inputs verified in SMC_POI_Indicator.mq5)")
