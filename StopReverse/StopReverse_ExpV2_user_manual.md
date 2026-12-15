@@ -60,6 +60,8 @@ Untuk mencegah kesalahan skala saat mengganti mode risiko di tab **Inputs** MT5,
 | **`SL_MODE_CURR_TR`** *(Baru)* | Persentase dari **`Max(True Range Bar 0, True Range Bar 1)`** pada Rule TF (default `100%`). Sangat responsif terhadap lonjakan volatilitas candle aktif/News, sekaligus aman dari True Range nyaris 0 di detik awal candle baru. |
 | **`SL_MODE_RANGE`** | Jarak SL tetap dalam Smart Pips. |
 | **`SL_MODE_TARGET`** | Level harga SL spesifik (dengan safe fallback otomatis bila melanggar `STOPS_LEVEL`). |
+| **`SL_MODE_M5_ATR`** *(Baru)* | Persentase dari **`ATR(14)` tetap pada timeframe `M5`** (default `100%`), ideal bila entry di `M1` tetapi ingin napas SL lebih lebar seukuran struktur `M5`. |
+| **`SL_MODE_2BAR_RANGE`** *(Baru)* | Persentase dari **`(High[0] - Low[0]) + (High[1] - Low[1])`** (range candle berjalan + 1 candle sebelumnya pada Rule TF, default `100%`). |
 
 ---
 
@@ -182,7 +184,10 @@ Di `ExpV2`, kedua mekanisme Trailing TP berjalan **berdampingan** dan masing-mas
    - Pada saat entri awal dibuka, EA merekam 3 nilai metrik burst awal (`Imb`, `Vol`, `Spd`) — atau memakai threshold default rule (`1.30 / 1.50 / 1.50`) jika entri dibuka tanpa burst.
    - Agar posisi tidak ditarik ke BE maupun membatalkan Stop Order terlalu dini di area `+1 spread`, `[RT TRAIL TP]` **menyamakan ambang progres dengan `TRAIL TP` V1 (`>= 100% - TrailExtRemPct`, default `80%` jarak `TP1`)**.
    - Setelah profit melewati `80%` jarak `TP1`, setiap kenaikan harga minimal `Max(1 pip, spread)` yang disertai 3 metrik burst `>=` burst awal langsung menggeser TP searah tick realtime.
-   - **Pengaman Profit Wajib (`ApplyTrailTPExtension`):** Baik `[TRAIL TP]` maupun `[RT TRAIL TP]` **tidak diizinkan memperpanjang TP jika SL gagal pindah ke minimal BE**. Setiap kali TP diperpanjang, SL otomatis dikunci minimal di **+50% profit berjalan** (atau minimal `BE ± Spread` jika jarak broker belum cukup) agar lonjakan Equity tetap masuk ke Balance (`[PROFIT SL]`), serta menyinkronkan `trail_cycle` & `prev_tp_level` ke **Guaranteed Floor**, menghapus Pending Stop, dan menandai runner `1/3` ke BE.
+   - **Pengaman Profit Wajib (`ApplyTrailTPExtension` & `Auto-BE 70%`):**
+     - **Auto-BE `70%` TP1:** Bila `BE Guard` aktif, posisi yang mencapai **`>= 70%` jarak TP1** otomatis memindahkan SL ke `BE ± Spread`, menghapus Pending Stop, dan langsung mengaktifkan *Rejection Kill-Switch* & *Decaying Target* (tanpa menjauhkan TP, bahkan saat `RelVol`/`Burst` tidak spike).
+     - **Trail TP Profit Lock:** Baik `[TRAIL TP]` maupun `[RT TRAIL TP]` **dilarang memperpanjang TP jika SL gagal pindah ke minimal BE**; setiap ekstensi TP mengunci SL minimal **+50% profit berjalan** (`[PROFIT SL]`), serta menyinkronkan `trail_cycle` & `prev_tp_level` ke **Guaranteed Floor**.
+     - **Kalibrasi Dynamic SL/TP Pasca-Fill (`ApplyDynamicPostFillSLTP`) & Simetri Spread:** Pada `W1+` Stop Order yang baru tereksekusi, `dyn_sl` memakai jarak ATR/TR terbaru namun dibatasi agar tidak melampaui budget risiko lot terpasang, menegakkan lantai minimal `min_sl_spread_mult × Spread`, simetris memperhitungkan spread untuk `BUY` maupun `SELL`, divalidasi terhadap `Bid`/`Ask` ± `STOPS_LEVEL`/`FREEZE_LEVEL` (anti-error `10016` tanpa menghapus TP yang sudah terpasang), dan otomatis di-retry di `SyncActiveCycles()` bila TP/SL masih kosong.
 
 ---
 

@@ -44,10 +44,12 @@ enum ENUM_SMC_ENGINE_MODE
 
 enum ENUM_SL_MODE
 {
-   SL_MODE_ATR_PCT = 0, // ATR Percentage (Default 100% ATR Rule TF)
-   SL_MODE_CURR_TR = 1, // Current True Range (% Max(TR Bar 0, TR Bar 1))
-   SL_MODE_RANGE   = 2, // Range in Pips (Smart Pip Engine)
-   SL_MODE_TARGET  = 3  // Exact Price Target (Fixed Level + Safe Fallback)
+   SL_MODE_ATR_PCT    = 0, // ATR Percentage (Default 100% ATR Rule TF)
+   SL_MODE_CURR_TR    = 1, // Current True Range (% Max(TR Bar 0, TR Bar 1))
+   SL_MODE_RANGE      = 2, // Range in Pips (Smart Pip Engine)
+   SL_MODE_TARGET     = 3, // Exact Price Target (Fixed Level + Safe Fallback)
+   SL_MODE_M5_ATR     = 4, // M5 ATR Percentage (100% ATR Period M5)
+   SL_MODE_2BAR_RANGE = 5  // 2-Bar Candle Range (Range Bar 0 + Range Bar 1)
 };
 
 enum ENUM_TP_MODE
@@ -371,7 +373,7 @@ struct STesterDiag
 input group "=== 1. CORE & RULE DEFAULTS ==="
 input ENUM_TRADE_DIRECTION  InpTradeDirection   = TRADE_DIR_BOTH;    // Default Direction
 input ENUM_TIMEFRAMES       InpTimeframe        = PERIOD_M1;         // Default Timeframe (1 Minute)
-input ENUM_SL_MODE          InpDefaultSLMode    = SL_MODE_ATR_PCT;   // Default Stop Loss Mode (ATR% / Current TR / Range / Target)
+input ENUM_SL_MODE          InpDefaultSLMode    = SL_MODE_ATR_PCT;   // Default Stop Loss Mode (ATR% / Current TR / Range / Target / M5 ATR / 2-Bar Range)
 input double                InpDefaultSLVal     = 100.0;             // Default SL Value (100% ATR / % Current TR / Pips)
 input ENUM_TP_MODE          InpDefaultTPMode    = TP_MODE_RR;        // Default Take Profit Mode
 input double                InpRiskRewardRatio  = 1.0;               // Default RR Ratio (1:1)
@@ -1343,26 +1345,32 @@ double ComputeStopLossPrice(const string sym, const ENUM_TIMEFRAMES tf, const EN
    long stops_level = SymbolInfoInteger(sym, SYMBOL_TRADE_STOPS_LEVEL);
    double min_stop_dist = stops_level * pt + spread + (2.0 * pt);
 
-   if(sl_mode == SL_MODE_ATR_PCT)
+   if(sl_mode == SL_MODE_ATR_PCT || sl_mode == SL_MODE_CURR_TR || sl_mode == SL_MODE_M5_ATR || sl_mode == SL_MODE_2BAR_RANGE)
    {
-      double pct = (sl_val > 0.0) ? (sl_val / 100.0) : 1.0; // Default 100% ATR
-      double full_atr = CalculateATR100(sym, tf, InpATRPeriod); // Strictly Rule TF (M1 -> M1)
-      double buffer = full_atr * pct;
-      double res = (ptype == POSITION_TYPE_BUY) ? (anchor_price - buffer) : (anchor_price + buffer + spread);
-      if(ptype == POSITION_TYPE_BUY  && (entry_price - res) < min_stop_dist) res = entry_price - min_stop_dist;
-      if(ptype == POSITION_TYPE_SELL && (res - entry_price) < min_stop_dist) res = entry_price + min_stop_dist;
-      return NormalizeDouble(res, digits);
-   }
+      double pct = (sl_val > 0.0) ? (sl_val / 100.0) : 1.0;
+      double raw_dist = 0.0;
+      if(sl_mode == SL_MODE_ATR_PCT)
+         raw_dist = CalculateATR100(sym, tf, InpATRPeriod); // Strictly Rule TF
+      else if(sl_mode == SL_MODE_CURR_TR)
+      {
+         double tr0 = GetTrueRange(sym, tf, 0);
+         double tr1 = GetTrueRange(sym, tf, 1);
+         double ref_tr = MathMax(tr0, tr1);
+         raw_dist = ref_tr;
+      }
+      else if(sl_mode == SL_MODE_M5_ATR)
+         raw_dist = CalculateATR100(sym, PERIOD_M5, InpATRPeriod); // Fixed M5 ATR
+      else
+      {
+         double r0 = MathMax(0.0, iHigh(sym, tf, 0) - iLow(sym, tf, 0));
+         double r1 = MathMax(0.0, iHigh(sym, tf, 1) - iLow(sym, tf, 1));
+         raw_dist  = r0 + r1; // Candle range berjalan (Bar 0) + 1 candle sebelumnya (Bar 1)
+      }
+      if(raw_dist <= 0.0) raw_dist = CalculateATR100(sym, tf, InpATRPeriod);
 
-   if(sl_mode == SL_MODE_CURR_TR)
-   {
-      double pct = (sl_val > 0.0) ? (sl_val / 100.0) : 1.0; // Default 100% Current TR
-      double tr0 = GetTrueRange(sym, tf, 0);
-      double tr1 = GetTrueRange(sym, tf, 1);
-      double ref_tr = MathMax(tr0, tr1); // Max(TR Bar 0, TR Bar 1): responsive & safe at candle open
-      if(ref_tr <= 0.0) ref_tr = CalculateATR100(sym, tf, InpATRPeriod);
-      double buffer = ref_tr * pct;
-      double res = (ptype == POSITION_TYPE_BUY) ? (anchor_price - buffer) : (anchor_price + buffer + spread);
+      double buffer  = raw_dist * pct;
+      double buy_spr = (anchor_price >= entry_price - pt) ? spread : 0.0;
+      double res     = (ptype == POSITION_TYPE_BUY) ? (anchor_price - buffer - buy_spr) : (anchor_price + buffer + spread);
       if(ptype == POSITION_TYPE_BUY  && (entry_price - res) < min_stop_dist) res = entry_price - min_stop_dist;
       if(ptype == POSITION_TYPE_SELL && (res - entry_price) < min_stop_dist) res = entry_price + min_stop_dist;
       return NormalizeDouble(res, digits);
@@ -4460,7 +4468,7 @@ bool ApplyTrailTPExtension(const int be_idx, const ulong tkt, const string sym, 
    g_be_list[be_idx].be_applied    = true;
    if(g_be_list[be_idx].be_bar_time == 0) g_be_list[be_idx].be_bar_time = iTime(sym, t_tf, 0);
 
-   if(MathAbs(cur_sl - open_p) > MathMax(be_offset * 1.5, pt * 3.0))
+   if(MathAbs(cur_sl - open_p) > (be_offset + MathMax(pt * 5.0, be_offset * 0.15)))
    {
       g_be_list[be_idx].locked_profit_floor = true;
       g_be_list[be_idx].floor_ref_price     = cur_sl;
@@ -4740,6 +4748,49 @@ void ProcessBEProtection()
                      }
                   }
                }
+            }
+         }
+      }
+
+      // STEP B4 (Best-Practice Auto-BE Guard at >= 70% TP1):
+      // Protects single-entry (EntrySplit=1) & primary trades even when RelVol/Burst spikes do not fire,
+      // arming STEP C (Kill-Switch & Decaying Target) without pushing TP away.
+      if(g_be_list[i].enable_be_guard && !g_be_list[i].be_applied && cur_tp > 0.0)
+      {
+         double base_tp_d_be = (g_be_list[i].initial_tp_dist > 0.0) ? g_be_list[i].initial_tp_dist : MathAbs(cur_tp - open_p);
+         double gain_be      = (ptype == POSITION_TYPE_BUY) ? (bid - open_p) : (open_p - ask);
+         if(base_tp_d_be > 0.0 && gain_be >= (base_tp_d_be * 0.70))
+         {
+            double be_sl = (ptype == POSITION_TYPE_BUY) ? NormalizeDouble(open_p + be_offset, digits)
+                                                        : NormalizeDouble(open_p - be_offset, digits);
+            bool can_be = (ptype == POSITION_TYPE_BUY)
+                          ? ((bid - be_sl) >= min_safe_dist && be_sl > cur_sl + eps)
+                          : ((be_sl - ask) >= min_safe_dist && (cur_sl == 0.0 || be_sl < cur_sl - eps));
+            if(can_be && m_trade.PositionModify(tkt, be_sl, cur_tp))
+            {
+               cur_sl = be_sl;
+               g_be_list[i].be_applied = true;
+               if(g_be_list[i].be_bar_time == 0) g_be_list[i].be_bar_time = iTime(sym, g_be_list[i].timeframe, 0);
+               if(!g_be_list[i].is_runner && !g_be_list[i].cleared_stop_on_tr)
+               {
+                  int r_be = (g_be_list[i].rule_id > 0) ? FindRuleIndexById(g_be_list[i].rule_id) : g_be_list[i].rule_idx;
+                  if(r_be >= 0 && r_be < ArraySize(g_rules))
+                  {
+                     CancelCyclePendingOrders(r_be);
+                     g_rules[r_be].wave_stop_placed = true;
+                     for(int k = 0; k < g_rules[r_be].wave_pos_cnt; k++)
+                     {
+                        ulong r_tk = g_rules[r_be].wave_pos_tickets[k];
+                        if(r_tk != tkt && g_rules[r_be].wave_pos_is_runner[k] && PositionSelectByTicket(r_tk))
+                           MarkRunnerForImmediateBE(r_tk);
+                     }
+                     m_position.SelectByTicket(tkt);
+                     g_be_list[i].cleared_stop_on_tr = true;
+                     SyncRuleIdsAndSave();
+                  }
+               }
+               PrintFormat("[AUTO BE 70%%] %s #%I64u (%s) reached >=70%% TP1 -> SL moved to BE at %.5f",
+                           sym, tkt, (ptype == POSITION_TYPE_BUY ? "BUY" : "SELL"), cur_sl);
             }
          }
       }
@@ -5118,10 +5169,13 @@ void PlaceReverseStopOrders(const int r)
       if(trigger_p > bid - min_stop) trigger_p = NormalizeDouble(bid - min_stop, digits);
    }
 
-   // Estimate SL distance using latest rule SL mode purely for Martingale lot calculation (actual SL & TP set AFTER fill!)
+   // Estimate SL distance using latest rule SL mode + min_sl_spread_mult floor so Martingale lot never explodes on low-ATR M1 bars
    double est_sl = ComputeStopLossPrice(sym, g_rules[r].timeframe, next_ptype, trigger_p, trigger_p, spread, digits,
                                         g_rules[r].sl_mode, g_rules[r].sl_value, g_rules[r].sl_target_buy, g_rules[r].sl_target_sell);
    if(MathAbs(trigger_p - est_sl) <= 0.0) est_sl = NormalizeDouble(g_rules[r].wave_open_price, digits);
+   double min_sl_floor = (g_rules[r].min_sl_spread_mult > 0.0 && spread > 0.0) ? (spread * g_rules[r].min_sl_spread_mult) : 0.0;
+   if(min_sl_floor > 0.0 && MathAbs(trigger_p - est_sl) < min_sl_floor)
+      est_sl = NormalizeDouble(next_is_buy ? (trigger_p - min_sl_floor) : (trigger_p + min_sl_floor), digits);
 
    double mult_pow = MathPow(MathMax(1.0, g_rules[r].martingale_mult), (double)next_step);
    double target_risk_m = g_rules[r].wave_base_risk_money * mult_pow;
@@ -5374,6 +5428,120 @@ bool IsTicketInCurrentWave(const int r, const ulong pos_id)
    return false;
 }
 
+// Best-practice post-fill dynamic SL/TP applier for W1+ reverse stop positions:
+// 1. Caps dynamic SL distance so ATR expansion cannot exceed the wave's pre-sized lot risk budget.
+// 2. Clamps SL/TP strictly against live Bid/Ask +/- Max(STOPS_LEVEL, FREEZE_LEVEL) to prevent Error 10016.
+// 3. Falls back to SL-only modify if combined SL+TP fails so no live wave is ever left unprotected.
+bool ApplyDynamicPostFillSLTP(const int r, const ulong pos_id, const int deal_wave, const bool is_runner,
+                              double &out_sl, double &out_tp)
+{
+   out_sl = 0.0;
+   out_tp = 0.0;
+   if(!m_position.SelectByTicket(pos_id)) return false;
+
+   string             sym      = m_position.Symbol();
+   ENUM_POSITION_TYPE ptype    = m_position.PositionType();
+   double             pos_open = m_position.PriceOpen();
+   double             pos_vol  = m_position.Volume();
+   out_sl                      = m_position.StopLoss();
+   out_tp                      = m_position.TakeProfit();
+
+   bool need_tp = !(is_runner && g_rules[r].runner_no_tp);
+   // Guard: if SyncActiveCycles or OnTradeTransaction ALREADY applied valid SL & TP, NEVER re-modify or wipe TP!
+   if(out_sl > 0.0 && (!need_tp || out_tp > 0.0))
+      return true;
+
+   double ask_now = SymbolInfoDouble(sym, SYMBOL_ASK);
+   double bid_now = SymbolInfoDouble(sym, SYMBOL_BID);
+   double spread  = MathMax(0.0, ask_now - bid_now);
+   int    digits  = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
+   double pt      = SymbolInfoDouble(sym, SYMBOL_POINT);
+   if(pt <= 0.0) pt = 0.00001;
+   long   stops_l  = SymbolInfoInteger(sym, SYMBOL_TRADE_STOPS_LEVEL);
+   long   freeze_l = SymbolInfoInteger(sym, SYMBOL_TRADE_FREEZE_LEVEL);
+   double min_stop = (MathMax((double)stops_l, (double)freeze_l) * pt) + (2.0 * pt);
+
+   double dyn_sl = out_sl;
+   if(dyn_sl <= 0.0)
+   {
+      dyn_sl = ComputeStopLossPrice(sym, g_rules[r].timeframe, ptype, pos_open, pos_open, spread, digits,
+                                    g_rules[r].sl_mode, g_rules[r].sl_value,
+                                    g_rules[r].sl_target_buy, g_rules[r].sl_target_sell);
+      double min_sl_floor = (g_rules[r].min_sl_spread_mult > 0.0 && spread > 0.0) ? (spread * g_rules[r].min_sl_spread_mult) : 0.0;
+      if(dyn_sl > 0.0 && min_sl_floor > 0.0 && MathAbs(pos_open - dyn_sl) < min_sl_floor)
+         dyn_sl = NormalizeDouble((ptype == POSITION_TYPE_BUY) ? (pos_open - min_sl_floor) : (pos_open + min_sl_floor), digits);
+
+      // Calibrate dynamic SL to pre-sized lot risk budget so post-fill ATR spike never bloats W1/W2 risk & TP
+      if(dyn_sl > 0.0 && g_rules[r].lot_mode != LOT_FIXED && g_rules[r].wave_base_risk_money > 0.0 && pos_vol > 0.0)
+      {
+         double mult_pow = MathPow(MathMax(1.0, g_rules[r].martingale_mult), (double)MathMax(0, deal_wave));
+         int    split_n  = MathMax(1, g_rules[r].entry_split);
+         double share    = (split_n <= 1) ? 1.0 : (is_runner ? (1.0 / 3.0) : ((2.0 / 3.0) / (double)(split_n - 1)));
+         double pos_risk = g_rules[r].wave_base_risk_money * mult_pow * share;
+         double tick_sz  = SymbolInfoDouble(sym, SYMBOL_TRADE_TICK_SIZE);
+         double tick_vl  = SymbolInfoDouble(sym, SYMBOL_TRADE_TICK_VALUE);
+         if(tick_sz > 0.0 && tick_vl > 0.0)
+         {
+            double max_sl_d    = (pos_risk * tick_sz) / (tick_vl * pos_vol);
+            double safe_min_sl = MathMax(min_stop + spread, spread * MathMax(1.5, g_rules[r].min_sl_spread_mult));
+            double raw_sl_d    = MathAbs(pos_open - dyn_sl);
+            if(max_sl_d >= safe_min_sl && raw_sl_d > max_sl_d)
+               dyn_sl = NormalizeDouble((ptype == POSITION_TYPE_BUY) ? (pos_open - max_sl_d) : (pos_open + max_sl_d), digits);
+         }
+      }
+   }
+
+   double prim_rr_m = (g_rules[r].mart_primary_rr > 0.0) ? g_rules[r].mart_primary_rr : 1.0;
+   double rn_rr_m   = (g_rules[r].runner_rr_mult > 0.0)  ? g_rules[r].runner_rr_mult  : InpRunnerRRMult;
+   double rr_m      = is_runner ? rn_rr_m : prim_rr_m;
+   double dyn_tp    = out_tp;
+   if(need_tp && dyn_tp <= 0.0)
+   {
+      dyn_tp = ComputeTakeProfitPrice(sym, ptype, pos_open, dyn_sl, spread, digits,
+                                      g_rules[r].tp_mode, g_rules[r].risk_reward_ratio,
+                                      g_rules[r].tp_target_buy, g_rules[r].tp_target_sell, rr_m);
+      if(dyn_tp <= 0.0)
+         dyn_tp = ComputeTakeProfitPrice(sym, ptype, pos_open, dyn_sl, spread, digits,
+                                         TP_MODE_RR, g_rules[r].risk_reward_ratio, "", "", rr_m);
+   }
+
+   // Clamp strictly against live Bid/Ask per MQL5 stops_level rules
+   if(ptype == POSITION_TYPE_BUY)
+   {
+      if(out_sl <= 0.0 && dyn_sl > 0.0 && dyn_sl > bid_now - min_stop) dyn_sl = NormalizeDouble(bid_now - min_stop, digits);
+      if(out_tp <= 0.0 && dyn_tp > 0.0 && dyn_tp < MathMax(ask_now, bid_now) + min_stop) dyn_tp = NormalizeDouble(MathMax(ask_now, bid_now) + min_stop, digits);
+   }
+   else
+   {
+      if(out_sl <= 0.0 && dyn_sl > 0.0 && dyn_sl < ask_now + min_stop) dyn_sl = NormalizeDouble(ask_now + min_stop, digits);
+      if(out_tp <= 0.0 && dyn_tp > 0.0 && dyn_tp > MathMin(bid_now, ask_now) - min_stop) dyn_tp = NormalizeDouble(MathMin(bid_now, ask_now) - min_stop, digits);
+   }
+
+   if(dyn_sl <= 0.0) return false;
+   if(MathAbs(dyn_sl - out_sl) < pt * 0.5 && MathAbs(dyn_tp - out_tp) < pt * 0.5)
+      return true;
+
+   m_trade.SetExpertMagicNumber(InpMagicNumber);
+   if(m_trade.PositionModify(pos_id, dyn_sl, dyn_tp))
+   {
+      out_sl = dyn_sl;
+      out_tp = dyn_tp;
+      return true;
+   }
+   // Fallback ONLY when position currently has NO SL and NO TP (never wipe an existing TP!)
+   if(out_sl <= 0.0 && out_tp <= 0.0 && dyn_tp > 0.0 && m_trade.PositionModify(pos_id, dyn_sl, 0.0))
+   {
+      out_sl = dyn_sl;
+      out_tp = 0.0;
+      PrintFormat("[DYN SL/TP PARTIAL] %s #%I64u W%d SL=%.5f set (TP=%.5f pending retry, Err=%d)",
+                  sym, pos_id, deal_wave, dyn_sl, dyn_tp, m_trade.ResultRetcode());
+      return true;
+   }
+   PrintFormat("[DYN SL/TP WARN] %s #%I64u W%d modify failed Err=%d (%s) SL=%.5f TP=%.5f",
+               sym, pos_id, deal_wave, m_trade.ResultRetcode(), m_trade.ResultRetcodeDescription(), dyn_sl, dyn_tp);
+   return false;
+}
+
 //+------------------------------------------------------------------+
 //| ON TRADE TRANSACTION: INSTANT SL / TP / STOP-ORDER HANDLING      |
 //+------------------------------------------------------------------+
@@ -5483,35 +5651,8 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,
          double spread   = MathMax(0.0, ask_now - bid_now);
          int    digits   = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
 
-         // Always set dynamic SL & TP using latest market conditions (ATR / Current TR / Range / Target)
-         double dyn_sl = ComputeStopLossPrice(sym, g_rules[r].timeframe, ptype, pos_open, pos_open, spread, digits,
-                                              g_rules[r].sl_mode, g_rules[r].sl_value,
-                                              g_rules[r].sl_target_buy, g_rules[r].sl_target_sell);
          double prim_rr_m = (g_rules[r].mart_primary_rr > 0.0) ? g_rules[r].mart_primary_rr : 1.0;
-         double rn_rr_m   = (g_rules[r].runner_rr_mult > 0.0)  ? g_rules[r].runner_rr_mult  : InpRunnerRRMult;
-         double rr_m      = is_runner ? rn_rr_m : prim_rr_m;
-         double dyn_tp    = (is_runner && g_rules[r].runner_no_tp) ? 0.0
-                            : ComputeTakeProfitPrice(sym, ptype, pos_open, dyn_sl, spread, digits,
-                                                     g_rules[r].tp_mode, g_rules[r].risk_reward_ratio,
-                                                     g_rules[r].tp_target_buy, g_rules[r].tp_target_sell, rr_m);
-         if(!(is_runner && g_rules[r].runner_no_tp) && dyn_tp <= 0.0)
-            dyn_tp = ComputeTakeProfitPrice(sym, ptype, pos_open, dyn_sl, spread, digits,
-                                            TP_MODE_RR, g_rules[r].risk_reward_ratio, "", "", rr_m);
-
-         if(dyn_sl > 0.0)
-         {
-            m_trade.SetExpertMagicNumber(InpMagicNumber);
-            if(m_trade.PositionModify(pos_id, dyn_sl, dyn_tp))
-            {
-               pos_sl = dyn_sl;
-               pos_tp = dyn_tp;
-            }
-            else
-            {
-               PrintFormat("[DYN SL/TP WARN] %s #%I64u W%d modify failed Err=%d (%s) SL=%.5f TP=%.5f",
-                           sym, pos_id, deal_wave, m_trade.ResultRetcode(), m_trade.ResultRetcodeDescription(), dyn_sl, dyn_tp);
-            }
-         }
+         ApplyDynamicPostFillSLTP(r, pos_id, deal_wave, is_runner, pos_sl, pos_tp);
 
          double tp1_p = (!is_runner && pos_tp > 0.0) ? pos_tp
                         : ComputeTakeProfitPrice(sym, ptype, pos_open, pos_sl, spread, digits,
@@ -5679,11 +5820,36 @@ void SyncActiveCycles()
 
       string sym = g_rules[r].symbol;
 
-      // 1. If current wave has open positions and opposite Stop Order hasn't been placed yet -> place it!
+      // 1. If current wave has open positions: retry any missing SL/TP first, then ensure reverse Stop Order is placed!
       int open_in_wave = 0;
       for(int k = 0; k < g_rules[r].wave_pos_cnt; k++)
-         if(g_rules[r].wave_pos_tickets[k] > 0 && PositionSelectByTicket(g_rules[r].wave_pos_tickets[k]))
+      {
+         ulong wt = g_rules[r].wave_pos_tickets[k];
+         if(wt > 0 && m_position.SelectByTicket(wt))
+         {
             open_in_wave++;
+            bool r_rn    = g_rules[r].wave_pos_is_runner[k];
+            bool need_tp = !(r_rn && g_rules[r].runner_no_tp);
+            if(m_position.StopLoss() <= 0.0 || (need_tp && m_position.TakeProfit() <= 0.0))
+            {
+               double r_sl = 0.0, r_tp = 0.0;
+               if(ApplyDynamicPostFillSLTP(r, wt, g_rules[r].cycle_step, r_rn, r_sl, r_tp) && r_sl > 0.0)
+               {
+                  double pop_r = m_position.PriceOpen();
+                  if(g_rules[r].wave_sl_price <= 0.0) g_rules[r].wave_sl_price = r_sl;
+                  if(!r_rn && r_tp > 0.0)
+                  {
+                     g_rules[r].wave_tp1_price = r_tp;
+                     g_rules[r].wave_tp1_dist  = MathAbs(r_tp - pop_r);
+                  }
+                  RegisterBETracking(wt, r, sym, g_rules[r].timeframe, g_rules[r].enable_be_guard,
+                                     r_rn, (r_tp <= 0.0), pop_r, g_rules[r].wave_tp1_price,
+                                     g_rules[r].wave_tp1_dist, g_rules[r].wave_signal_name);
+                  SyncRuleIdsAndSave();
+               }
+            }
+         }
+      }
 
       if(open_in_wave > 0 && !g_rules[r].wave_stop_placed && g_rules[r].wave_sl_price > 0.0)
       {
@@ -5715,9 +5881,6 @@ void SyncActiveCycles()
             g_rules[r].wave_loss_counted   = false;
             g_rules[r].wave_sl_closed_time = 0;
             g_rules[r].pending_stop_cnt    = 0;
-            double ask_n = SymbolInfoDouble(sym, SYMBOL_ASK), bid_n = SymbolInfoDouble(sym, SYMBOL_BID);
-            double spr_n = MathMax(0.0, ask_n - bid_n);
-            int    dig_n = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
             for(int i = PositionsTotal() - 1; i >= 0; i--)
             {
                if(!m_position.SelectByIndex(i)) continue;
@@ -5727,20 +5890,9 @@ void SyncActiveCycles()
                ulong ptkt = m_position.Ticket();
                double pop = m_position.PriceOpen(), psl = m_position.StopLoss(), ptp = m_position.TakeProfit();
                ENUM_POSITION_TYPE pty = m_position.PositionType();
-               // Fallback: if dynamic SL wasn't set yet on fill, apply latest dynamic SL & TP now!
+               // Fallback: if dynamic SL wasn't set yet on fill, apply calibrated dynamic SL & TP now!
                if(psl <= 0.0)
-               {
-                  double dsl = ComputeStopLossPrice(sym, g_rules[r].timeframe, pty, pop, pop, spr_n, dig_n,
-                                                    g_rules[r].sl_mode, g_rules[r].sl_value,
-                                                    g_rules[r].sl_target_buy, g_rules[r].sl_target_sell);
-                  double rr_m = prn ? ((g_rules[r].runner_rr_mult > 0.0) ? g_rules[r].runner_rr_mult : InpRunnerRRMult)
-                                    : ((g_rules[r].mart_primary_rr > 0.0) ? g_rules[r].mart_primary_rr : 1.0);
-                  double dtp = (prn && g_rules[r].runner_no_tp) ? 0.0
-                               : ComputeTakeProfitPrice(sym, pty, pop, dsl, spr_n, dig_n,
-                                                        g_rules[r].tp_mode, g_rules[r].risk_reward_ratio,
-                                                        g_rules[r].tp_target_buy, g_rules[r].tp_target_sell, rr_m);
-                  if(dsl > 0.0 && m_trade.PositionModify(ptkt, dsl, dtp)) { psl = dsl; ptp = dtp; }
-               }
+                  ApplyDynamicPostFillSLTP(r, ptkt, next_wave_num, prn, psl, ptp);
                if(g_rules[r].wave_pos_cnt < 16)
                {
                   int idx = g_rules[r].wave_pos_cnt;
@@ -5756,6 +5908,10 @@ void SyncActiveCycles()
                   g_rules[r].wave_tp1_price = ptp;
                   g_rules[r].wave_tp1_dist  = MathAbs(ptp - pop);
                }
+               double tp1_ref_fb = (g_rules[r].wave_tp1_price > 0.0) ? g_rules[r].wave_tp1_price : ptp;
+               double tp1_dst_fb = (tp1_ref_fb > 0.0) ? MathAbs(tp1_ref_fb - pop) : MathAbs(pop - psl);
+               RegisterBETracking(ptkt, r, sym, g_rules[r].timeframe, g_rules[r].enable_be_guard,
+                                  prn, (ptp <= 0.0), pop, tp1_ref_fb, tp1_dst_fb, g_rules[r].wave_signal_name);
             }
             SyncRuleIdsAndSave();
             continue;
@@ -6873,13 +7029,14 @@ void CreateDashboardUI()
    // Row C: SL Mode (ATR% 100% default / CURRENT TR / RANGE / TARGET)
    ry = upper_y + 110;
    CreateLabel("LBL_SL", root_x + 22, ry + 3, "SL MODE:", CLR_TEXT_PURE, 8, true);
-   string sl_lbl = (g_form_sl_mode == SL_MODE_CURR_TR ? "SL: CURR TR"
-                  : (g_form_sl_mode == SL_MODE_RANGE  ? "SL: RANGE"
-                  : (g_form_sl_mode == SL_MODE_TARGET ? "SL: TARGET" : "SL: ATR%")));
-   color  sl_clr = (g_form_sl_mode == SL_MODE_CURR_TR ? CLR_BULL_NEON
-                  : (g_form_sl_mode == SL_MODE_RANGE  ? CLR_GOLD_NEON
-                  : (g_form_sl_mode == SL_MODE_TARGET ? CLR_BULL_NEON : CLR_CYAN_NEON)));
-   CreateButton("BTN_SL_MODE", root_x + 84, ry, 90, 20, sl_lbl, CLR_CANVAS_BG, sl_clr, CLR_BORDER_HARD);
+   string sl_lbl = (g_form_sl_mode == SL_MODE_CURR_TR    ? "SL: CURR TR"
+                  : (g_form_sl_mode == SL_MODE_RANGE      ? "SL: RANGE"
+                  : (g_form_sl_mode == SL_MODE_TARGET     ? "SL: TARGET"
+                  : (g_form_sl_mode == SL_MODE_M5_ATR     ? "SL: M5 ATR"
+                  : (g_form_sl_mode == SL_MODE_2BAR_RANGE ? "SL: 2BAR RNG" : "SL: ATR%")))));
+   color  sl_clr = (g_form_sl_mode == SL_MODE_CURR_TR || g_form_sl_mode == SL_MODE_TARGET) ? CLR_BULL_NEON
+                  : ((g_form_sl_mode == SL_MODE_RANGE || g_form_sl_mode == SL_MODE_2BAR_RANGE) ? CLR_GOLD_NEON : CLR_CYAN_NEON);
+   CreateButton("BTN_SL_MODE", root_x + 84, ry, 92, 20, sl_lbl, CLR_CANVAS_BG, sl_clr, CLR_BORDER_HARD);
    if(g_form_sl_mode == SL_MODE_TARGET)
    {
       CreateLabel("LBL_SL_TB", root_x + 180, ry + 3, "BUY SL:", CLR_BULL_NEON, 7, true);
@@ -6889,9 +7046,15 @@ void CreateDashboardUI()
    }
    else
    {
-      string sl_ulbl = (g_form_sl_mode == SL_MODE_RANGE ? "PIPS:" : (g_form_sl_mode == SL_MODE_CURR_TR ? "% TR:" : "% ATR:"));
-      string sl_hint = (g_form_sl_mode == SL_MODE_RANGE ? "Smart Pip Engine"
-                      : (g_form_sl_mode == SL_MODE_CURR_TR ? "Max(TR Bar0, Bar1) Rule TF (def 100%)" : "Rule TF ATR (M1=M1, def 100%)"));
+      string sl_ulbl = (g_form_sl_mode == SL_MODE_RANGE      ? "PIPS:"
+                      : (g_form_sl_mode == SL_MODE_CURR_TR    ? "% TR:"
+                      : (g_form_sl_mode == SL_MODE_M5_ATR     ? "% M5A:"
+                      : (g_form_sl_mode == SL_MODE_2BAR_RANGE ? "% 2BR:" : "% ATR:"))));
+      string sl_hint = (g_form_sl_mode == SL_MODE_RANGE      ? "Smart Pip Engine"
+                      : (g_form_sl_mode == SL_MODE_CURR_TR    ? "Max(TR Bar0, Bar1) Rule TF (def 100%)"
+                      : (g_form_sl_mode == SL_MODE_M5_ATR     ? "ATR(14) Fixed M5 (def 100%)"
+                      : (g_form_sl_mode == SL_MODE_2BAR_RANGE ? "Range(Bar0) + Range(Bar1) (def 100%)"
+                      : "Rule TF ATR (M1=M1, def 100%)"))));
       CreateLabel("LBL_SL_V", root_x + 182, ry + 3, sl_ulbl, CLR_TEXT_MED, 7, true);
       CreateEdit("INP_SL_VAL", root_x + 226, ry, 54, 20, FormatFloatClean(g_form_sl_val, 1), CLR_CANVAS_BG, sl_clr);
       CreateLabel("LBL_SL_H", root_x + 288, ry + 3, sl_hint, CLR_TEXT_MED, 7, false);
@@ -7182,21 +7345,28 @@ void UpdatePreviewTerminalBox()
    double spread = MathMax(0.0, ask - bid);
    double pip_sz = MathMax(0.00001, GetSmartPipSize(sym));
    double atr100 = CalculateATR100(sym, g_form_tf, InpATRPeriod);
+   double m5_atr = CalculateATR100(sym, PERIOD_M5, InpATRPeriod);
    double cur_tr = MathMax(GetTrueRange(sym, g_form_tf, 0), GetTrueRange(sym, g_form_tf, 1));
-   double sl_dist = (g_form_sl_mode == SL_MODE_RANGE) ? (g_form_sl_val * pip_sz)
-                  : ((g_form_sl_mode == SL_MODE_CURR_TR) ? ((cur_tr > 0.0 ? cur_tr : atr100) * (g_form_sl_val / 100.0))
-                  : (atr100 * (g_form_sl_val / 100.0)));
+   double r2bar  = MathMax(0.0, iHigh(sym, g_form_tf, 0) - iLow(sym, g_form_tf, 0))
+                 + MathMax(0.0, iHigh(sym, g_form_tf, 1) - iLow(sym, g_form_tf, 1));
+   double sl_dist = (g_form_sl_mode == SL_MODE_RANGE)       ? (g_form_sl_val * pip_sz)
+                  : ((g_form_sl_mode == SL_MODE_CURR_TR)    ? ((cur_tr > 0.0 ? cur_tr : atr100) * (g_form_sl_val / 100.0))
+                  : ((g_form_sl_mode == SL_MODE_M5_ATR)     ? ((m5_atr > 0.0 ? m5_atr : atr100) * (g_form_sl_val / 100.0))
+                  : ((g_form_sl_mode == SL_MODE_2BAR_RANGE) ? ((r2bar  > 0.0 ? r2bar  : atr100) * (g_form_sl_val / 100.0))
+                  : (atr100 * (g_form_sl_val / 100.0)))));
    if(sl_dist <= 0.0) sl_dist = 10.0 * pip_sz;
    double base_risk_m = 0.0;
    double base_lot = CalculateLotSize(sym, g_form_lot_mode, g_form_lot_val, ask, ask - sl_dist, base_risk_m);
    string cur = AccountCurrencySafe();
 
-   CreateLabel("SIM_L_1", prev_x + 12, y, StringFormat("Symbol: %s | TF: %s | ATR: %.1fp | CurTR: %.1fp | Spd: %.1fp",
-               sym, TimeframeToShortStr(g_form_tf), atr100 / pip_sz, cur_tr / pip_sz, spread / pip_sz), CLR_TEXT_PURE, 8, true);
+   CreateLabel("SIM_L_1", prev_x + 12, y, StringFormat("Symbol: %s | TF: %s | ATR: %.1fp | M5A: %.1fp | Spd: %.1fp",
+               sym, TimeframeToShortStr(g_form_tf), atr100 / pip_sz, m5_atr / pip_sz, spread / pip_sz), CLR_TEXT_PURE, 8, true);
    y += lh;
-   string sl_mstr = (g_form_sl_mode == SL_MODE_ATR_PCT ? FormatFloatClean(g_form_sl_val, 0) + "% ATR"
-                   : (g_form_sl_mode == SL_MODE_CURR_TR ? FormatFloatClean(g_form_sl_val, 0) + "% TR"
-                   : (g_form_sl_mode == SL_MODE_RANGE ? FormatFloatClean(g_form_sl_val, 1) + "p" : "TARGET")));
+   string sl_mstr = (g_form_sl_mode == SL_MODE_ATR_PCT    ? FormatFloatClean(g_form_sl_val, 0) + "% ATR"
+                   : (g_form_sl_mode == SL_MODE_CURR_TR    ? FormatFloatClean(g_form_sl_val, 0) + "% TR"
+                   : (g_form_sl_mode == SL_MODE_M5_ATR     ? FormatFloatClean(g_form_sl_val, 0) + "% M5A"
+                   : (g_form_sl_mode == SL_MODE_2BAR_RANGE ? FormatFloatClean(g_form_sl_val, 0) + "% 2BR"
+                   : (g_form_sl_mode == SL_MODE_RANGE      ? FormatFloatClean(g_form_sl_val, 1) + "p" : "TARGET")))));
    CreateLabel("SIM_L_2", prev_x + 12, y, StringFormat("SL: %s (%.1fp) | TP: %s | Delay: %s",
                sl_mstr, sl_dist / pip_sz,
                (g_form_tp_mode == TP_MODE_RR ? FormatRR(g_form_rr) : "TARGET"),
@@ -7308,9 +7478,11 @@ void UpdateDashboardUI()
                     : ((g_rules[i].lot_mode == LOT_RISK_MONEY) ? (FormatFloatClean(g_rules[i].lot_value, 1) + " " + cur)
                     : (FormatFloatClean(g_rules[i].lot_value, 2) + "L"));
 
-      string sl_s = (g_rules[i].sl_mode == SL_MODE_ATR_PCT) ? (FormatFloatClean(g_rules[i].sl_value, 0) + "%A")
-                  : ((g_rules[i].sl_mode == SL_MODE_CURR_TR) ? (FormatFloatClean(g_rules[i].sl_value, 0) + "%TR")
-                  : ((g_rules[i].sl_mode == SL_MODE_RANGE) ? (FormatFloatClean(g_rules[i].sl_value, 0) + "p") : "TGT"));
+      string sl_s = (g_rules[i].sl_mode == SL_MODE_ATR_PCT    ? (FormatFloatClean(g_rules[i].sl_value, 0) + "%A")
+                  : (g_rules[i].sl_mode == SL_MODE_CURR_TR    ? (FormatFloatClean(g_rules[i].sl_value, 0) + "%TR")
+                  : (g_rules[i].sl_mode == SL_MODE_M5_ATR     ? (FormatFloatClean(g_rules[i].sl_value, 0) + "%M5A")
+                  : (g_rules[i].sl_mode == SL_MODE_2BAR_RANGE ? (FormatFloatClean(g_rules[i].sl_value, 0) + "%2BR")
+                  : (g_rules[i].sl_mode == SL_MODE_RANGE      ? (FormatFloatClean(g_rules[i].sl_value, 0) + "p") : "TGT")))));
       string tp_s = (g_rules[i].tp_mode == TP_MODE_RR) ? FormatRR(g_rules[i].risk_reward_ratio) : "TGT";
 
       string mart_s = StringFormat("%.0fx / %d%s", g_rules[i].martingale_mult, g_rules[i].entry_split, (g_rules[i].runner_no_tp ? " NT" : ""));
@@ -7419,8 +7591,8 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
 
    if(btn == "BTN_SL_MODE")
    {
-      g_form_sl_mode = (ENUM_SL_MODE)(((int)g_form_sl_mode + 1) % 4);
-      if((g_form_sl_mode == SL_MODE_ATR_PCT || g_form_sl_mode == SL_MODE_CURR_TR) && g_form_sl_val < 20.0) g_form_sl_val = 100.0;
+      g_form_sl_mode = (ENUM_SL_MODE)(((int)g_form_sl_mode + 1) % 6);
+      if(g_form_sl_mode != SL_MODE_RANGE && g_form_sl_mode != SL_MODE_TARGET && g_form_sl_val < 20.0) g_form_sl_val = 100.0;
       if(g_form_sl_mode == SL_MODE_RANGE && g_form_sl_val >= 80.0) g_form_sl_val = 15.0;
       CreateDashboardUI();
       return;

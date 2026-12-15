@@ -152,8 +152,10 @@ check('string FormatRiskSummary(' in code, "Missing FormatRiskSummary()")
 
 # 5. SL Current True Range (default still ATR)
 check('InpDefaultSLMode    = SL_MODE_ATR_PCT;' in code, "Default SL mode must remain SL_MODE_ATR_PCT")
-check('SL_MODE_CURR_TR = 1' in code, "Missing SL_MODE_CURR_TR enum value")
+check('SL_MODE_CURR_TR    = 1' in code, "Missing SL_MODE_CURR_TR enum value")
 check('double ref_tr = MathMax(tr0, tr1);' in code, "SL_MODE_CURR_TR must use Max(TR0, TR1)")
+check('SL_MODE_M5_ATR     = 4' in code and 'CalculateATR100(sym, PERIOD_M5, InpATRPeriod)' in code, "Missing SL_MODE_M5_ATR")
+check('SL_MODE_2BAR_RANGE = 5' in code and 'iHigh(sym, tf, 0) - iLow(sym, tf, 0)' in code and 'iHigh(sym, tf, 1) - iLow(sym, tf, 1)' in code, "Missing SL_MODE_2BAR_RANGE")
 
 # 6. Initial-Entry & Stop-Order Martingale (Opsi A) + Dynamic Post-Fill SL/TP + Failsafe Reverse
 check('int    start_step = g_rules[r].consecutive_losses;' in code, "ExecuteInitialEntry must use Opsi A start_step = consecutive_losses")
