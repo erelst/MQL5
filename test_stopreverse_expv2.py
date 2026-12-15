@@ -103,13 +103,10 @@ stale_tokens = [
     "InpNonSMCEmaMode",
     "InpNonSMCEmaPeriod",
     "InpHLBreakSwingBars",
-    "InpReentryUseTrend",
-    "InpReentryMaxExtATR",
-    "InpReentryRunnerClr",
+    "IsPriceInActiveSMCPoiZone",
+    "reentry_poi_valid",
+    "poi_grace_sec",
     "g_nonsmc_ema_cache",
-    "g_form_reentry_smart",
-    "g_form_reentry_ext",
-    "g_form_reentry_clr",
     "g_form_sig_eng",
     "g_form_sig_hmr",
     "g_form_sig_stoch",
@@ -130,9 +127,6 @@ stale_tokens = [
     "combo_sig_eng",
     "combo_sig_hmr",
     "combo_sig_hlbrk",
-    "reentry_use_trend",
-    "reentry_max_ext_atr",
-    "reentry_runner_clr",
     "stop_buf_atr_pct",
 ]
 for tok in stale_tokens:
@@ -161,8 +155,8 @@ check('InpDefaultSLMode    = SL_MODE_ATR_PCT;' in code, "Default SL mode must re
 check('SL_MODE_CURR_TR = 1' in code, "Missing SL_MODE_CURR_TR enum value")
 check('double ref_tr = MathMax(tr0, tr1);' in code, "SL_MODE_CURR_TR must use Max(TR0, TR1)")
 
-# 6. Martingale ONLY on Stop Order + Dynamic Post-Fill SL/TP + Failsafe Reverse
-check('int    start_step = 0;\n   double req_lot    = base_lot;' in code, "ExecuteInitialEntry must ALWAYS use 1x risk (no martingale)")
+# 6. Initial-Entry & Stop-Order Martingale (Opsi A) + Dynamic Post-Fill SL/TP + Failsafe Reverse
+check('int    start_step = g_rules[r].consecutive_losses;' in code, "ExecuteInitialEntry must use Opsi A start_step = consecutive_losses")
 check('SendOrderWithNoMoneyRetry(sym, stop_type, true, plan_lot[k], trigger_p, 0.0, 0.0, cmt' in code, "Pending Stop Orders must be sent with SL=0 & TP=0")
 check('bool ExecuteFailsafeReverseMarket(' in code, "Missing ExecuteFailsafeReverseMarket()")
 check('[FAILSAFE REVERSE W%d' in code, "Missing failsafe reverse execution log")
@@ -181,12 +175,13 @@ check('[BE NEUTRAL]' in code, "Missing [BE NEUTRAL] log")
 check('g_monthly.be_cycles' in code, "Missing be_cycles in monthly stats")
 check('bool               locked_profit_floor;' in code, "Missing locked_profit_floor in SBETracking")
 
-# 9. Burst 2 Default + Unlimited Profit Re-Entry (POI+1.5xTF vs Outside BST2)
+# 9. Burst 2 Default + Restored V1 Smart Re-Entry Parity
 check('TICK_FLOW_BURST2   = 0' in code, "Missing TICK_FLOW_BURST2 enum value")
 check('InpTickFlowLogic    = TICK_FLOW_BURST2;' in code, "Default Tick Flow Logic must be TICK_FLOW_BURST2")
-check('bool IsPriceInActiveSMCPoiZone(' in code, "Missing IsPriceInActiveSMCPoiZone()")
-check('int poi_grace_sec = (int)(1.5 * tf_sec);' in code, "Missing 1.5x TF POI grace on Re-Entry")
-check('re_sig = "RE-ENTRY(BST2)"' in code, "Outside POI Re-Entry must use Burst 2")
+check('input bool                  InpReentryUseTrend  = true;' in code, "Missing InpReentryUseTrend")
+check('BTN_SMART_RE' in code, "Missing BTN_SMART_RE UI toggle")
+check('Gate 5: Smart Re-Entry Guard' in code, "Missing Gate 5: Smart Re-Entry Guard in CheckDirectionSignal")
+check('chosen_sig_name = "RE-ENTRY(WIN)";' in code, "Missing RE-ENTRY(WIN) label in CheckDirectionSignal")
 
 # 10. Additive Realtime Tick-Burst Trailing TP
 check('input bool                  InpEnableRTTrailTP  = true;' in code, "Missing InpEnableRTTrailTP")
@@ -202,7 +197,7 @@ check('CalendarValueHistory(' in code, "Missing MQL5 Economic Calendar API")
 check('CALENDAR_IMPORTANCE_HIGH' in code, "News filter must enforce CALENDAR_IMPORTANCE_HIGH only")
 check('SREV2_NewsCache.bin' in code, "Missing FILE_COMMON News cache for Strategy Tester")
 
-# 12. SaveStateToFile / LoadStateFromFile field count symmetry (Schema v11)
+# 12. SaveStateToFile / LoadStateFromFile field count symmetry (Schema v12)
 save_m = re.search(r"void SaveStateToFile\(\)\s*\{(.*?)\n\}", code, re.S)
 load_m = re.search(r"void LoadStateFromFile\(\)\s*\{(.*?)\n\}", code, re.S)
 check(save_m is not None and load_m is not None, "Could not parse SaveStateToFile/LoadStateFromFile")
@@ -224,7 +219,6 @@ for must_def in [
     "EvaluateSharedConfirmations",
     "SyncNewsCalendarCache",
     "IsHighImpactNewsWindow",
-    "IsPriceInActiveSMCPoiZone",
     "EvaluateBestSignalCandidate",
     "MeasureRealtimeOrderflow",
     "CheckRealtimeOrderflowBurst",

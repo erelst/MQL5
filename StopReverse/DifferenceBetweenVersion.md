@@ -13,7 +13,7 @@ Dokumen ini disusun bergaya panduan pengguna (*user manual*) untuk menjelaskan s
 | Aspek / Fitur | `StopReverse_base.mq5` | `StopReverse_v1.mq5` | `StopReverse_ExpV2.mq5` |
 | :--- | :--- | :--- | :--- |
 | **Magic Number / Prefix** | Isolated Base | `883402` / `SREXP_` / `SXP\|R` | `883403` / `SREV2_` / `SV2\|R` |
-| **State File / Report** | State Base (tanpa report txt) | `SREXP_Rules_*.bin` (v10) & `SREXP_Report_*.txt` | `SREV2_Rules_*.bin` (v11) & `SREV2_Report_*.txt` |
+| **State File / Report** | State Base (tanpa report txt) | `SREXP_Rules_*.bin` (v10) & `SREXP_Report_*.txt` | `SREV2_Rules_*.bin` (v12) & `SREV2_Report_*.txt` |
 | **Abaikan Manual & EA Lain** | Filter Magic dasar | Filter Magic, namun masih ada celah komentar kosong & fallback simbol | **100% Strict:** Verifikasi Magic + `rule_id` (live & opening deal), tanpa fallback simbol |
 | **Multi-Rule di Simbol Sama** | Belum dirancang independen penuh | `rule_id` di-renumber (`ri+1`) saat hapus rule -> rawan bentrok kepemilikan | **100% Independen:** `rule_id` immutable, bebas multi-rule di simbol sama (wajib minimal 1 perbedaan parameter) |
 | **Sinyal Utama Aktif** | ENG, HMR/SS, STOCH | ENG, HMR/SS, STOCH, HL-BRK (+ EMA200 Counter Trend), SMC+POI | **Hanya Strategi Utuh:** **SMC+POI** & **NEWS High Impact** (MQL5 Calendar + Tester Cache) |
@@ -23,13 +23,13 @@ Dokumen ini disusun bergaya panduan pengguna (*user manual*) untuk menjelaskan s
 | **Mode SL (`ENUM_SL_MODE`)** | ATR%, Range, Target | ATR%, Range, Target | ATR% *(Default)*, **Current True Range `Max(TR0, TR1)`** *(Baru)*, Range, Target |
 | **Input Risk Sizing** | 1 kolom `InpLotValue` | 1 kolom `InpLotValue` (ganti mode di Inputs berisiko salah skala!) | **3 kolom terpisah:** `InpRiskMoney` (`50`), `InpRiskPct` (`0.50`), `InpFixedLot` (`0.01`) |
 | **Format Jurnal EA** | Hanya menampilkan `Lot` | Hanya menampilkan `Lot` | Menampilkan lengkap **Mata Uang, % Risk (bila mode %), Pengali Martx, dan Lot** |
-| **Martingale** | Pada Stop Order & sisa streak | Masih ikut mengalikan pada `ExecuteInitialEntry` bila pending batal | **Eksklusif HANYA pada Stop Order kebalikan** (entri awal & re-entry selalu 1x) |
+| **Martingale** | Pada Stop Order & sisa streak | `start_step = consecutive_losses` + Stop Order | **Opsi A:** `W0 = 1x` saat siklus bersih, Stop Order & Failsafe Reverse melanjutkan `W1/W2`, `consecutive_losses` tetap dilanjutkan jika failsafe gagal isi (`< Max Loss`) |
 | **SL & TP Stop Order** | Dipasang statis saat pending | Dipasang statis saat pending (`wave_open_price`) | Pending dikirim **`SL=0, TP=0`**; **SL & TP terbaru (dinamis)** dipasang segera setelah tereksekusi! |
 | **Failsafe Reverse Saat SL Kena** | Tidak ada (tunggu pending saja) | Tidak ada (bisa reset/gantung bila pending batal) | **Unconditional Failsafe Market Reverse** bila SL kena tapi pending gagal/terlewat (`< Max Loss`) |
 | **Jam Sepi (Quiet Hours)** | Tidak ada | Tidak ada | **Larangan Penuh Entri Baru & Re-Entry** — dipisah **Non-Crypto** (ON `21:00–00:00 UTC`) vs **Crypto** (OFF default, dapat diatur) |
 | **Kategori BE Exit** | Tidak dipisah | Rawan terhitung Loss (bila minus komisi) atau Win | **Kategori BE Netral Terpisah** (tidak dihitung SL maupun TP; Profit Floor tinggi tetap Win) |
 | **Tick Flow Default** | `BST ALL` (Imb + Vol + Spd) | `BST ALL` (pilihan: ALL, ANY, CLM ALL, CLM ANY) | **`BST2` (Default: Vol + Spd tanpa Imbalance)** + ALL, ANY, CLM ALL, CLM ANY |
-| **Profit Re-Entry Setelah TP** | Tidak ada | Smart Re-Entry Guard (EMA20, ADX, MaxExt, RunnerClr, Anti-Chop, Delay, Full Burst) | **Unlimited tanpa syarat khusus Re-Entry:** Dalam POI / `1.5x TF` grace = **No Burst**; Luar POI = **Burst 2 (Vol+Spd)** |
+| **Profit Re-Entry Setelah TP** | Tidak ada | Smart Re-Entry Guard (EMA20, ADX, MaxExt, RunnerClr, Anti-Chop, Delay, Full Burst) | **Unlimited (Paritas V1):** Smart Re-Entry Guard (`SMART: ON/OFF`), Anti-Chop, Delay Bar & Tick Flow Rule (`RE-ENTRY(WIN)`) |
 | **Trailing TP** | Tidak ada | RelVol Trailing TP (`[TRAIL TP]`) | **Dual Trailing TP:** RelVol (`[TRAIL TP]`) **+** **Realtime Tick-Burst Trail TP (`[RT TRAIL TP]`)** |
 
 ---
@@ -45,7 +45,7 @@ Dokumen ini disusun bergaya panduan pengguna (*user manual*) untuk menjelaskan s
 ### 2.2 Pelurusan Siklus Stop-Reverse, Martingale & Dynamic Stop SL/TP
 - **Di V1:** Pending Stop Order dipasang dengan SL & TP statis sejak awal (berbasis `wave_open_price`). Bila terjadi celah di mana pending stop batal/tidak terisi, `consecutive_losses` sempat tersisa ke entri sinyal baru.
 - **Di ExpV2:**
-  1. **Martingale hanya untuk Stop Order kebalikan:** Entri awal (`ExecuteInitialEntry`) dan Re-Entry selalu membuka `W0` dengan risiko dasar **1x**.
+  1. **Martingale Siklus (Opsi A) + Failsafe Reverse:** Pada siklus normal yang bersih (`consecutive_losses == 0`, misal pasca-Win, `[BE NEUTRAL]`, `[MAX LOSS]` reset, atau detach Continuation saat runner mengunci profit), `ExecuteInitialEntry` membuka **`W0` (1x)** dan Stop Order kebalikan (serta Failsafe Market Reverse) mengeksekusi gelombang `W1`, `W2`... Jika terjadi kondisi broker ekstrem di mana pending & failsafe gagal terisi saat `0 < consecutive_losses < Max Loss`, counter dipertahankan agar entri awal berikutnya tetap memakai `start_step = consecutive_losses` (`mult ^ start_step`).
   2. **SL & TP Stop Order Dinamis:** Pending Stop Order dipasang tepat di harga SL (**0 buffer**, Bid-to-Bid / Ask-to-Ask) dengan `SL = 0, TP = 0`. Begitu tereksekusi, EA langsung menghitung SL & TP terbaru (mengikuti ATR / Current TR / Range / Target saat itu) lalu langsung memasang Stop Order gelombang berikutnya.
   3. **Failsafe Tanpa Syarat:** Jika posisi kena SL tetapi pending stop gagal terisi (karena slippage/gap/broker reject) padahal masih `< Max Loss`, EA otomatis mengeksekusi Market Order kebalikan tanpa syarat apapun agar siklus benar-benar berlanjut sampai TP atau Max Loss (`3x` loss beruntun = 1x Loss Siklus -> reset risiko ke 1x).
 
@@ -69,11 +69,9 @@ Dokumen ini disusun bergaya panduan pengguna (*user manual*) untuk menjelaskan s
   - Ditambahkan sinyal **NEWS High Impact Only** (MQL5 Economic Calendar + auto-cache `FILE_COMMON\SREV2_NewsCache.bin` untuk Strategy Tester).
   - Ditambahkan mode **`TICK_FLOW_BURST2` (`BST2`: Volume + Speed tanpa Bid/Ask Imbalance)** sebagai **default** untuk entri awal.
 
-### 2.6 Penyederhanaan Unlimited Profit Re-Entry + Zona POI 1.5x TF
-- **Di V1:** Re-Entry dibatasi oleh Smart Re-Entry Guard (EMA20, ADX, MaxExt ATR, Runner Clearance), Anti-Chop, Delay bar, dan Full 3-metric Burst — sering membuat Re-Entry batal atau revert ke mode sinyal.
-- **Di ExpV2:** Re-Entry pasca-TP dibuat langsung dan tanpa batas maksimal (tetap menjaga pengaman dasar: Jam Sepi, Spread Safety, Price Bounds, dan Continuation runner):
-  - **Dalam Zona POI aktif atau toleransi `1.5x TF Rule`** (adaptasi dari `MultiRuleAutoTrader`) -> langsung Re-Entry **tanpa Burst**.
-  - **Di luar Zona POI & lewat `1.5x TF`** (atau menang dari BOS/CHoCH / NEWS) -> Re-Entry memakai **Burst 2 (Volume + Speed tanpa Imbalance)**.
+### 2.6 Profit Re-Entry Tanpa Batas dengan Paritas Filter V1
+- **Di V1:** Re-Entry pasca-TP dijaga oleh **Smart Re-Entry Guard** (EMA20 alignment, `ADX >= MinADX`, `MaxExt ATR`, `Runner Clearance`), **Anti-Chop**, **Delay Bar**, dan **Tick Flow Rule**.
+- **Di ExpV2 (Final):** Setelah uji coba penyederhanaan tanpa filter, mekanisme Re-Entry **dikembalikan persis ke kondisi V1** (`RE-ENTRY(WIN)` dengan Smart Re-Entry Guard `SMART: ON/OFF`, Anti-Chop, Delay Bar, serta mengikuti Tick Flow default rule seperti `Burst 2`), sambil tetap mewarisi proteksi baru `ExpV2` (Jam Sepi Non-Crypto/Crypto, Spread Safety, dan pemisahan BE Netral).
 
 ### 2.7 Penambahan SL Current True Range, Quiet Hours & Realtime Tick-Burst Trail TP
 - **Current True Range (`SL_MODE_CURR_TR`):** Opsi baru SL berbasis `Max(TR Bar 0, TR Bar 1)` × `%`, sementara default tetap `SL_MODE_ATR_PCT`.

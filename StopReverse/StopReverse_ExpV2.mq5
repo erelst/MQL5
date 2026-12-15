@@ -131,11 +131,14 @@ struct SRRule
    int                   max_loss_cooldown_bars; // Cooldown bars (Rule TF) after Max Loss (default 3, 0 = off)
    int                   tick_flow_logic;   // 0=BST2(Def), 1=BST ALL, 2=BST ANY, 3=CLM ALL, 4=CLM ANY
    int                   cycle_loss_limit;  // Consecutive Cycle Losses -> Session Pause (default 3)
-   bool                  use_anti_chop;     // Anti-Chop Regime Filter (Initial W0 entries only)
-   double                min_adx;           // Anti-Chop Min ADX(14) Threshold (default 20)
+   bool                  use_anti_chop;     // Anti-Chop Regime Filter (ADX + ATR ratio, W0 & Re-Entry)
+   double                min_adx;           // Anti-Chop & Smart Re-Entry Min ADX(14) Threshold (default 20)
    double                min_atr_ratio;     // Anti-Chop Min ATR(14)/ATR(50) Ratio (default 0.85)
    double                mart_primary_rr;   // Quick-Exit TP multiplier for W1+ Primary (default 0.80 x RR)
-   bool                  enable_profit_reentry; // Unlimited Profit Re-Entry (POI+1.5xTF no-burst / outside Burst2)
+   bool                  enable_profit_reentry; // Profit Re-Entry (same dir on TP hit, ignores 1/3 runner)
+   bool                  reentry_use_trend; // Smart Re-Entry Guard (ADX + EMA20 + <= MaxExt ATR)
+   double                reentry_max_ext_atr; // Smart Re-Entry Max Distance from EMA20 (x ATR)
+   double                reentry_runner_clr;// Smart Re-Entry Min Clearance Past Runner (x ATR)
    // Price Bounds & Limits
    string                bull_price_filter;
    string                bear_price_filter;
@@ -148,12 +151,6 @@ struct SRRule
    datetime              max_loss_cooldown_until; // UTC timestamp when post-Max-Loss cooldown expires
    bool                  last_cycle_won;          // True after last cycle won at TP -> next cycle re-enters same dir
    ENUM_POSITION_TYPE    last_win_dir;            // Direction of last winning cycle for re-entry
-   // Re-Entry POI Zone & 1.5x TF Grace Tracking
-   bool                  reentry_poi_valid;       // True if winning cycle originated from a POI box
-   double                reentry_poi_top;
-   double                reentry_poi_bottom;
-   datetime              reentry_poi_entered_time;
-   datetime              reentry_poi_exit_time;
    int                   consecutive_cycle_losses;// Counts consecutive full cycles hitting Max Loss (3 -> rule session pause)
    datetime              session_pause_until;     // UTC timestamp when 3x cycle-loss rule session pause expires
    string                session_pause_label;     // Label: LDN / NY / ASIA / NEXTDAY
@@ -339,6 +336,7 @@ struct STesterDiag
    long     entries_opened;
    long     entries_by_sig[3]; // 0=SMC, 1=NEWS, 2=RE-ENTRY
    long     entries_cont;
+   long     smart_reentry_reverts;
    long     failsafe_reverses;
    long     rt_trail_triggers;
    long     be_neutral_exits;
@@ -444,11 +442,14 @@ input group "=== ANTI-PINGPONG, SPREAD SAFETY & PROFIT RE-ENTRY ==="
 input double                InpMinSLSpreadMult  = 2.0;               // Min SL Distance vs Spread (Default 2.0, 0 = Off)
 input double                InpMaxSpreadPips    = 0.0;               // Max Allowed Spread in Pips (0 = Off)
 input int                   InpMaxLossCooldownBars = 3;              // Post-Max-Loss Cooldown Bars (Rule TF, 0 = Off)
-input bool                  InpUseAntiChop      = true;              // Enable Anti-Chop Filter (Initial W0 Entries Only)
-input double                InpMinADX           = 20.0;              // Anti-Chop Min ADX(14) Threshold
+input bool                  InpUseAntiChop      = true;              // Enable Anti-Chop Filter (ADX + ATR Ratio)
+input double                InpMinADX           = 20.0;              // Anti-Chop & Smart Re-Entry Min ADX(14) Threshold
 input double                InpMinATRRatio      = 0.85;              // Anti-Chop Min ATR(14)/ATR(50) Ratio
 input double                InpMartPrimaryRRMult= 0.80;              // W1+ Primary Quick-Exit TP Multiplier (x RR)
-input bool                  InpEnableProfitReentry = true;           // Unlimited Profit Re-Entry (POI+1.5xTF No-Burst / Outside Burst2)
+input bool                  InpEnableProfitReentry = true;           // Default Enable Profit Re-Entry (Same Dir on Win)
+input bool                  InpReentryUseTrend  = true;              // Smart Re-Entry Guard (ADX + EMA20 + <=2x ATR)
+input double                InpReentryMaxExtATR = 2.0;               // Smart Re-Entry Max Distance from EMA20 (x ATR)
+input double                InpReentryRunnerClr = 0.50;              // Smart Re-Entry Min Clearance Past Runner (x ATR)
 input string                InpDefaultBuyBound  = "ALL";             // Default Buy Price Bound (e.g. "ALL" or "<=2650")
 input string                InpDefaultSellBound = "ALL";             // Default Sell Price Bound (e.g. "ALL" or ">=2600")
 
@@ -565,6 +566,9 @@ double                g_form_min_adx       = 20.0;
 double                g_form_min_atr_rat   = 0.85;
 double                g_form_mart_tp_mult  = 0.80;
 bool                  g_form_profit_reentry= true;
+bool                  g_form_reentry_smart = true;
+double                g_form_reentry_ext   = 2.0;
+double                g_form_reentry_clr   = 0.50;
 string                g_form_bmax          = "ALL";
 string                g_form_smin          = "ALL";
 int                   g_form_max_orders    = 0;
@@ -2960,29 +2964,6 @@ int SMCPoiKindTiePriority(const int kind)
    if(kind == 1)              return 40; // OB
    if(kind == 2)              return 30; // FVG
    return 10;
-}
-
-bool IsPriceInActiveSMCPoiZone(const string sym, const ENUM_TIMEFRAMES tf, const int shift,
-                               const bool is_buy, const double price,
-                               double &out_top, double &out_bottom)
-{
-   out_top    = 0.0;
-   out_bottom = 0.0;
-   int cidx = GetOrBuildSMCBaseCache(sym, tf, shift);
-   if(cidx < 0 || !g_smc_cache[cidx].valid) return false;
-
-   for(int z = g_smc_cache[cidx].zone_cnt - 1; z >= 0; z--)
-   {
-      if(g_smc_cache[cidx].zones[z].is_mitigated) continue;
-      if(g_smc_cache[cidx].zones[z].is_bull != is_buy) continue;
-      if(price >= g_smc_cache[cidx].zones[z].bottom && price <= g_smc_cache[cidx].zones[z].top)
-      {
-         out_top    = g_smc_cache[cidx].zones[z].top;
-         out_bottom = g_smc_cache[cidx].zones[z].bottom;
-         return true;
-      }
-   }
-   return false;
 }
 
 // Evaluasi SELURUH kandidat sinyal aktif (SMC POI, SMC Breakout BOS/CHoCH, dan NEWS High Impact),
@@ -5475,9 +5456,10 @@ void SyncActiveCycles()
             {
                if(!ExecuteFailsafeReverseMarket(r))
                {
-                  // Margin exhausted / broker rejected failsafe -> cleanly reset cycle so rule never stalls
+                  // Margin exhausted / broker rejected failsafe -> deactivate active wave while preserving consecutive_losses for next initial entry!
                   CancelCyclePendingOrders(r);
-                  ResetRuleCycle(r);
+                  g_rules[r].cycle_active = false;
+                  g_rules[r].wave_pos_cnt = 0;
                   SyncRuleIdsAndSave();
                }
             }
@@ -5688,7 +5670,7 @@ void SaveStateToFile()
    int h = FileOpen(GetStateFileName(), FILE_WRITE | FILE_BIN);
    if(h == INVALID_HANDLE) return;
 
-   FileWriteInteger(h, 11, INT_VALUE); // Schema Version 11 (ExpV2)
+   FileWriteInteger(h, 12, INT_VALUE); // Schema Version 12 (ExpV2 + Smart Re-Entry v1 parity)
    FileWriteInteger(h, g_master_power_enabled ? 1 : 0, INT_VALUE);
    FileWriteInteger(h, g_notif_open ? 1 : 0, INT_VALUE);
    FileWriteInteger(h, g_notif_sl   ? 1 : 0, INT_VALUE);
@@ -5775,6 +5757,9 @@ void SaveStateToFile()
       FileWriteDouble(h,  g_rules[i].min_atr_ratio);
       FileWriteDouble(h,  g_rules[i].mart_primary_rr);
       FileWriteInteger(h, g_rules[i].enable_profit_reentry ? 1 : 0, INT_VALUE);
+      FileWriteInteger(h, g_rules[i].reentry_use_trend ? 1 : 0, INT_VALUE);
+      FileWriteDouble(h,  g_rules[i].reentry_max_ext_atr);
+      FileWriteDouble(h,  g_rules[i].reentry_runner_clr);
       FileWriteInteger(h, g_rules[i].be_decay_bars, INT_VALUE);
       FileWriteInteger(h, g_rules[i].be_kill_switch ? 1 : 0, INT_VALUE);
       FileWriteDouble(h,  g_rules[i].runner_rr_mult);
@@ -5787,7 +5772,7 @@ void SaveStateToFile()
       FileWriteInteger(h, g_rules[i].max_orders, INT_VALUE);
       FileWriteInteger(h, g_rules[i].orders_opened_count, INT_VALUE);
       FileWriteInteger(h, g_rules[i].active ? 1 : 0, INT_VALUE);
-      // Persisted Cycle, Re-Entry POI & Session Pause State
+      // Persisted Cycle, Re-Entry & Session Pause State
       FileWriteInteger(h, g_rules[i].cycle_active ? 1 : 0, INT_VALUE);
       FileWriteInteger(h, g_rules[i].cycle_step, INT_VALUE);
       FileWriteInteger(h, g_rules[i].consecutive_losses, INT_VALUE);
@@ -5802,11 +5787,6 @@ void SaveStateToFile()
       FileWriteLong(h,    (long)g_rules[i].max_loss_cooldown_until);
       FileWriteInteger(h, g_rules[i].last_cycle_won ? 1 : 0, INT_VALUE);
       FileWriteInteger(h, (int)g_rules[i].last_win_dir, INT_VALUE);
-      FileWriteInteger(h, g_rules[i].reentry_poi_valid ? 1 : 0, INT_VALUE);
-      FileWriteDouble(h,  g_rules[i].reentry_poi_top);
-      FileWriteDouble(h,  g_rules[i].reentry_poi_bottom);
-      FileWriteLong(h,    (long)g_rules[i].reentry_poi_entered_time);
-      FileWriteLong(h,    (long)g_rules[i].reentry_poi_exit_time);
       FileWriteInteger(h, g_rules[i].consecutive_cycle_losses, INT_VALUE);
       FileWriteLong(h,    (long)g_rules[i].session_pause_until);
       WriteBinString(h, g_rules[i].session_pause_label);
@@ -5828,11 +5808,6 @@ void InitRuleRuntimeDefaults(SRRule &rule)
    rule.max_loss_cooldown_until  = 0;
    rule.last_cycle_won           = false;
    rule.last_win_dir             = POSITION_TYPE_BUY;
-   rule.reentry_poi_valid        = false;
-   rule.reentry_poi_top          = 0.0;
-   rule.reentry_poi_bottom       = 0.0;
-   rule.reentry_poi_entered_time = 0;
-   rule.reentry_poi_exit_time    = 0;
    rule.consecutive_cycle_losses = 0;
    rule.session_pause_until      = 0;
    rule.session_pause_label      = "";
@@ -5906,6 +5881,8 @@ bool AreRulesIdentical(const SRRule &a, const SRRule &b)
    if(a.max_loss_cooldown_bars != b.max_loss_cooldown_bars || a.cycle_loss_limit != b.cycle_loss_limit) return false;
    if(a.use_anti_chop != b.use_anti_chop || MathAbs(a.min_adx - b.min_adx) > 1e-6 || MathAbs(a.min_atr_ratio - b.min_atr_ratio) > 1e-6) return false;
    if(MathAbs(a.mart_primary_rr - b.mart_primary_rr) > 1e-6 || a.enable_profit_reentry != b.enable_profit_reentry) return false;
+   if(a.reentry_use_trend != b.reentry_use_trend || MathAbs(a.reentry_max_ext_atr - b.reentry_max_ext_atr) > 1e-6 ||
+      MathAbs(a.reentry_runner_clr - b.reentry_runner_clr) > 1e-6) return false;
    if(a.bull_price_filter != b.bull_price_filter || a.bear_price_filter != b.bear_price_filter || a.max_orders != b.max_orders) return false;
    return true;
 }
@@ -5917,7 +5894,7 @@ void LoadStateFromFile()
    if(h == INVALID_HANDLE) return;
 
    int ver = FileReadInteger(h, INT_VALUE);
-   if(ver != 11) { FileClose(h); return; }
+   if(ver != 12) { FileClose(h); return; }
 
    g_master_power_enabled      = (FileReadInteger(h, INT_VALUE) != 0);
    g_notif_open                = (FileReadInteger(h, INT_VALUE) != 0);
@@ -6008,6 +5985,9 @@ void LoadStateFromFile()
       g_rules[i].min_atr_ratio            = FileReadDouble(h);
       g_rules[i].mart_primary_rr          = FileReadDouble(h);
       g_rules[i].enable_profit_reentry    = (FileReadInteger(h, INT_VALUE) != 0);
+      g_rules[i].reentry_use_trend        = (FileReadInteger(h, INT_VALUE) != 0);
+      g_rules[i].reentry_max_ext_atr      = FileReadDouble(h);
+      g_rules[i].reentry_runner_clr       = FileReadDouble(h);
       g_rules[i].be_decay_bars            = FileReadInteger(h, INT_VALUE);
       g_rules[i].be_kill_switch           = (FileReadInteger(h, INT_VALUE) != 0);
       g_rules[i].runner_rr_mult           = FileReadDouble(h);
@@ -6034,11 +6014,6 @@ void LoadStateFromFile()
       g_rules[i].max_loss_cooldown_until  = (datetime)FileReadLong(h);
       g_rules[i].last_cycle_won           = (FileReadInteger(h, INT_VALUE) != 0);
       g_rules[i].last_win_dir             = (ENUM_POSITION_TYPE)FileReadInteger(h, INT_VALUE);
-      g_rules[i].reentry_poi_valid        = (FileReadInteger(h, INT_VALUE) != 0);
-      g_rules[i].reentry_poi_top          = FileReadDouble(h);
-      g_rules[i].reentry_poi_bottom       = FileReadDouble(h);
-      g_rules[i].reentry_poi_entered_time = (datetime)FileReadLong(h);
-      g_rules[i].reentry_poi_exit_time    = (datetime)FileReadLong(h);
       g_rules[i].consecutive_cycle_losses = FileReadInteger(h, INT_VALUE);
       g_rules[i].session_pause_until      = (datetime)FileReadLong(h);
       g_rules[i].session_pause_label      = ReadBinString(h);
@@ -6205,6 +6180,9 @@ void ResetFormDefaults()
    g_form_min_atr_rat   = InpMinATRRatio;
    g_form_mart_tp_mult  = InpMartPrimaryRRMult;
    g_form_profit_reentry= InpEnableProfitReentry;
+   g_form_reentry_smart = InpReentryUseTrend;
+   g_form_reentry_ext   = InpReentryMaxExtATR;
+   g_form_reentry_clr   = InpReentryRunnerClr;
    g_form_bmax          = InpDefaultBuyBound;
    g_form_smin          = InpDefaultSellBound;
    g_form_max_orders    = InpMaxOrders;
@@ -6271,6 +6249,9 @@ void LoadRuleIntoForm(const int idx)
    g_form_min_atr_rat   = g_rules[idx].min_atr_ratio;
    g_form_mart_tp_mult  = g_rules[idx].mart_primary_rr;
    g_form_profit_reentry= g_rules[idx].enable_profit_reentry;
+   g_form_reentry_smart = g_rules[idx].reentry_use_trend;
+   g_form_reentry_ext   = g_rules[idx].reentry_max_ext_atr;
+   g_form_reentry_clr   = g_rules[idx].reentry_runner_clr;
    g_form_bmax          = g_rules[idx].bull_price_filter;
    g_form_smin          = g_rules[idx].bear_price_filter;
    g_form_max_orders    = g_rules[idx].max_orders;
@@ -6393,6 +6374,11 @@ void CaptureFormInputs()
    if(arat >= 0.1 && arat <= 3.0) g_form_min_atr_rat = arat;
    double mt = ParseDoubleClean(GetEditTextSafe("INP_MART_TP", FormatFloatClean(g_form_mart_tp_mult, 2)));
    if(mt >= 0.5 && mt <= 2.0) g_form_mart_tp_mult = mt;
+
+   double re_ext = ParseDoubleClean(GetEditTextSafe("INP_RE_EXT", FormatFloatClean(g_form_reentry_ext, 1)));
+   if(re_ext >= 0.2 && re_ext <= 10.0) g_form_reentry_ext = re_ext;
+   double re_clr = ParseDoubleClean(GetEditTextSafe("INP_RE_CLR", FormatFloatClean(g_form_reentry_clr, 2)));
+   if(re_clr >= 0.0 && re_clr <= 5.0) g_form_reentry_clr = re_clr;
 
    g_form_bmax = GetEditTextSafe("INP_BULL_MAX", g_form_bmax);
    g_form_smin = GetEditTextSafe("INP_BEAR_MIN", g_form_smin);
@@ -6715,13 +6701,20 @@ void CreateDashboardUI()
    CreateEdit("INP_MART_TP", root_x + 330, ry, 38, 20, FormatFloatClean(g_form_mart_tp_mult, 2), CLR_CANVAS_BG, CLR_CYAN_NEON);
    CreateLabel("LBL_APING_H", root_x + 374, ry + 3, "(Exact SL Stop: HC)", CLR_GOLD_NEON, 7, true);
 
-   // Row I6: Unlimited Profit Re-Entry (POI + 1.5xTF No-Burst | Outside: BST2 Vol+Spd)
+   // Row I6: Profit Re-Entry & Smart Re-Entry Guard (v1 Parity: EMA20 + ADX + MaxExt + RunnerClr)
    ry = upper_y + 110;
    CreateLabel("LBL_RE", root_x + 22, ry + 3, "RE-ENTRY:", CLR_GOLD_NEON, 8, true);
    CreateButton("BTN_REENTRY", root_x + 84, ry, 64, 20, g_form_profit_reentry ? "RE: ON" : "RE: OFF",
                 g_form_profit_reentry ? CLR_POWER_ON_BG : CLR_PANEL_BG, g_form_profit_reentry ? CLR_BULL_NEON : CLR_TEXT_MED,
                 g_form_profit_reentry ? CLR_BULL_NEON : CLR_BORDER_HARD);
-   CreateLabel("LBL_RE_H", root_x + 156, ry + 3, "Unlimited: POI/1.5xTF (No Burst) | Outside (BST2 Vol+Spd)", CLR_TEXT_MED, 7, false);
+   CreateButton("BTN_SMART_RE", root_x + 152, ry, 86, 20, g_form_reentry_smart ? "SMART: ON" : "SMART: OFF",
+                g_form_reentry_smart ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG, g_form_reentry_smart ? CLR_GOLD_NEON : CLR_TEXT_MED,
+                g_form_reentry_smart ? CLR_GOLD_NEON : CLR_BORDER_HARD);
+   CreateLabel("LBL_RE_EXT", root_x + 244, ry + 3, "EMA EXT:", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_RE_EXT", root_x + 296, ry, 36, 20, FormatFloatClean(g_form_reentry_ext, 1), CLR_CANVAS_BG, CLR_CYAN_NEON);
+   CreateLabel("LBL_RE_CLR", root_x + 338, ry + 3, "RN CLR:", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_RE_CLR", root_x + 384, ry, 38, 20, FormatFloatClean(g_form_reentry_clr, 2), CLR_CANVAS_BG, CLR_GOLD_NEON);
+   CreateLabel("LBL_RE_H", root_x + 428, ry + 3, "(xATR SameDir Win)", CLR_TEXT_MED, 7, false);
 
    // Row J: Price Bounds
    ry = upper_y + 138;
@@ -6883,9 +6876,10 @@ void UpdatePreviewTerminalBox()
    CreateLabel("SIM_L_G5", prev_x + 12, y, StringFormat("Rev: EXACT SL + DYN SL/TP + FAILSAFE | Quiet:%s/%s",
                (InpEnableQuietHours ? "FX-ON" : "FX-OFF"), (InpEnableCryptoQuietHours ? "CR-ON" : "CR-OFF")), CLR_CYAN_NEON, 7, false);
    y += lh;
-   CreateLabel("SIM_L_G6", prev_x + 12, y, StringFormat("Runner Lock: %.1fx->%.1fx | %.1fx->%.1fx | ReEntry:%s (POI+1.5xTF / BST2)",
+   CreateLabel("SIM_L_G6", prev_x + 12, y, StringFormat("Runner Lock: %.1fx->%.1fx | %.1fx->%.1fx | ReEntry:%s Smart:%s Ext:%.1fx Clr:%.2fx",
                g_form_rn_lk1_trig, g_form_rn_lk1_sl, g_form_rn_lk2_trig, g_form_rn_lk2_sl,
-               (g_form_profit_reentry ? "ON" : "OFF")), CLR_GOLD_NEON, 7, false);
+               (g_form_profit_reentry ? "ON" : "OFF"), (g_form_reentry_smart ? "ON" : "OFF"),
+               g_form_reentry_ext, g_form_reentry_clr), CLR_GOLD_NEON, 7, false);
 
    if(ObjectFind(0, g_prefix + "LBL_TICK_DIAG") >= 0)
       ObjectSetString(0, g_prefix + "LBL_TICK_DIAG", OBJPROP_TEXT, "Last Tick Flow: " + g_last_tick_diag);
@@ -7067,6 +7061,7 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
    if(btn == "BTN_ANTI_CHOP")   { g_form_anti_chop      = !g_form_anti_chop;      CreateDashboardUI(); return; }
    if(btn == "BTN_TF_LOGIC")    { g_form_tf_logic = (g_form_tf_logic + 1) % 5;    CreateDashboardUI(); return; }
    if(btn == "BTN_REENTRY")     { g_form_profit_reentry = !g_form_profit_reentry; CreateDashboardUI(); return; }
+   if(btn == "BTN_SMART_RE")    { g_form_reentry_smart  = !g_form_reentry_smart;  CreateDashboardUI(); return; }
    if(btn == "BTN_RUNNER_NOTP") { g_form_runner_no_tp   = !g_form_runner_no_tp;   CreateDashboardUI(); return; }
    if(btn == "BTN_DELAY_MODE")  { g_form_delay_close  = !g_form_delay_close;  CreateDashboardUI(); return; }
    if(btn == "BTN_SG_MODE")
@@ -7150,6 +7145,9 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
       r_obj.min_atr_ratio         = MathMax(0.1, g_form_min_atr_rat);
       r_obj.mart_primary_rr       = MathMax(0.5, MathMin(2.0, g_form_mart_tp_mult));
       r_obj.enable_profit_reentry = g_form_profit_reentry;
+      r_obj.reentry_use_trend     = g_form_reentry_smart;
+      r_obj.reentry_max_ext_atr   = MathMax(0.2, g_form_reentry_ext);
+      r_obj.reentry_runner_clr    = MathMax(0.0, g_form_reentry_clr);
       r_obj.bull_price_filter     = (g_form_bmax == "" ? "ALL" : g_form_bmax);
       r_obj.bear_price_filter     = (g_form_smin == "" ? "ALL" : g_form_smin);
       r_obj.max_orders            = g_form_max_orders;
@@ -7181,11 +7179,6 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
          {
             r_obj.last_cycle_won           = g_rules[eidx].last_cycle_won;
             r_obj.last_win_dir             = g_rules[eidx].last_win_dir;
-            r_obj.reentry_poi_valid        = g_rules[eidx].reentry_poi_valid;
-            r_obj.reentry_poi_top          = g_rules[eidx].reentry_poi_top;
-            r_obj.reentry_poi_bottom       = g_rules[eidx].reentry_poi_bottom;
-            r_obj.reentry_poi_entered_time = g_rules[eidx].reentry_poi_entered_time;
-            r_obj.reentry_poi_exit_time    = g_rules[eidx].reentry_poi_exit_time;
             r_obj.consecutive_cycle_losses = g_rules[eidx].consecutive_cycle_losses;
             r_obj.session_pause_until      = g_rules[eidx].session_pause_until;
             r_obj.session_pause_label      = g_rules[eidx].session_pause_label;
@@ -7258,9 +7251,6 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
             g_rules[idx].orders_opened_count      = 0;
             g_rules[idx].max_loss_cooldown_until  = 0;
             g_rules[idx].last_cycle_won           = false;
-            g_rules[idx].reentry_poi_valid        = false;
-            g_rules[idx].reentry_poi_entered_time = 0;
-            g_rules[idx].reentry_poi_exit_time    = 0;
             g_rules[idx].consecutive_cycle_losses = 0;
             g_rules[idx].session_pause_until      = 0;
             g_rules[idx].session_pause_label      = "";
@@ -7310,8 +7300,7 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
 void ExecuteInitialEntry(const int r, const bool is_buy, const string sig_name,
                          const double sl_price, const double ask, const double bid,
                          const double spread, const int digits,
-                         const double snap_imb = 0.0, const double snap_vol = 0.0, const double snap_spd = 0.0,
-                         const bool has_poi = false, const double poi_top = 0.0, const double poi_bottom = 0.0)
+                         const double snap_imb = 0.0, const double snap_vol = 0.0, const double snap_spd = 0.0)
 {
    string sym = g_rules[r].symbol;
    double entry_p = is_buy ? ask : bid;
@@ -7336,10 +7325,13 @@ void ExecuteInitialEntry(const int r, const bool is_buy, const string sig_name,
       ResetRuleCycle(r);
    }
 
-   // ExpV2 Rule: Martingale HANYA pada Stop Order kebalikan!
-   // Entri awal (sinyal baru maupun Re-Entry) SELALU 1x risiko awal (W0)!
-   int    start_step = 0;
-   double req_lot    = base_lot;
+   // Opsi A (v1 Parity): If resuming after a streak where pending stop/failsafe didn't fill (< max_loss), apply current step multiplier
+   int    start_step = g_rules[r].consecutive_losses;
+   double mult_pow   = MathPow(MathMax(1.0, g_rules[r].martingale_mult), (double)start_step);
+   double eff_risk_m = base_risk_m * mult_pow;
+   double req_lot    = (g_rules[r].lot_mode == LOT_FIXED)
+                       ? NormalizeLotSize(sym, base_lot * mult_pow)
+                       : RiskMoneyToLot(sym, eff_risk_m, entry_p, norm_sl);
 
    bool is_reentry_sig = (StringFind(sig_name, "RE-ENTRY") == 0);
    bool is_cont_entry  = false;
@@ -7379,21 +7371,9 @@ void ExecuteInitialEntry(const int r, const bool is_buy, const string sig_name,
    if(m_position.SelectByTicket(final_tkt)) actual_open = m_position.PriceOpen();
    double tp1_dist = (norm_tp > 0.0) ? MathAbs(norm_tp - actual_open) : MathAbs(actual_open - norm_sl);
 
-   // Save originating POI box for future Profit Re-Entry zone & 1.5x TF grace checks
-   if(!is_reentry_sig)
-   {
-      g_rules[r].reentry_poi_valid        = has_poi;
-      g_rules[r].reentry_poi_top          = has_poi ? poi_top : 0.0;
-      g_rules[r].reentry_poi_bottom       = has_poi ? poi_bottom : 0.0;
-      g_rules[r].reentry_poi_entered_time = has_poi ? TimeCurrent() : 0;
-      g_rules[r].reentry_poi_exit_time    = 0;
-   }
-
-   // Register clean fresh W0 cycle
+   // Register active martingale cycle (at start_step from consecutive_losses)
    g_rules[r].cycle_active         = true;
-   g_rules[r].cycle_step           = 0;
-   g_rules[r].consecutive_losses   = 0;
-   g_rules[r].cycle_loss_money     = 0.0;
+   g_rules[r].cycle_step           = start_step;
    g_rules[r].wave_dir             = ptype;
    g_rules[r].wave_open_price      = actual_open;
    g_rules[r].wave_sl_price        = norm_sl;
@@ -7417,7 +7397,7 @@ void ExecuteInitialEntry(const int r, const bool is_buy, const string sig_name,
                       false, (norm_tp <= 0.0), actual_open, norm_tp, tp1_dist, sig_name,
                       eff_imb, eff_vol, eff_spd);
 
-   string rsum = FormatRiskSummary(g_rules[r].lot_mode, g_rules[r].lot_value, base_risk_m, exec_lot, 1.0);
+   string rsum = FormatRiskSummary(g_rules[r].lot_mode, g_rules[r].lot_value, eff_risk_m, exec_lot, mult_pow);
    string msg = StringFormat("[OPEN %s] %s #%I64u Rule #%d (ID=%d | %s) | Sig: %s | %s | Open: %.5f | SL: %.5f | TP: %s",
                              (is_buy ? "BUY" : "SELL"), sym, final_tkt, r + 1, g_rules[r].rule_id,
                              TimeframeToShortStr(g_rules[r].timeframe), sig_name, rsum, actual_open, norm_sl,
@@ -7455,90 +7435,7 @@ void CheckDirectionSignal(const int r, const bool is_buy, const double ask, cons
    double entry_p = is_buy ? ask : bid;
    ENUM_POSITION_TYPE ptype = is_buy ? POSITION_TYPE_BUY : POSITION_TYPE_SELL;
 
-   // --- PATH A: UNLIMITED PROFIT RE-ENTRY AFTER TP ---
-   // Tanpa batasan maksimal, tanpa Delay bar, tanpa Smart Re-Entry EMA/ADX/Ext/RunnerClr:
-   // - Di dalam zona POI (asal / aktif searah) ATAU dalam toleransi 1.5x TF Rule -> LANGSUNG tanpa Burst!
-   // - Di luar zona POI & lewat 1.5x TF (atau siklus BOS/CHoCH/News) -> Wajib Burst 2 (Volume + Speed, tanpa Imbalance)!
-   if(reentry_no_signal)
-   {
-      double chosen_sl = ComputeStopLossPrice(sym, tf, ptype, entry_p, entry_p, spread, digits,
-                                              g_rules[r].sl_mode, g_rules[r].sl_value,
-                                              g_rules[r].sl_target_buy, g_rules[r].sl_target_sell);
-      double sl_dist_check = MathAbs(entry_p - chosen_sl);
-      if(g_rules[r].min_sl_spread_mult > 0.0 && spread > 0.0 && sl_dist_check < (spread * g_rules[r].min_sl_spread_mult))
-      {
-         if(g_is_tester) g_tdiag.spread_blocks++;
-         return;
-      }
-      if(g_rules[r].max_spread_pips > 0.0)
-      {
-         double pip_sz = MathMax(0.00001, GetSmartPipSize(sym));
-         if((spread / pip_sz) > g_rules[r].max_spread_pips)
-         {
-            if(g_is_tester) g_tdiag.spread_blocks++;
-            return;
-         }
-      }
-
-      datetime now_t = TimeCurrent();
-      int poi_grace_sec = (int)(1.5 * tf_sec);
-      double ref_p = is_buy ? bid : ask;
-      bool in_init_poi = (g_rules[r].reentry_poi_valid &&
-                          ref_p >= g_rules[r].reentry_poi_bottom && ref_p <= g_rules[r].reentry_poi_top);
-      double act_top = 0.0, act_bot = 0.0;
-      bool in_any_poi = in_init_poi || IsPriceInActiveSMCPoiZone(sym, tf, 0, is_buy, ref_p, act_top, act_bot);
-
-      bool in_poi_or_grace = false;
-      if(in_any_poi)
-      {
-         g_rules[r].reentry_poi_entered_time = now_t;
-         g_rules[r].reentry_poi_exit_time    = 0;
-         if(!in_init_poi && act_top > act_bot)
-         {
-            g_rules[r].reentry_poi_valid  = true;
-            g_rules[r].reentry_poi_top    = act_top;
-            g_rules[r].reentry_poi_bottom = act_bot;
-         }
-         in_poi_or_grace = true;
-      }
-      else if(g_rules[r].reentry_poi_entered_time > 0)
-      {
-         if(g_rules[r].reentry_poi_exit_time == 0) g_rules[r].reentry_poi_exit_time = now_t;
-         if((now_t - g_rules[r].reentry_poi_exit_time) <= poi_grace_sec)
-            in_poi_or_grace = true;
-         else
-         {
-            g_rules[r].reentry_poi_entered_time = 0;
-            g_rules[r].reentry_poi_exit_time    = 0;
-         }
-      }
-
-      double snap_imb = 0.0, snap_vol = 0.0, snap_spd = 0.0;
-      string re_sig   = "RE-ENTRY(POI)";
-      if(!in_poi_or_grace)
-      {
-         // Outside POI & > 1.5x TF grace -> Burst 2 (Volume Spike + Tick Speed ONLY, NO Bid/Ask Imbalance!)
-         re_sig = "RE-ENTRY(BST2)";
-         if(g_rules[r].enable_tick_filter)
-         {
-            string diag = "";
-            if(!CheckRealtimeOrderflowBurst(sym, is_buy, g_rules[r].tick_window_sec,
-                                            g_rules[r].tick_imb_ratio, g_rules[r].tick_vol_mult,
-                                            g_rules[r].tick_speed_mult, g_rules[r].tick_min_burst,
-                                            TICK_FLOW_BURST2, diag, snap_imb, snap_vol, snap_spd))
-            {
-               if(g_is_tester) g_tdiag.tick_fail++;
-               return;
-            }
-            if(g_is_tester) g_tdiag.tick_pass++;
-         }
-      }
-
-      ExecuteInitialEntry(r, is_buy, re_sig, chosen_sl, ask, bid, spread, digits, snap_imb, snap_vol, snap_spd);
-      return;
-   }
-
-   // --- PATH B: NORMAL INITIAL ENTRY (SMC+POI & HIGH-IMPACT NEWS + SHARED CONFIRMATION + QUALITY SCORING) ---
+   // Delay Bar Timing Guard (applies to BOTH normal initial signals & v1-parity Profit Re-Entry!)
    int shift = 0;
    bool delay_ok = false;
    bool tf_close_pending_confirm = false;
@@ -7581,21 +7478,42 @@ void CheckDirectionSignal(const int r, const bool is_buy, const double ask, cons
    }
    if(!delay_ok) return;
 
-   bool is_combo_mode = (g_rules[r].signal_mode == SIGNAL_MODE_COMBO);
-   datetime now_gmt_sig = TimeGMT();
-   bool blk_smc  = IsSignalGroupSessionPaused(r, 0, now_gmt_sig);
-   bool blk_news = IsSignalGroupSessionPaused(r, 1, now_gmt_sig);
+   bool   trigger         = false;
+   string chosen_sig_name = "";
+   double chosen_sl       = 0.0;
 
-   bool en_smc  = !blk_smc  && (is_combo_mode ? g_rules[r].combo_sig_smc  : g_rules[r].sig_smc_poi);
-   bool en_news = !blk_news && (is_combo_mode ? g_rules[r].combo_sig_news : g_rules[r].sig_news);
+   if(reentry_no_signal)
+   {
+      // v1-Parity Profit Re-Entry: follows Smart Re-Entry Guard, Anti-Chop, Delay bar, Spread Safety & Rule Tick Flow
+      trigger         = true;
+      chosen_sig_name = "RE-ENTRY(WIN)";
+      chosen_sl       = ComputeStopLossPrice(sym, tf, ptype, entry_p, entry_p, spread, digits,
+                                             g_rules[r].sl_mode, g_rules[r].sl_value,
+                                             g_rules[r].sl_target_buy, g_rules[r].sl_target_sell);
+   }
+   else
+   {
+      bool is_combo_mode = (g_rules[r].signal_mode == SIGNAL_MODE_COMBO);
+      datetime now_gmt_sig = TimeGMT();
+      bool blk_smc  = IsSignalGroupSessionPaused(r, 0, now_gmt_sig);
+      bool blk_news = IsSignalGroupSessionPaused(r, 1, now_gmt_sig);
 
-   SSigCandidate best;
-   bool blocked_min_sl = false, combo_ha_fail = false;
-   bool trigger = EvaluateBestSignalCandidate(r, is_buy, shift, entry_p, spread, digits,
-                                              en_smc, en_news, is_combo_mode,
-                                              best, blocked_min_sl, combo_ha_fail);
-   if(blocked_min_sl && g_is_tester) g_tdiag.spread_blocks++;
-   if(combo_ha_fail  && g_is_tester) g_tdiag.combo_ha_fails++;
+      bool en_smc  = !blk_smc  && (is_combo_mode ? g_rules[r].combo_sig_smc  : g_rules[r].sig_smc_poi);
+      bool en_news = !blk_news && (is_combo_mode ? g_rules[r].combo_sig_news : g_rules[r].sig_news);
+
+      SSigCandidate best;
+      bool blocked_min_sl = false, combo_ha_fail = false;
+      trigger = EvaluateBestSignalCandidate(r, is_buy, shift, entry_p, spread, digits,
+                                            en_smc, en_news, is_combo_mode,
+                                            best, blocked_min_sl, combo_ha_fail);
+      if(blocked_min_sl && g_is_tester) g_tdiag.spread_blocks++;
+      if(combo_ha_fail  && g_is_tester) g_tdiag.combo_ha_fails++;
+      if(trigger)
+      {
+         chosen_sig_name = best.sig_name;
+         chosen_sl       = best.sl_price;
+      }
+   }
 
    if(!trigger)
    {
@@ -7609,8 +7527,8 @@ void CheckDirectionSignal(const int r, const bool is_buy, const double ask, cons
 
    if(g_is_tester) g_tdiag.trigger_hits++;
 
-   // Spread Safety Guard
-   double sl_dist_check = MathAbs(entry_p - best.sl_price);
+   // Spread Safety Guard (applies to both normal initial signals & Re-Entry)
+   double sl_dist_check = MathAbs(entry_p - chosen_sl);
    if(g_rules[r].min_sl_spread_mult > 0.0 && spread > 0.0 && sl_dist_check < (spread * g_rules[r].min_sl_spread_mult))
    {
       if(g_is_tester) g_tdiag.spread_blocks++;
@@ -7626,7 +7544,7 @@ void CheckDirectionSignal(const int r, const bool is_buy, const double ask, cons
       }
    }
 
-   // Realtime Orderflow Tick Filter (Default: TICK_FLOW_BURST2 = Vol + Spd without Imbalance!)
+   // Realtime Orderflow Tick Filter (applies Rule's Tick Flow Mode to both normal initial signals & Re-Entry)
    double snap_imb = 0.0, snap_vol = 0.0, snap_spd = 0.0;
    if(g_rules[r].enable_tick_filter)
    {
@@ -7645,8 +7563,8 @@ void CheckDirectionSignal(const int r, const bool is_buy, const double ask, cons
    if(is_buy) { g_rules[r].last_bull_bar = cur_bar_time; g_rules[r].bull_last_checked_bar = cur_bar_time; }
    else       { g_rules[r].last_bear_bar = cur_bar_time; g_rules[r].bear_last_checked_bar = cur_bar_time; }
 
-   ExecuteInitialEntry(r, is_buy, best.sig_name, best.sl_price, ask, bid, spread, digits,
-                       snap_imb, snap_vol, snap_spd, best.has_poi, best.poi_top, best.poi_bottom);
+   ExecuteInitialEntry(r, is_buy, chosen_sig_name, chosen_sl, ask, bid, spread, digits,
+                       snap_imb, snap_vol, snap_spd);
 }
 
 //+------------------------------------------------------------------+
@@ -7658,8 +7576,8 @@ void PrintTesterDiagnostics()
    string mode_s = (InpDefaultSigMode == SIGNAL_MODE_COMBO) ? "COMBO" : "ANY";
    string smc_m  = (InpSMCEngineMode == SMC_ENGINE_FULL) ? "FULL" : "INC";
    Print("================ [STOP-REVERSE EXPV2 TESTER DIAGNOSTICS] ================");
-   PrintFormat("Mode: %s | TF: %s | SMC_Engine: %s | QuietBlk: %I64d | AntiChopBlk: %I64d | EntriesOpened: %I64d",
-               mode_s, TimeframeToShortStr(InpTimeframe), smc_m, g_tdiag.quiet_hour_blocks, g_tdiag.anti_chop_blocks, g_tdiag.entries_opened);
+   PrintFormat("Mode: %s | TF: %s | SMC_Engine: %s | QuietBlk: %I64d | AntiChopBlk: %I64d | SmartReEntryRevert: %I64d | EntriesOpened: %I64d",
+               mode_s, TimeframeToShortStr(InpTimeframe), smc_m, g_tdiag.quiet_hour_blocks, g_tdiag.anti_chop_blocks, g_tdiag.smart_reentry_reverts, g_tdiag.entries_opened);
    PrintFormat("RawHits  -> SMC_POI: %I64d | SMC_BRK: %I64d | NEWS: %I64d | ComboHA_Fail: %I64d",
                g_tdiag.smc_poi_hits, g_tdiag.smc_brk_hits, g_tdiag.news_hits, g_tdiag.combo_ha_fails);
    PrintFormat("PostSig  -> Triggered: %I64d | SpreadBlk: %I64d | TickPass: %I64d | TickFail: %I64d (LowTicks: %I64d)",
@@ -7757,6 +7675,9 @@ int OnInit()
       g_rules[0].min_atr_ratio          = InpMinATRRatio;
       g_rules[0].mart_primary_rr        = InpMartPrimaryRRMult;
       g_rules[0].enable_profit_reentry  = InpEnableProfitReentry;
+      g_rules[0].reentry_use_trend      = InpReentryUseTrend;
+      g_rules[0].reentry_max_ext_atr    = InpReentryMaxExtATR;
+      g_rules[0].reentry_runner_clr     = InpReentryRunnerClr;
       g_rules[0].bull_price_filter      = InpDefaultBuyBound;
       g_rules[0].bear_price_filter      = InpDefaultSellBound;
       g_rules[0].max_orders             = InpMaxOrders;
@@ -7892,13 +7813,52 @@ void ScanAllRules()
       }
       g_rules[r].was_entry_blocked = false;
 
-      // Gate 4: Anti-Chop Regime Filter (HANYA untuk entri awal sinyal baru, TIDAK memblokir Re-Entry setelah TP!)
-      if(!reentry_mode && g_rules[r].use_anti_chop &&
+      // Gate 4: Anti-Chop Regime Filter (blocks NEW W0/Re-Entry ONLY if BOTH ADX < MinADX AND ATR(14) < MinRatio*ATR(50))
+      if(g_rules[r].use_anti_chop &&
          IsDeadChopRegime(sym, g_rules[r].timeframe, g_rules[r].min_adx, g_rules[r].min_atr_ratio))
       {
          if(g_is_tester) g_tdiag.anti_chop_blocks++;
          ResetRuleRealtimeState(r);
          continue;
+      }
+
+      // Gate 5: Smart Re-Entry Guard (v1 Parity: EMA20 alignment + ADX >= MinADX + Not Overextended + Runner Clearance)
+      if(reentry_mode && g_rules[r].reentry_use_trend)
+      {
+         double ema20 = GetEma20Value(sym, g_rules[r].timeframe, 0);
+         double atr14 = CalculateATR100(sym, g_rules[r].timeframe, InpATRPeriod);
+         double adx14 = GetAdxValue(sym, g_rules[r].timeframe, 0);
+         if(ema20 > 0.0 && atr14 > 0.0)
+         {
+            bool buy_win  = (g_rules[r].last_win_dir == POSITION_TYPE_BUY);
+            double ref_p  = buy_win ? bid : ask;
+            bool trend_ok = buy_win ? (ref_p > ema20) : (ref_p < ema20);
+            bool adx_ok   = (adx14 < 0.0 || adx14 >= g_rules[r].min_adx);
+            bool ext_ok   = (MathAbs(ref_p - ema20) <= (atr14 * g_rules[r].reentry_max_ext_atr));
+
+            if(!trend_ok || !adx_ok || !ext_ok)
+            {
+               g_rules[r].last_cycle_won = false;
+               reentry_mode = false;
+               if(g_is_tester) g_tdiag.smart_reentry_reverts++;
+               SyncRuleIdsAndSave();
+               PrintFormat("[SMART RE-ENTRY OFF] Rule #%d (ID=%d) %s trend/ext invalid (EMA=%.5f ADX=%.1f) -> reverted to Signal mode",
+                           r + 1, g_rules[r].rule_id, sym, ema20, adx14);
+            }
+            else if(open_all > 0 && open_primary == 0)
+            {
+               bool runner_clear = true;
+               for(int p = PositionsTotal() - 1; p >= 0; p--)
+               {
+                  if(!m_position.SelectByIndex(p)) continue;
+                  if(m_position.Symbol() != sym || m_position.Magic() != InpMagicNumber) continue;
+                  if(!PositionBelongsToRule(m_position.Ticket(), m_position.Comment(), g_rules[r].rule_id)) continue;
+                  double dist_r = buy_win ? (bid - m_position.PriceOpen()) : (m_position.PriceOpen() - ask);
+                  if(dist_r < atr14 * g_rules[r].reentry_runner_clr) { runner_clear = false; break; }
+               }
+               if(!runner_clear) continue;
+            }
+         }
       }
 
       // Price Bounds (with 1.5x TF grace matching Multirule)
