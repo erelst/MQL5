@@ -53,10 +53,8 @@ input double               InpSMCIdmAtrMult      = 0.50;         // Min Jarak ID
 input bool                 InpSMCIdmRequirePivot = false;        // Wajib Candle IDM Menonjol Kiri & Kanan
 input bool                 InpSMCIdmNoInsideBar  = false;        // Larang Inside Bar Sebagai Candle IDM
 
-input group "=== 3. INTERNAL SUB-STRUCTURE & LIVE POI ==="
-input bool                 InpShowInternalSMC    = true;         // Aktifkan Struktur Internal (iBOS/iCHoCH/iPOI)
-input int                  InpInternalLookback   = 250;          // Lookback Struktur Internal (Bar Terbaru)
-input int                  InpInternalPivotLen   = 3;            // Panjang Pivot Swing Internal (2-6 Bar)
+input group "=== 3. INTERNAL SUB-STRUCTURE (IDM-COUPLED PARITY EXPV2) ==="
+input bool                 InpShowInternalSMC    = true;         // Aktifkan Struktur Internal (Ext IDM -> iIDM -> iBOS/iCHoCH/iPOI)
 input int                  InpMaxInternalPOIs    = 14;           // Maks Kotak POI Internal Aktif di Layar
 
 input group "=== 4. VISUALISASI TITIK & STRUKTUR ==="
@@ -186,12 +184,18 @@ double            g_last_atr        = 0.0;
 int               g_last_active_cnt = 0;
 SSMCPoiZone       g_active_zones[64];
 
-// Internal State (Local Sub-Structure)
+// Internal State (IDM-Coupled Parity StopReverse_ExpV2)
 int               g_int_trend       = 0;
+bool              g_int_active      = false;
+bool              g_int_aligned     = false;
 double            g_int_bos         = 0.0;
 double            g_int_choch       = 0.0;
 datetime          g_int_bos_time    = 0;
 datetime          g_int_choch_time  = 0;
+bool              g_int_idm_valid   = false;
+bool              g_int_idm_taken   = false;
+double            g_int_idm_level   = 0.0;
+datetime          g_int_idm_src_t   = 0;
 int               g_int_active_cnt  = 0;
 SSMCPoiZone       g_int_zones[64];
 
@@ -729,8 +733,482 @@ void PushStructLine(SSMCStructLine &lines[], int &line_cnt, const datetime t1, c
    line_cnt++;
 }
 
+struct SSMCIntVisualState
+{
+   bool        active;
+   int         trend;
+   double      bos_target;
+   double      choch_target;
+   datetime    bos_time;
+   datetime    choch_time;
+   double      leg_high;
+   double      leg_low;
+   datetime    ext_time;
+   datetime    leg_start_time;
+   bool        idm_valid;
+   bool        idm_taken;
+   double      idm_level;
+   datetime    idm_confirm_time;
+   datetime    idm_src_time;
+   datetime    idm_sweep_time;
+   double      sweep_extreme;
+   bool        post_sweep_bounced;
+   int         last_event_dir;
+   SSMCPoiZone zones[64];
+   int         zone_cnt;
+};
+
+void ResetIntVisualState(SSMCIntVisualState &ist)
+{
+   ist.active             = false;
+   ist.trend              = 0;
+   ist.bos_target         = 0.0;
+   ist.choch_target       = 0.0;
+   ist.bos_time           = 0;
+   ist.choch_time         = 0;
+   ist.leg_high           = 0.0;
+   ist.leg_low            = 0.0;
+   ist.ext_time           = 0;
+   ist.leg_start_time     = 0;
+   ist.idm_valid          = false;
+   ist.idm_taken          = false;
+   ist.idm_level          = 0.0;
+   ist.idm_confirm_time   = 0;
+   ist.idm_src_time       = 0;
+   ist.idm_sweep_time     = 0;
+   ist.sweep_extreme      = 0.0;
+   ist.post_sweep_bounced = false;
+   ist.last_event_dir     = 0;
+   ist.zone_cnt           = 0;
+}
+
+bool StepIDMVisualPullbackUpdate(const MqlRates &rates[], const int i, const int leg_start_idx, int &ext_idx,
+                                 const int trend_dir, const double min_idm_dist, const bool req_pivot, const bool no_inside,
+                                 double &leg_high, double &leg_low, datetime &ext_time,
+                                 double &bos_target, datetime &bos_time,
+                                 bool &idm_valid, bool &idm_taken, double &idm_level,
+                                 datetime &idm_confirm_time, datetime &idm_src_time,
+                                 SSMCStructLine &slines[], int &sline_cnt, const string idm_label)
+{
+   bool is_bull = (trend_dir == 1);
+   double ext_cand = is_bull ? rates[i].high : rates[i].low;
+   bool new_ext = is_bull ? (ext_cand > leg_high) : (ext_cand < leg_low);
+   if(new_ext)
+   {
+      if(is_bull) leg_high = ext_cand;
+      else        leg_low  = ext_cand;
+      ext_idx  = i;
+      ext_time = rates[i].time;
+      if(!idm_taken)
+      {
+         double back_idm = 0.0;
+         datetime back_t = 0;
+         if(FindNearestValidIDMBackwards(rates, leg_start_idx, ext_idx, trend_dir, ext_cand, min_idm_dist, req_pivot, no_inside, back_idm, back_t))
+         {
+            idm_valid        = true;
+            idm_level        = back_idm;
+            idm_confirm_time = rates[i].time;
+            idm_src_time     = back_t;
+            bos_target       = ext_cand;
+            bos_time         = ext_time;
+         }
+         else
+         {
+            idm_valid        = false;
+            idm_level        = 0.0;
+            idm_confirm_time = 0;
+            idm_src_time     = 0;
+         }
+      }
+      return false;
+   }
+
+   if(idm_taken) return false;
+
+   double cur_ext = is_bull ? leg_high : leg_low;
+   bool swept = idm_valid && rates[i].time > idm_confirm_time &&
+                (is_bull ? (rates[i].low <= idm_level) : (rates[i].high >= idm_level));
+   if(swept)
+   {
+      idm_taken  = true;
+      bos_target = cur_ext;
+      bos_time   = ext_time;
+      PushStructLine(slines, sline_cnt, (idm_src_time > 0 ? idm_src_time : idm_confirm_time), rates[i].time,
+                     idm_level, is_bull, 3, idm_label);
+      return true;
+   }
+
+   int min_fwd_i = req_pivot ? (ext_idx + 3) : (ext_idx + 2);
+   if(i >= min_fwd_i)
+   {
+      int p_start = req_pivot ? (i - 1) : i;
+      for(int p = p_start; p >= ext_idx + 2; p--)
+      {
+         if(!IsValidIDMCandidate(rates, p, ext_idx, i, trend_dir, cur_ext, min_idm_dist, req_pivot, no_inside))
+            continue;
+         bool intact_f = true;
+         for(int k = p + 1; k <= i; k++)
+         {
+            if(is_bull  && rates[k].low  <= rates[p].low)  { intact_f = false; break; }
+            if(!is_bull && rates[k].high >= rates[p].high) { intact_f = false; break; }
+         }
+         if(!intact_f) continue;
+
+         double p_lvl = is_bull ? rates[p].low : rates[p].high;
+         bool should_update = (!idm_valid || idm_confirm_time <= ext_time) ||
+                              (req_pivot && (is_bull ? (p_lvl > idm_level) : (p_lvl < idm_level)));
+         if(should_update)
+         {
+            idm_valid        = true;
+            idm_level        = p_lvl;
+            idm_confirm_time = rates[i].time;
+            idm_src_time     = rates[p].time;
+            bos_target       = cur_ext;
+            bos_time         = ext_time;
+         }
+         break;
+      }
+   }
+
+   if(!idm_valid)
+   {
+      double back_idm = 0.0;
+      datetime back_t = 0;
+      if(FindNearestValidIDMBackwards(rates, leg_start_idx, ext_idx, trend_dir, cur_ext, min_idm_dist, req_pivot, no_inside, back_idm, back_t))
+      {
+         idm_valid        = true;
+         idm_level        = back_idm;
+         idm_confirm_time = rates[ext_idx].time;
+         idm_src_time     = back_t;
+         bos_target       = cur_ext;
+         bos_time         = ext_time;
+         if(rates[i].time > idm_confirm_time && (is_bull ? (rates[i].low <= idm_level) : (rates[i].high >= idm_level)))
+         {
+            idm_taken = true;
+            PushStructLine(slines, sline_cnt, (idm_src_time > 0 ? idm_src_time : idm_confirm_time), rates[i].time,
+                           idm_level, is_bull, 3, idm_label);
+            return true;
+         }
+      }
+   }
+   return false;
+}
+
+void InitIntVisualFromExternal(const MqlRates &rates[], const int ext_trend, const double ext_hi, const double ext_lo,
+                               const datetime ext_t, const int ext_idx, const int i,
+                               const double min_idm_dist, const bool req_pivot, const bool no_inside,
+                               SSMCIntVisualState &ist, SSMCStructLine &int_lines[], int &int_line_cnt)
+{
+   ResetIntVisualState(ist);
+   if(!InpShowInternalSMC || ext_trend == 0 || ext_idx < 0 || ext_idx > i) return;
+
+   ist.active         = true;
+   ist.trend          = -ext_trend; // Reversal dari External
+   ist.leg_start_time = ext_t;
+   ist.choch_time     = ext_t;
+
+   if(ist.trend == 1)
+   {
+      ist.leg_low      = ext_lo;
+      ist.choch_target = ext_lo;
+      double hi = rates[ext_idx].high;
+      int hi_idx = ext_idx;
+      for(int k = ext_idx; k <= i; k++)
+         if(rates[k].high > hi) { hi = rates[k].high; hi_idx = k; }
+      ist.leg_high   = hi;
+      ist.bos_target = hi;
+      ist.ext_time   = rates[hi_idx].time;
+      ist.bos_time   = rates[hi_idx].time;
+
+      double back_iidm = 0.0;
+      datetime back_t = 0;
+      if(FindNearestValidIDMBackwards(rates, ext_idx, hi_idx, 1, ist.leg_high, min_idm_dist, req_pivot, no_inside, back_iidm, back_t))
+      {
+         ist.idm_valid        = true;
+         ist.idm_level        = back_iidm;
+         ist.idm_confirm_time = rates[hi_idx].time;
+         ist.idm_src_time     = back_t;
+         if(i > hi_idx && rates[i].low <= ist.idm_level)
+         {
+            ist.idm_taken      = true;
+            ist.idm_sweep_time = rates[i].time;
+            ist.sweep_extreme  = rates[i].low;
+            PushStructLine(int_lines, int_line_cnt, (back_t > 0 ? back_t : ist.idm_confirm_time), rates[i].time,
+                           ist.idm_level, true, 3, "iIDM x");
+         }
+      }
+   }
+   else
+   {
+      ist.leg_high     = ext_hi;
+      ist.choch_target = ext_hi;
+      double lo = rates[ext_idx].low;
+      int lo_idx = ext_idx;
+      for(int k = ext_idx; k <= i; k++)
+         if(rates[k].low < lo) { lo = rates[k].low; lo_idx = k; }
+      ist.leg_low    = lo;
+      ist.bos_target = lo;
+      ist.ext_time   = rates[lo_idx].time;
+      ist.bos_time   = rates[lo_idx].time;
+
+      double back_iidm = 0.0;
+      datetime back_t = 0;
+      if(FindNearestValidIDMBackwards(rates, ext_idx, lo_idx, -1, ist.leg_low, min_idm_dist, req_pivot, no_inside, back_iidm, back_t))
+      {
+         ist.idm_valid        = true;
+         ist.idm_level        = back_iidm;
+         ist.idm_confirm_time = rates[lo_idx].time;
+         ist.idm_src_time     = back_t;
+         if(i > lo_idx && rates[i].high >= ist.idm_level)
+         {
+            ist.idm_taken      = true;
+            ist.idm_sweep_time = rates[i].time;
+            ist.sweep_extreme  = rates[i].high;
+            PushStructLine(int_lines, int_line_cnt, (back_t > 0 ? back_t : ist.idm_confirm_time), rates[i].time,
+                           ist.idm_level, false, 3, "iIDM x");
+         }
+      }
+   }
+}
+
+void StepIntVisualBar(const MqlRates &rates[], const int i, const double atr_val, const double min_idm_dist,
+                      const bool req_pivot, const bool no_inside, SSMCIntVisualState &ist,
+                      SSMCPoiZone &int_broken[], int &int_broken_cnt, const int cap_broken,
+                      SSMCSwingMark &int_swings[], int &int_swing_cnt,
+                      SSMCStructLine &int_lines[], int &int_line_cnt)
+{
+   if(!InpShowInternalSMC || !ist.active || ist.trend == 0) return;
+
+   double h = rates[i].high, l = rates[i].low, c = rates[i].close;
+   int int_ext_idx   = MathMax(0, i - 1);
+   int int_start_idx = 0;
+   bool found_start  = false;
+   for(int b = i; b >= 0; b--)
+   {
+      if(rates[b].time == ist.ext_time)       int_ext_idx = b;
+      if(rates[b].time == ist.leg_start_time) { int_start_idx = b; found_start = true; break; }
+   }
+   if(!found_start) int_start_idx = MathMax(0, int_ext_idx - 2);
+
+   bool iidm_just_taken = StepIDMVisualPullbackUpdate(rates, i, int_start_idx, int_ext_idx, ist.trend,
+                                                      min_idm_dist, req_pivot, no_inside,
+                                                      ist.leg_high, ist.leg_low, ist.ext_time,
+                                                      ist.bos_target, ist.bos_time,
+                                                      ist.idm_valid, ist.idm_taken, ist.idm_level,
+                                                      ist.idm_confirm_time, ist.idm_src_time,
+                                                      int_lines, int_line_cnt, "iIDM x");
+   if(iidm_just_taken)
+   {
+      ist.idm_sweep_time     = rates[i].time;
+      ist.sweep_extreme      = (ist.trend == 1) ? l : h;
+      ist.post_sweep_bounced = false;
+   }
+   else if(ist.idm_taken)
+   {
+      if(ist.trend == 1)
+      {
+         if(!ist.post_sweep_bounced)
+         {
+            if(l < ist.sweep_extreme || ist.sweep_extreme <= 0.0) ist.sweep_extreme = l;
+            if(rates[i].time > ist.idm_sweep_time && c > rates[i].open && h > rates[i - 1].high)
+            {
+               ist.post_sweep_bounced = true;
+               if(ist.sweep_extreme > ist.choch_target)
+               {
+                  ist.choch_target = ist.sweep_extreme;
+                  ist.choch_time   = ist.idm_sweep_time;
+               }
+            }
+         }
+      }
+      else
+      {
+         if(!ist.post_sweep_bounced)
+         {
+            if(h > ist.sweep_extreme) ist.sweep_extreme = h;
+            if(rates[i].time > ist.idm_sweep_time && c < rates[i].open && l < rates[i - 1].low)
+            {
+               ist.post_sweep_bounced = true;
+               if(ist.choch_target <= 0.0 || ist.sweep_extreme < ist.choch_target)
+               {
+                  ist.choch_target = ist.sweep_extreme;
+                  ist.choch_time   = ist.idm_sweep_time;
+               }
+            }
+         }
+      }
+   }
+
+   if(ist.trend == 1)
+   {
+      if(c < ist.choch_target)
+      {
+         PushStructLine(int_lines, int_line_cnt, (ist.choch_time > 0 ? ist.choch_time : ist.leg_start_time), rates[i].time,
+                        ist.choch_target, false, 2, "iCHoCH");
+         PushSwingMark(int_swings, int_swing_cnt, ist.ext_time, ist.leg_high, true, "iHH");
+         for(int z = 0; z < ist.zone_cnt; z++)
+            if(!ist.zones[z].is_mitigated)
+               RecordBrokenPoi(ist.zones[z], rates[i].time, 2, int_broken, int_broken_cnt, cap_broken);
+
+         ist.zone_cnt = 0;
+         MapSMCLegPOIs(rates, int_ext_idx, i, false, atr_val, ist.zones, ist.zone_cnt);
+         ist.trend              = -1;
+         ist.choch_target       = ist.leg_high;
+         ist.choch_time         = ist.ext_time;
+         ist.bos_target         = l;
+         ist.bos_time           = rates[i].time;
+         ist.leg_high           = ist.choch_target;
+         ist.leg_low            = l;
+         ist.leg_start_time     = ist.ext_time;
+         ist.ext_time           = rates[i].time;
+         ist.idm_valid          = false;
+         ist.idm_taken          = false;
+         ist.idm_level          = 0.0;
+         ist.idm_confirm_time   = 0;
+         ist.idm_src_time       = 0;
+         ist.idm_sweep_time     = 0;
+         ist.sweep_extreme      = 0.0;
+         ist.post_sweep_bounced = false;
+         ist.last_event_dir     = -1;
+         return;
+      }
+
+      if(ist.idm_taken)
+      {
+         if(c > ist.bos_target)
+         {
+            double new_hl = rates[int_start_idx].low;
+            int new_hl_idx = int_start_idx;
+            for(int k = int_start_idx; k <= i; k++)
+               if(rates[k].low < new_hl) { new_hl = rates[k].low; new_hl_idx = k; }
+
+            PushStructLine(int_lines, int_line_cnt, (ist.bos_time > 0 ? ist.bos_time : ist.ext_time), rates[i].time,
+                           ist.bos_target, true, 1, "iBOS");
+            PushSwingMark(int_swings, int_swing_cnt, (ist.bos_time > 0 ? ist.bos_time : ist.ext_time), ist.bos_target, true, "iHH");
+            PushSwingMark(int_swings, int_swing_cnt, rates[new_hl_idx].time, new_hl, false, "iHL");
+
+            MapSMCLegPOIs(rates, new_hl_idx, i, true, atr_val, ist.zones, ist.zone_cnt);
+            ist.choch_target       = new_hl;
+            ist.choch_time         = rates[new_hl_idx].time;
+            ist.leg_low            = new_hl;
+            ist.leg_high           = h;
+            ist.bos_target         = h;
+            ist.bos_time           = rates[i].time;
+            ist.leg_start_time     = rates[new_hl_idx].time;
+            ist.ext_time           = rates[i].time;
+            ist.idm_valid          = false;
+            ist.idm_taken          = false;
+            ist.idm_level          = 0.0;
+            ist.idm_confirm_time   = 0;
+            ist.idm_src_time       = 0;
+            ist.idm_sweep_time     = 0;
+            ist.sweep_extreme      = 0.0;
+            ist.post_sweep_bounced = false;
+            double back_idm = 0.0;
+            datetime back_t = 0;
+            if(FindNearestValidIDMBackwards(rates, new_hl_idx, i, 1, ist.leg_high, min_idm_dist, req_pivot, no_inside, back_idm, back_t))
+            {
+               ist.idm_valid        = true;
+               ist.idm_level        = back_idm;
+               ist.idm_confirm_time = rates[i].time;
+               ist.idm_src_time     = back_t;
+            }
+            return;
+         }
+         else if(h > ist.bos_target)
+         {
+            ist.bos_target = h;
+            ist.bos_time   = rates[i].time;
+         }
+      }
+   }
+   else
+   {
+      if(c > ist.choch_target)
+      {
+         PushStructLine(int_lines, int_line_cnt, (ist.choch_time > 0 ? ist.choch_time : ist.leg_start_time), rates[i].time,
+                        ist.choch_target, true, 2, "iCHoCH");
+         PushSwingMark(int_swings, int_swing_cnt, ist.ext_time, ist.leg_low, false, "iLL");
+         for(int z = 0; z < ist.zone_cnt; z++)
+            if(!ist.zones[z].is_mitigated)
+               RecordBrokenPoi(ist.zones[z], rates[i].time, 2, int_broken, int_broken_cnt, cap_broken);
+
+         ist.zone_cnt = 0;
+         MapSMCLegPOIs(rates, int_ext_idx, i, true, atr_val, ist.zones, ist.zone_cnt);
+         ist.trend              = 1;
+         ist.choch_target       = ist.leg_low;
+         ist.choch_time         = ist.ext_time;
+         ist.bos_target         = h;
+         ist.bos_time           = rates[i].time;
+         ist.leg_low            = ist.choch_target;
+         ist.leg_high           = h;
+         ist.leg_start_time     = ist.ext_time;
+         ist.ext_time           = rates[i].time;
+         ist.idm_valid          = false;
+         ist.idm_taken          = false;
+         ist.idm_level          = 0.0;
+         ist.idm_confirm_time   = 0;
+         ist.idm_src_time       = 0;
+         ist.idm_sweep_time     = 0;
+         ist.sweep_extreme      = 0.0;
+         ist.post_sweep_bounced = false;
+         ist.last_event_dir     = 1;
+         return;
+      }
+
+      if(ist.idm_taken)
+      {
+         if(c < ist.bos_target)
+         {
+            double new_lh = rates[int_start_idx].high;
+            int new_lh_idx = int_start_idx;
+            for(int k = int_start_idx; k <= i; k++)
+               if(rates[k].high > new_lh) { new_lh = rates[k].high; new_lh_idx = k; }
+
+            PushStructLine(int_lines, int_line_cnt, (ist.bos_time > 0 ? ist.bos_time : ist.ext_time), rates[i].time,
+                           ist.bos_target, false, 1, "iBOS");
+            PushSwingMark(int_swings, int_swing_cnt, (ist.bos_time > 0 ? ist.bos_time : ist.ext_time), ist.bos_target, false, "iLL");
+            PushSwingMark(int_swings, int_swing_cnt, rates[new_lh_idx].time, new_lh, true, "iLH");
+
+            MapSMCLegPOIs(rates, new_lh_idx, i, false, atr_val, ist.zones, ist.zone_cnt);
+            ist.choch_target       = new_lh;
+            ist.choch_time         = rates[new_lh_idx].time;
+            ist.leg_high           = new_lh;
+            ist.leg_low            = l;
+            ist.bos_target         = l;
+            ist.bos_time           = rates[i].time;
+            ist.leg_start_time     = rates[new_lh_idx].time;
+            ist.ext_time           = rates[i].time;
+            ist.idm_valid          = false;
+            ist.idm_taken          = false;
+            ist.idm_level          = 0.0;
+            ist.idm_confirm_time   = 0;
+            ist.idm_src_time       = 0;
+            ist.idm_sweep_time     = 0;
+            ist.sweep_extreme      = 0.0;
+            ist.post_sweep_bounced = false;
+            double back_idm = 0.0;
+            datetime back_t = 0;
+            if(FindNearestValidIDMBackwards(rates, new_lh_idx, i, -1, ist.leg_low, min_idm_dist, req_pivot, no_inside, back_idm, back_t))
+            {
+               ist.idm_valid        = true;
+               ist.idm_level        = back_idm;
+               ist.idm_confirm_time = rates[i].time;
+               ist.idm_src_time     = back_t;
+            }
+            return;
+         }
+         else if(l < ist.bos_target)
+         {
+            ist.bos_target = l;
+            ist.bos_time   = rates[i].time;
+         }
+      }
+   }
+}
+
 //+------------------------------------------------------------------+
-//| Layer 1: External SMC Step (100% Parity StopReverse_ExpV2.mq5)   |
+//| Layer 1 + Layer 2 Step (100% Parity StopReverse_ExpV2.mq5)       |
 //+------------------------------------------------------------------+
 void StepSMCStructureBarVisual(const MqlRates &rates[], const int i, const int atr_p, const double idm_mult,
                                 const bool req_pivot, const bool no_inside,
@@ -743,7 +1221,11 @@ void StepSMCStructureBarVisual(const MqlRates &rates[], const int i, const int a
                                 SSMCPoiZone &broken_zones[], int &broken_cnt, const int cap_broken,
                                 SSMCSwingMark &swings[], int &swing_cnt,
                                 SSMCStructLine &slines[], int &sline_cnt,
-                                int &out_bar_event)
+                                int &out_bar_event,
+                                SSMCIntVisualState &ist,
+                                SSMCPoiZone &int_broken[], int &int_broken_cnt,
+                                SSMCSwingMark &int_swings[], int &int_swing_cnt,
+                                SSMCStructLine &int_lines[], int &int_line_cnt)
 {
    out_bar_event = 0;
    double tr = MathMax(rates[i].high - rates[i].low,
@@ -753,7 +1235,7 @@ void StepSMCStructureBarVisual(const MqlRates &rates[], const int i, const int a
    double h = rates[i].high, l = rates[i].low, c = rates[i].close;
    double min_idm_dist = (idm_mult > 0.0) ? (atr_val * idm_mult) : 0.0;
 
-   // Body-Close Invalidation per zona
+   // Body-Close Invalidation per zona (External & Internal)
    for(int z = 0; z < zone_cnt; z++)
    {
       if(zones[z].is_mitigated) continue;
@@ -761,6 +1243,15 @@ void StepSMCStructureBarVisual(const MqlRates &rates[], const int i, const int a
       {
          zones[z].is_mitigated = true;
          RecordBrokenPoi(zones[z], rates[i].time, 1, broken_zones, broken_cnt, cap_broken);
+      }
+   }
+   for(int z = 0; z < ist.zone_cnt; z++)
+   {
+      if(ist.zones[z].is_mitigated) continue;
+      if((ist.zones[z].is_bull && c < ist.zones[z].bottom) || (!ist.zones[z].is_bull && c > ist.zones[z].top))
+      {
+         ist.zones[z].is_mitigated = true;
+         RecordBrokenPoi(ist.zones[z], rates[i].time, 1, int_broken, int_broken_cnt, cap_broken);
       }
    }
 
@@ -774,96 +1265,16 @@ void StepSMCStructureBarVisual(const MqlRates &rates[], const int i, const int a
    }
    if(!found_leg_start) leg_start_idx = 0;
 
+   bool ext_idm_just_taken = StepIDMVisualPullbackUpdate(rates, i, leg_start_idx, ext_idx, trend,
+                                                         min_idm_dist, req_pivot, no_inside,
+                                                         leg_high, leg_low, ext_time,
+                                                         bos_target, bos_time,
+                                                         idm_valid, idm_taken, idm_level,
+                                                         idm_confirm_time, idm_src_time,
+                                                         slines, sline_cnt, "IDM x");
+
    if(trend == 1)
    {
-      if(h > leg_high)
-      {
-         leg_high = h;
-         ext_idx  = i;
-         ext_time = rates[i].time;
-         if(!idm_taken)
-         {
-            double back_idm = 0.0;
-            datetime back_t = 0;
-            if(FindNearestValidIDMBackwards(rates, leg_start_idx, ext_idx, 1, leg_high, min_idm_dist, req_pivot, no_inside, back_idm, back_t))
-            {
-               idm_valid        = true;
-               idm_level        = back_idm;
-               idm_confirm_time = rates[i].time;
-               idm_src_time     = back_t;
-               bos_target       = leg_high;
-               bos_time         = ext_time;
-            }
-            else
-            {
-               idm_valid        = false;
-               idm_level        = 0.0;
-               idm_confirm_time = 0;
-               idm_src_time     = 0;
-            }
-         }
-      }
-      else if(!idm_taken)
-      {
-         if(idm_valid && rates[i].time > idm_confirm_time && l <= idm_level)
-         {
-            idm_taken  = true;
-            bos_target = leg_high;
-            bos_time   = ext_time;
-            PushStructLine(slines, sline_cnt, (idm_src_time > 0 ? idm_src_time : idm_confirm_time), rates[i].time,
-                           idm_level, true, 3, "IDM x");
-         }
-
-         int min_fwd_i = req_pivot ? (ext_idx + 3) : (ext_idx + 2);
-         if(!idm_taken && i >= min_fwd_i)
-         {
-            int p_start = req_pivot ? (i - 1) : i;
-            for(int p = p_start; p >= ext_idx + 2; p--)
-            {
-               if(!IsValidIDMCandidate(rates, p, ext_idx, i, 1, leg_high, min_idm_dist, req_pivot, no_inside))
-                  continue;
-               bool intact_f = true;
-               for(int k = p + 1; k <= i; k++)
-                  if(rates[k].low <= rates[p].low) { intact_f = false; break; }
-               if(!intact_f) continue;
-
-               bool should_update = (!idm_valid || idm_confirm_time <= ext_time) ||
-                                    (req_pivot && rates[p].low > idm_level);
-               if(should_update)
-               {
-                  idm_valid        = true;
-                  idm_level        = rates[p].low;
-                  idm_confirm_time = rates[i].time;
-                  idm_src_time     = rates[p].time;
-                  bos_target       = leg_high;
-                  bos_time         = ext_time;
-               }
-               break;
-            }
-         }
-
-         if(!idm_taken && !idm_valid)
-         {
-            double back_idm = 0.0;
-            datetime back_t = 0;
-            if(FindNearestValidIDMBackwards(rates, leg_start_idx, ext_idx, 1, leg_high, min_idm_dist, req_pivot, no_inside, back_idm, back_t))
-            {
-               idm_valid        = true;
-               idm_level        = back_idm;
-               idm_confirm_time = rates[ext_idx].time;
-               idm_src_time     = back_t;
-               bos_target       = leg_high;
-               bos_time         = ext_time;
-               if(rates[i].time > idm_confirm_time && l <= idm_level)
-               {
-                  idm_taken = true;
-                  PushStructLine(slines, sline_cnt, (idm_src_time > 0 ? idm_src_time : idm_confirm_time), rates[i].time,
-                                 idm_level, true, 3, "IDM x");
-               }
-            }
-         }
-      }
-
       if(c < choch_target)
       {
          out_bar_event = -2;
@@ -891,6 +1302,7 @@ void StepSMCStructureBarVisual(const MqlRates &rates[], const int i, const int a
          idm_level        = 0.0;
          idm_confirm_time = 0;
          idm_src_time     = 0;
+         ResetIntVisualState(ist);
          return;
       }
       else if(l < choch_target)
@@ -929,6 +1341,7 @@ void StepSMCStructureBarVisual(const MqlRates &rates[], const int i, const int a
             idm_level        = 0.0;
             idm_confirm_time = 0;
             idm_src_time     = 0;
+            ResetIntVisualState(ist);
             double back_idm = 0.0;
             datetime back_t = 0;
             if(FindNearestValidIDMBackwards(rates, new_hl_idx, i, 1, leg_high, min_idm_dist, req_pivot, no_inside, back_idm, back_t))
@@ -948,96 +1361,8 @@ void StepSMCStructureBarVisual(const MqlRates &rates[], const int i, const int a
          }
       }
    }
-   else // trend == -1
+   else
    {
-      if(l < leg_low)
-      {
-         leg_low  = l;
-         ext_idx  = i;
-         ext_time = rates[i].time;
-         if(!idm_taken)
-         {
-            double back_idm = 0.0;
-            datetime back_t = 0;
-            if(FindNearestValidIDMBackwards(rates, leg_start_idx, ext_idx, -1, leg_low, min_idm_dist, req_pivot, no_inside, back_idm, back_t))
-            {
-               idm_valid        = true;
-               idm_level        = back_idm;
-               idm_confirm_time = rates[i].time;
-               idm_src_time     = back_t;
-               bos_target       = leg_low;
-               bos_time         = ext_time;
-            }
-            else
-            {
-               idm_valid        = false;
-               idm_level        = 0.0;
-               idm_confirm_time = 0;
-               idm_src_time     = 0;
-            }
-         }
-      }
-      else if(!idm_taken)
-      {
-         if(idm_valid && rates[i].time > idm_confirm_time && h >= idm_level)
-         {
-            idm_taken  = true;
-            bos_target = leg_low;
-            bos_time   = ext_time;
-            PushStructLine(slines, sline_cnt, (idm_src_time > 0 ? idm_src_time : idm_confirm_time), rates[i].time,
-                           idm_level, false, 3, "IDM x");
-         }
-
-         int min_fwd_i = req_pivot ? (ext_idx + 3) : (ext_idx + 2);
-         if(!idm_taken && i >= min_fwd_i)
-         {
-            int p_start = req_pivot ? (i - 1) : i;
-            for(int p = p_start; p >= ext_idx + 2; p--)
-            {
-               if(!IsValidIDMCandidate(rates, p, ext_idx, i, -1, leg_low, min_idm_dist, req_pivot, no_inside))
-                  continue;
-               bool intact_f = true;
-               for(int k = p + 1; k <= i; k++)
-                  if(rates[k].high >= rates[p].high) { intact_f = false; break; }
-               if(!intact_f) continue;
-
-               bool should_update = (!idm_valid || idm_confirm_time <= ext_time) ||
-                                    (req_pivot && rates[p].high < idm_level);
-               if(should_update)
-               {
-                  idm_valid        = true;
-                  idm_level        = rates[p].high;
-                  idm_confirm_time = rates[i].time;
-                  idm_src_time     = rates[p].time;
-                  bos_target       = leg_low;
-                  bos_time         = ext_time;
-               }
-               break;
-            }
-         }
-
-         if(!idm_taken && !idm_valid)
-         {
-            double back_idm = 0.0;
-            datetime back_t = 0;
-            if(FindNearestValidIDMBackwards(rates, leg_start_idx, ext_idx, -1, leg_low, min_idm_dist, req_pivot, no_inside, back_idm, back_t))
-            {
-               idm_valid        = true;
-               idm_level        = back_idm;
-               idm_confirm_time = rates[ext_idx].time;
-               idm_src_time     = back_t;
-               bos_target       = leg_low;
-               bos_time         = ext_time;
-               if(rates[i].time > idm_confirm_time && h >= idm_level)
-               {
-                  idm_taken = true;
-                  PushStructLine(slines, sline_cnt, (idm_src_time > 0 ? idm_src_time : idm_confirm_time), rates[i].time,
-                                 idm_level, false, 3, "IDM x");
-               }
-            }
-         }
-      }
-
       if(c > choch_target)
       {
          out_bar_event = 2;
@@ -1065,6 +1390,7 @@ void StepSMCStructureBarVisual(const MqlRates &rates[], const int i, const int a
          idm_level        = 0.0;
          idm_confirm_time = 0;
          idm_src_time     = 0;
+         ResetIntVisualState(ist);
          return;
       }
       else if(h > choch_target)
@@ -1103,6 +1429,7 @@ void StepSMCStructureBarVisual(const MqlRates &rates[], const int i, const int a
             idm_level        = 0.0;
             idm_confirm_time = 0;
             idm_src_time     = 0;
+            ResetIntVisualState(ist);
             double back_idm = 0.0;
             datetime back_t = 0;
             if(FindNearestValidIDMBackwards(rates, new_lh_idx, i, -1, leg_low, min_idm_dist, req_pivot, no_inside, back_idm, back_t))
@@ -1122,211 +1449,13 @@ void StepSMCStructureBarVisual(const MqlRates &rates[], const int i, const int a
          }
       }
    }
-}
 
-//+------------------------------------------------------------------+
-//| Layer 2: Internal Sub-Structure & Live-Leg POI (Lokal Layar)     |
-//+------------------------------------------------------------------+
-void ComputeInternalSMC(const datetime &time[], const double &open[], const double &high[],
-                        const double &low[], const double &close[], const int rates_total, const int atr_p,
-                        SSMCSwingMark &int_swings[], int &int_swing_cnt,
-                        SSMCStructLine &int_lines[], int &int_line_cnt,
-                        SSMCPoiZone &int_broken[], int &int_broken_cnt, const int cap_broken)
-{
-   g_int_trend      = 0;
-   g_int_bos        = 0.0;
-   g_int_choch      = 0.0;
-   g_int_bos_time   = 0;
-   g_int_choch_time = 0;
-   g_int_active_cnt = 0;
-   int_swing_cnt    = 0;
-   int_line_cnt     = 0;
-   int_broken_cnt   = 0;
-   if(!InpShowInternalSMC || rates_total < 30) return;
-
-   int lookback = MathMin(rates_total, MathMax(60, InpInternalLookback));
-   int st       = rates_total - lookback;
-   int n        = lookback;
-   int end_i    = n - 2; // Bar tertutup (non-repaint)
-   int L        = MathMin(6, MathMax(2, InpInternalPivotLen));
-   if(end_i <= L * 2 + 2) return;
-
-   MqlRates irates[];
-   ArrayResize(irates, n);
-   for(int b = 0; b < n; b++)
-   {
-      int s = st + b;
-      irates[b].time  = time[s];
-      irates[b].open  = open[s];
-      irates[b].high  = high[s];
-      irates[b].low   = low[s];
-      irates[b].close = close[s];
-   }
-
-   double atr_val = 0.0;
-   int atr_init = MathMin(end_i, MathMax(5, atr_p));
-   for(int a = 1; a <= atr_init; a++)
-      atr_val += MathMax(irates[a].high - irates[a].low,
-                 MathMax(MathAbs(irates[a].high - irates[a - 1].close), MathAbs(irates[a].low - irates[a - 1].close)));
-   atr_val /= (double)MathMax(1, atr_init);
-
-   double   last_sh = 0.0, prev_sh = 0.0, last_sl = 0.0, prev_sl = 0.0;
-   datetime last_sh_t = 0, last_sl_t = 0;
-   int      last_sh_idx = -1, last_sl_idx = -1;
-   bool     sh_broken = false, sl_broken = false;
-   int      trend = 0;
-   int      last_leg_start = MathMax(2, L);
-
-   SSMCPoiZone zones[64];
-   int zone_cnt = 0;
-
-   for(int i = L * 2; i <= end_i; i++)
-   {
-      double tr = MathMax(irates[i].high - irates[i].low,
-                  MathMax(MathAbs(irates[i].high - irates[i - 1].close), MathAbs(irates[i].low - irates[i - 1].close)));
-      atr_val = ((atr_val * (atr_p - 1)) + tr) / (double)atr_p;
-
-      double c = irates[i].close;
-      for(int z = 0; z < zone_cnt; z++)
-      {
-         if(zones[z].is_mitigated) continue;
-         if((zones[z].is_bull && c < zones[z].bottom) || (!zones[z].is_bull && c > zones[z].top))
-         {
-            zones[z].is_mitigated = true;
-            RecordBrokenPoi(zones[z], irates[i].time, 1, int_broken, int_broken_cnt, cap_broken);
-         }
-      }
-
-      // Konfirmasi pivot pada bar piv = i - L
-      int piv = i - L;
-      bool is_hi = true, is_lo = true, strict_hi = false, strict_lo = false;
-      for(int k = piv - L; k <= piv + L; k++)
-      {
-         if(k == piv) continue;
-         if(irates[k].high > irates[piv].high) is_hi = false;
-         if(irates[k].high < irates[piv].high) strict_hi = true;
-         if(irates[k].low  < irates[piv].low)  is_lo = false;
-         if(irates[k].low  > irates[piv].low)  strict_lo = true;
-      }
-
-      if(is_hi && strict_hi)
-      {
-         prev_sh     = last_sh;
-         last_sh     = irates[piv].high;
-         last_sh_t   = irates[piv].time;
-         last_sh_idx = piv;
-         sh_broken   = false;
-         string swl  = (prev_sh <= 0.0 || last_sh >= prev_sh) ? "iHH" : "iLH";
-         PushSwingMark(int_swings, int_swing_cnt, last_sh_t, last_sh, true, swl);
-      }
-      if(is_lo && strict_lo)
-      {
-         prev_sl     = last_sl;
-         last_sl     = irates[piv].low;
-         last_sl_t   = irates[piv].time;
-         last_sl_idx = piv;
-         sl_broken   = false;
-         string swl  = (prev_sl <= 0.0 || last_sl >= prev_sl) ? "iHL" : "iLL";
-         PushSwingMark(int_swings, int_swing_cnt, last_sl_t, last_sl, false, swl);
-      }
-
-      // Internal Bullish Break (iBOS / iCHoCH)
-      if(last_sh > 0.0 && !sh_broken && c > last_sh)
-      {
-         sh_broken = true;
-         bool is_choch = (trend == -1);
-         PushStructLine(int_lines, int_line_cnt, last_sh_t, irates[i].time, last_sh, true,
-                        is_choch ? 2 : 1, is_choch ? "iCHoCH" : "iBOS");
-         if(is_choch)
-         {
-            for(int z = 0; z < zone_cnt; z++)
-               if(!zones[z].is_mitigated && !zones[z].is_bull)
-               {
-                  zones[z].is_mitigated = true;
-                  RecordBrokenPoi(zones[z], irates[i].time, 2, int_broken, int_broken_cnt, cap_broken);
-               }
-         }
-         int orig = MathMax(2, last_sh_idx);
-         double lo_v = irates[orig].low;
-         for(int k = orig; k <= i; k++)
-            if(irates[k].low < lo_v) { lo_v = irates[k].low; orig = k; }
-         MapSMCLegPOIs(irates, orig, i, true, atr_val, zones, zone_cnt);
-         trend          = 1;
-         last_leg_start = orig;
-      }
-
-      // Internal Bearish Break (iBOS / iCHoCH)
-      if(last_sl > 0.0 && !sl_broken && c < last_sl)
-      {
-         sl_broken = true;
-         bool is_choch = (trend == 1);
-         PushStructLine(int_lines, int_line_cnt, last_sl_t, irates[i].time, last_sl, false,
-                        is_choch ? 2 : 1, is_choch ? "iCHoCH" : "iBOS");
-         if(is_choch)
-         {
-            for(int z = 0; z < zone_cnt; z++)
-               if(!zones[z].is_mitigated && zones[z].is_bull)
-               {
-                  zones[z].is_mitigated = true;
-                  RecordBrokenPoi(zones[z], irates[i].time, 2, int_broken, int_broken_cnt, cap_broken);
-               }
-         }
-         int orig = MathMax(2, last_sl_idx);
-         double hi_v = irates[orig].high;
-         for(int k = orig; k <= i; k++)
-            if(irates[k].high > hi_v) { hi_v = irates[k].high; orig = k; }
-         MapSMCLegPOIs(irates, orig, i, false, atr_val, zones, zone_cnt);
-         trend          = -1;
-         last_leg_start = orig;
-      }
-   }
-
-   // Petakan juga POI segar pada leg impulsif terakhir yang sedang berjalan
-   int live_leg_s = MathMax(2, last_leg_start);
-   if(end_i - live_leg_s >= 2 && atr_val > 0.0)
-   {
-      bool live_bull = (trend != 0) ? (trend == 1) : (irates[end_i].close >= irates[live_leg_s].open);
-      int prev_cnt   = zone_cnt;
-      MapSMCLegPOIs(irates, live_leg_s, end_i, live_bull, atr_val, zones, zone_cnt);
-      for(int z = prev_cnt; z < zone_cnt; z++)
-      {
-         for(int b = live_leg_s; b <= end_i; b++)
-         {
-            if(irates[b].time <= zones[z].bar_time) continue;
-            if((zones[z].is_bull && irates[b].close < zones[z].bottom) ||
-               (!zones[z].is_bull && irates[b].close > zones[z].top))
-            {
-               zones[z].is_mitigated = true;
-               RecordBrokenPoi(zones[z], irates[b].time, 1, int_broken, int_broken_cnt, cap_broken);
-               break;
-            }
-         }
-      }
-   }
-
-   CompactSMCPoiZones(zones, zone_cnt);
-
-   g_int_trend = trend;
-   if(trend == 1)
-   {
-      g_int_bos        = (!sh_broken && last_sh > 0.0) ? last_sh : irates[end_i].high;
-      g_int_bos_time   = (!sh_broken && last_sh_t > 0) ? last_sh_t : irates[end_i].time;
-      g_int_choch      = last_sl;
-      g_int_choch_time = last_sl_t;
-   }
-   else if(trend == -1)
-   {
-      g_int_bos        = (!sl_broken && last_sl > 0.0) ? last_sl : irates[end_i].low;
-      g_int_bos_time   = (!sl_broken && last_sl_t > 0) ? last_sl_t : irates[end_i].time;
-      g_int_choch      = last_sh;
-      g_int_choch_time = last_sh_t;
-   }
-
-   g_int_active_cnt = zone_cnt;
-   for(int z = 0; z < zone_cnt; z++)
-      g_int_zones[z] = zones[z];
-   if(g_last_atr <= 0.0 && atr_val > 0.0)
-      g_last_atr = atr_val;
+   if(ext_idm_just_taken)
+      InitIntVisualFromExternal(rates, trend, leg_high, leg_low, ext_time, ext_idx, i,
+                                min_idm_dist, req_pivot, no_inside, ist, int_lines, int_line_cnt);
+   else if(ist.active)
+      StepIntVisualBar(rates, i, atr_val, min_idm_dist, req_pivot, no_inside, ist,
+                       int_broken, int_broken_cnt, cap_broken, int_swings, int_swing_cnt, int_lines, int_line_cnt);
 }
 
 bool IsDuplicateOfExternalPoi(const SSMCPoiZone &iz)
@@ -1415,8 +1544,11 @@ void UpdateHUD(const double cur_high, const double cur_low, const double prev_hi
    if(StringFind(tf_str, "PERIOD_") == 0) tf_str = StringSubstr(tf_str, 7);
 
    string ext_tr = (g_last_trend == 1) ? "BULL" : ((g_last_trend == -1) ? "BEAR" : "WAIT");
-   string int_tr = (g_int_trend  == 1) ? "BULL" : ((g_int_trend  == -1) ? "BEAR" : "WAIT");
+   string int_tr = !g_int_active ? "WAIT ExtIDM"
+                   : ((g_int_trend == 1 ? "BULL" : "BEAR") + (g_int_aligned ? "(ALIGN!)" : "(REV)"));
    string idm_st = g_last_idm_taken ? "TAKEN" : (g_last_idm_valid ? ("ACT@" + DoubleToString(g_last_idm_level, _Digits)) : "NONE");
+   string iidm_st = !g_int_active ? "-"
+                    : (g_int_idm_taken ? "TAKEN" : (g_int_idm_valid ? ("@" + DoubleToString(g_int_idm_level, _Digits)) : "NONE"));
 
    double eq50 = (g_last_leg_hi > g_last_leg_lo) ? (g_last_leg_hi + g_last_leg_lo) * 0.5 : 0.0;
    string eq_pos = (eq50 > 0.0) ? ((cur_close <= eq50) ? "DISC" : "PREM") : "-";
@@ -1477,9 +1609,10 @@ void UpdateHUD(const double cur_high, const double cur_low, const double prev_hi
                            (g_last_bos > 0.0 ? DoubleToString(g_last_bos, _Digits) : "-"),
                            (g_last_choch > 0.0 ? DoubleToString(g_last_choch, _Digits) : "-"),
                            idm_st);
-   lines[2] = StringFormat("INT iBOS: %s | iCHoCH: %s | EQ50: %s (%s)",
+   lines[2] = StringFormat("INT iBOS:%s iCH:%s iIDM:%s | EQ:%s(%s)",
                            (g_int_bos > 0.0 ? DoubleToString(g_int_bos, _Digits) : "-"),
                            (g_int_choch > 0.0 ? DoubleToString(g_int_choch, _Digits) : "-"),
+                           iidm_st,
                            (eq50 > 0.0 ? DoubleToString(eq50, _Digits) : "-"),
                            eq_pos);
    lines[3] = StringFormat("Active POI: %d Ext (50%% OK:%d) | %d Int", g_last_active_cnt, ext_ok, g_int_active_cnt);
@@ -1739,15 +1872,18 @@ void RenderSMCVisuals(const datetime last_bar_t, const double cur_high, const do
       int start_il = MathMax(0, int_line_cnt - MathMax(8, InpMaxHistoryStruct / 2));
       for(int k = start_il; k < int_line_cnt; k++)
       {
-         if(int_lines[k].kind == 1 && !InpShowBOS) continue;
-         if(int_lines[k].kind == 2 && !InpShowCHoCH) continue;
-         color iclr = (int_lines[k].kind == 2)
-                      ? (int_lines[k].is_bull ? InpClrBullCHoCH  : InpClrBearCHoCH)
-                      : (int_lines[k].is_bull ? InpClrBullStruct : InpClrBearStruct);
-         iclr = ScaleColor(iclr, 0.85);
+         int ikd = int_lines[k].kind;
+         if(ikd == 1 && !InpShowBOS) continue;
+         if(ikd == 2 && !InpShowCHoCH) continue;
+         if(ikd == 3 && !InpShowIDM) continue;
+         color iclr = (ikd == 3) ? ScaleColor(InpClrIDM, 0.85)
+                      : ((ikd == 2)
+                         ? (int_lines[k].is_bull ? InpClrBullCHoCH  : InpClrBearCHoCH)
+                         : (int_lines[k].is_bull ? InpClrBullStruct : InpClrBearStruct));
+         if(ikd != 3) iclr = ScaleColor(iclr, 0.85);
          DrawTrendLine(g_prefix + "S_ILN_" + IntegerToString(k), int_lines[k].t1, int_lines[k].price,
                        int_lines[k].t2, int_lines[k].price, iclr,
-                       (int_lines[k].kind == 2 ? STYLE_DASH : STYLE_DOT), 1,
+                       (ikd == 2 ? STYLE_DASH : STYLE_DOT), 1,
                        int_lines[k].label + " @ " + DoubleToString(int_lines[k].price, _Digits));
          datetime mid_t = (datetime)(((long)int_lines[k].t1 + (long)int_lines[k].t2) / 2);
          DrawChartText(g_prefix + "S_ILNT_" + IntegerToString(k), mid_t, int_lines[k].price,
@@ -1772,20 +1908,29 @@ void RenderSMCVisuals(const datetime last_bar_t, const double cur_high, const do
          }
       }
 
-      if(InpShowActiveTargets && g_int_trend != 0)
+      if(g_int_active && g_int_trend != 0)
       {
-         if(g_int_bos > 0.0 && g_int_bos_time > 0)
+         if(InpShowActiveTargets && g_int_bos > 0.0 && g_int_bos_time > 0)
          {
             color bc = ScaleColor((g_int_trend == 1) ? InpClrBullStruct : InpClrBearStruct, 0.85);
-            DrawTrendLine(g_prefix + "S_IACT_BOS", g_int_bos_time, g_int_bos, proj_t, g_int_bos, bc, STYLE_DOT, 1, "Internal iBOS Target");
-            DrawChartText(g_prefix + "S_IACT_BOST", label_t, g_int_bos, "iBOS Target", bc, MathMax(7, InpFontSize - 1),
+            string ibl = g_int_idm_taken ? "iBOS Target (Ready)" : "iBOS (Wait iIDM)";
+            DrawTrendLine(g_prefix + "S_IACT_BOS", g_int_bos_time, g_int_bos, proj_t, g_int_bos, bc, STYLE_DOT, 1, ibl);
+            DrawChartText(g_prefix + "S_IACT_BOST", label_t, g_int_bos, ibl, bc, MathMax(7, InpFontSize - 1),
                           (g_int_trend == 1) ? ANCHOR_RIGHT_LOWER : ANCHOR_RIGHT_UPPER);
          }
-         if(g_int_choch > 0.0 && g_int_choch_time > 0)
+         if(InpShowActiveTargets && g_int_choch > 0.0 && g_int_choch_time > 0)
          {
             color cc = ScaleColor((g_int_trend == 1) ? InpClrBearCHoCH : InpClrBullCHoCH, 0.85);
             DrawTrendLine(g_prefix + "S_IACT_CH", g_int_choch_time, g_int_choch, proj_t, g_int_choch, cc, STYLE_DOT, 1, "Internal iCHoCH Target");
             DrawChartText(g_prefix + "S_IACT_CHT", label_t, g_int_choch, "iCHoCH Target", cc, MathMax(7, InpFontSize - 1),
+                          (g_int_trend == 1) ? ANCHOR_RIGHT_UPPER : ANCHOR_RIGHT_LOWER);
+         }
+         if(InpShowIDM && g_int_idm_valid && !g_int_idm_taken && g_int_idm_level > 0.0)
+         {
+            datetime it1 = (g_int_idm_src_t > 0) ? g_int_idm_src_t : last_bar_t;
+            color ic_idm = ScaleColor(InpClrIDM, 0.85);
+            DrawTrendLine(g_prefix + "S_IACT_IDM", it1, g_int_idm_level, proj_t, g_int_idm_level, ic_idm, STYLE_DOT, 1, "Internal iIDM Active");
+            DrawChartText(g_prefix + "S_IACT_IDMT", label_t, g_int_idm_level, "iIDM (Active)", ic_idm, MathMax(7, InpFontSize - 1),
                           (g_int_trend == 1) ? ANCHOR_RIGHT_UPPER : ANCHOR_RIGHT_LOWER);
          }
       }
@@ -1921,21 +2066,32 @@ int OnCalculate(const int rates_total,
    int max_hist  = MathMax(150, InpSMCHistoryBars);
    int win_start = MathMax(0, rates_total - max_hist);
 
-   // --- Layer 2: Internal Sub-Structure & Live-Leg POI ---
+   // --- Buffer & Array Layer 2 (IDM-Coupled Internal, dihitung serempak bersama Layer 1) ---
    int cap_broken = MathMax(1, InpMaxMitigatedShow);
    SSMCSwingMark  int_swings[];
    int            int_swing_cnt = 0;
    ArrayResize(int_swings, MathMax(40, InpMaxHistoryStruct * 2));
    SSMCStructLine int_lines[];
    int            int_line_cnt = 0;
-   ArrayResize(int_lines, MathMax(40, InpMaxHistoryStruct));
+   ArrayResize(int_lines, MathMax(40, InpMaxHistoryStruct * 2));
    SSMCPoiZone    int_broken[];
    int            int_broken_cnt = 0;
    ArrayResize(int_broken, cap_broken);
 
-   ComputeInternalSMC(time, open, high, low, close, rates_total, atr_p,
-                      int_swings, int_swing_cnt, int_lines, int_line_cnt,
-                      int_broken, int_broken_cnt, cap_broken);
+   SSMCIntVisualState int_st;
+   ResetIntVisualState(int_st);
+   g_int_trend      = 0;
+   g_int_active     = false;
+   g_int_aligned    = false;
+   g_int_bos        = 0.0;
+   g_int_choch      = 0.0;
+   g_int_bos_time   = 0;
+   g_int_choch_time = 0;
+   g_int_idm_valid  = false;
+   g_int_idm_taken  = false;
+   g_int_idm_level  = 0.0;
+   g_int_idm_src_t  = 0;
+   g_int_active_cnt = 0;
 
    // --- Layer 1: External SMC + POI (100% Parity StopReverse_ExpV2) ---
    MqlRates rates[];
@@ -2131,7 +2287,8 @@ int OnCalculate(const int rates_total,
                                 leg_high, leg_low, ext_time, leg_start_time,
                                 atr_val, idm_valid, idm_taken, idm_level, idm_confirm_time, idm_src_time,
                                 zones, zone_cnt, broken_zones, broken_cnt, cap_broken,
-                                swings, swing_cnt, slines, sline_cnt, bar_ev);
+                                swings, swing_cnt, slines, sline_cnt, bar_ev,
+                                int_st, int_broken, int_broken_cnt, int_swings, int_swing_cnt, int_lines, int_line_cnt);
 
       int abs_i = win_start + i;
       ExtTrendBuf[abs_i] = (double)trend;
@@ -2142,6 +2299,22 @@ int OnCalculate(const int rates_total,
    }
 
    CompactSMCPoiZones(zones, zone_cnt);
+   CompactSMCPoiZones(int_st.zones, int_st.zone_cnt);
+
+   g_int_active     = int_st.active;
+   g_int_trend      = int_st.trend;
+   g_int_aligned    = (int_st.active && int_st.trend != 0 && int_st.trend == trend);
+   g_int_bos        = int_st.bos_target;
+   g_int_choch      = int_st.choch_target;
+   g_int_bos_time   = int_st.bos_time;
+   g_int_choch_time = int_st.choch_time;
+   g_int_idm_valid  = int_st.idm_valid;
+   g_int_idm_taken  = int_st.idm_taken;
+   g_int_idm_level  = int_st.idm_level;
+   g_int_idm_src_t  = int_st.idm_src_time;
+   g_int_active_cnt = int_st.zone_cnt;
+   for(int z = 0; z < int_st.zone_cnt; z++)
+      g_int_zones[z] = int_st.zones[z];
 
    g_last_trend      = trend;
    g_last_bos        = bos_target;

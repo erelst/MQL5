@@ -6,7 +6,7 @@
 #property copyright "Copyright 2026, Multi-Symbol Manager"
 #property link      "https://github.com/1jehuang/jcode"
 #property version   "2.00"
-#property description "Stop-Reverse ExpV2 (Default M1): Strict Multi-Rule Isolation, SMC+POI (Body-Close Invalidation) + High-Impact News Calendar, Shared Confirmation & Scoring, Dynamic Post-Fill Stop SL/TP, Current TR SL, Quiet Hours, Burst 2 Default, POI 1.5xTF Re-Entry & Realtime Burst Trail TP"
+#property description "Stop-Reverse ExpV2 (Default M1): Strict Multi-Rule Isolation, Dual-Layer SMC+POI (IDM-Coupled + Body-Close) + High-Impact News, Shared Conf & Scoring, Dynamic Post-Fill Stop SL/TP, Current TR SL, Quiet Hours, BST ALL Default (MQL5 Bid+Ask Imbalance), V1 Smart Re-Entry & 80%-Gated RT Burst Trail TP"
 
 #include <Trade\Trade.mqh>
 #include <Trade\PositionInfo.mqh>
@@ -64,8 +64,8 @@ enum ENUM_START_GUARD_MODE
 
 enum ENUM_TICK_FLOW_LOGIC
 {
-   TICK_FLOW_BURST2   = 0, // BST2 (Default: Vol + Spd, Tanpa Imbalance)
-   TICK_FLOW_ALL      = 1, // BST ALL (AND: Imb + Vol + Spd)
+   TICK_FLOW_BURST2   = 0, // BST2 (Vol + Spd, Tanpa Imbalance)
+   TICK_FLOW_ALL      = 1, // BST ALL (Default AND: Imb + Vol + Spd)
    TICK_FLOW_ANY      = 2, // BST ANY (OR: Imb | Vol | Spd)
    TICK_FLOW_CALM_ALL = 3, // CLM ALL (AND: Calm Imb + Vol + Spd)
    TICK_FLOW_CALM_ANY = 4  // CLM ANY (OR: Calm Imb | Vol | Spd)
@@ -129,7 +129,7 @@ struct SRRule
    double                min_sl_spread_mult;// Min SL distance >= N * Spread (default 2.0, 0 = off)
    double                max_spread_pips;   // Max Spread in Smart Pips (default 0.0 = off)
    int                   max_loss_cooldown_bars; // Cooldown bars (Rule TF) after Max Loss (default 3, 0 = off)
-   int                   tick_flow_logic;   // 0=BST2(Def), 1=BST ALL, 2=BST ANY, 3=CLM ALL, 4=CLM ANY
+   int                   tick_flow_logic;   // 0=BST2, 1=BST ALL(Def), 2=BST ANY, 3=CLM ALL, 4=CLM ANY
    int                   cycle_loss_limit;  // Consecutive Cycle Losses -> Session Pause (default 3)
    bool                  use_anti_chop;     // Anti-Chop Regime Filter (ADX + ATR ratio, W0 & Re-Entry)
    double                min_adx;           // Anti-Chop & Smart Re-Entry Min ADX(14) Threshold (default 20)
@@ -296,6 +296,26 @@ struct SSMCStructureCache
    datetime        idm_confirm_time; // Bar timestamp when active IDM was confirmed (sweep allowed strictly after)
    int             zone_cnt;
    SSMCPoiZone     zones[64];
+   // Layer 2: IDM-Coupled Internal Sub-Structure (aktif hanya setelah External IDM tersapu!)
+   bool            int_active;
+   int             int_trend;          // +1 = Bullish, -1 = Bearish, 0 = Inactive
+   double          int_bos_target;
+   double          int_choch_target;
+   double          int_leg_high;
+   double          int_leg_low;
+   datetime        int_ext_time;
+   datetime        int_leg_start_time;
+   bool            int_idm_valid;
+   bool            int_idm_taken;
+   double          int_idm_level;
+   datetime        int_idm_confirm_time;
+   datetime        int_idm_sweep_time;
+   double          int_sweep_extreme;
+   bool            int_post_sweep_bounced;
+   int             int_last_event_dir;
+   datetime        int_last_choch_time;
+   int             int_zone_cnt;
+   SSMCPoiZone     int_zones[64];
 };
 
 struct SMonthlyReportStats
@@ -325,7 +345,9 @@ struct STesterDiag
    long     anti_chop_blocks;
    long     quiet_hour_blocks;
    long     smc_poi_hits;
+   long     smc_int_hits;
    long     smc_brk_hits;
+   long     opp_poi_blocks;
    long     news_hits;
    long     combo_ha_fails;
    long     trigger_hits;
@@ -371,6 +393,11 @@ input double                InpSMCIdmAtrMult    = 0.50;              // SMC: Min
 input bool                  InpSMCIdmRequirePivot = false;           // SMC: Wajib Candle IDM Menonjol Kiri & Kanan (Default OFF)
 input bool                  InpSMCIdmNoInsideBar  = false;           // SMC: Larang Inside Bar Sebagai Candle IDM (Default OFF)
 input int                   InpSMCHistoryBars   = 1500;              // SMC: Max Lookback Struktur (Bar)
+input bool                  InpSMCDualLayer       = true;            // SMC: Dual-Layer (External IDM -> Internal Structure)
+input bool                  InpSMCAllowCounterInt = false;           // SMC: Izinkan Counter-Trend Internal (iBOS Lawan External)
+input bool                  InpSMCReqIdmForPoi    = true;            // SMC: Wajib External IDM Taken untuk Entry POI External
+input bool                  InpSMCBreakoutNeedConf= true;            // SMC: Breakout BOS/CHoCH Wajib Shared Conf / Strong Impulse
+input double                InpSMCOppPoiClearMult = 1.0;             // SMC: Min Jarak Bersih ke Opposing POI (x SL, 0.0 = Off)
 input int                   InpATRPeriod        = 14;                // ATR Period (Rule TF strictly, M1=M1)
 input double                InpBodyRatioMult    = 1.0;               // Shared Confirm: Min Engulfing Body Ratio vs Prev Bar
 input int                   InpStochLength      = 14;                // Shared Confirm: Stochastic Length
@@ -431,12 +458,13 @@ input int                   InpNYOpenUTC        = 13;                // New York
 
 input group "=== REALTIME TICK ORDERFLOW FILTER ==="
 input bool                  InpEnableTickFilter = true;              // Default Enable Tick Orderflow Filter
-input ENUM_TICK_FLOW_LOGIC  InpTickFlowLogic    = TICK_FLOW_BURST2;  // Tick Flow Logic (Default: BST2 Vol+Spd Tanpa Imbalance)
+input ENUM_TICK_FLOW_LOGIC  InpTickFlowLogic    = TICK_FLOW_ALL;     // Tick Flow Logic (Default: BST ALL = Imb + Vol + Spd)
 input int                   InpTickWindowSec    = 10;                // Realtime Tick Burst Window (Seconds)
 input double                InpTickImbRatio     = 1.30;              // Min Bid/Ask Imbalance Ratio
 input double                InpTickVolMult      = 1.50;              // Min Tick Volume Spike Multiplier
 input double                InpTickSpeedMult    = 1.50;              // Min Tick Speed Acceleration Multiplier
 input int                   InpTickMinBurst     = 5;                 // Min Ticks in Burst Window
+input bool                  InpTickUseDOM       = false;             // Prioritaskan DOM MarketBookGet (Default OFF -> Tick Bid+Ask)
 
 input group "=== ANTI-PINGPONG, SPREAD SAFETY & PROFIT RE-ENTRY ==="
 input double                InpMinSLSpreadMult  = 2.0;               // Min SL Distance vs Spread (Default 2.0, 0 = Off)
@@ -559,7 +587,7 @@ int                   g_form_tick_burst    = 5;
 double                g_form_min_sl_spd    = 2.0;
 double                g_form_max_spd_pips  = 0.0;
 int                   g_form_ml_cd_bars    = 3;
-int                   g_form_tf_logic      = TICK_FLOW_BURST2;
+int                   g_form_tf_logic      = TICK_FLOW_ALL;
 int                   g_form_cyc_loss_lim  = 3;
 bool                  g_form_anti_chop     = true;
 double                g_form_min_adx       = 20.0;
@@ -1682,7 +1710,7 @@ void PrewarmStochAndBooks()
          GetStochHandle(sym, PERIOD_M1);
       if(g_rules[r].use_anti_chop) GetAdxHandle(sym, g_rules[r].timeframe);
       GetEmaHandle(sym, g_rules[r].timeframe);
-      if(g_rules[r].enable_tick_filter || g_rules[r].enable_rt_trail_tp)
+      if(InpTickUseDOM && (g_rules[r].enable_tick_filter || g_rules[r].enable_rt_trail_tp))
       {
          bool exists = false;
          for(int b = 0; b < ArraySize(g_book_subs); b++)
@@ -2350,30 +2378,397 @@ void MapSMCLegPOIs(const MqlRates &rates[], const int start_idx, const int end_i
    }
 }
 
-// Proses maju 1 bar tertutup ke dalam state mesin SMC (digunakan baik saat seed awal maupun update inkremental O(1))
+void ResetInternalSMCState(SSMCStructureCache &st)
+{
+   st.int_active             = false;
+   st.int_trend              = 0;
+   st.int_bos_target         = 0.0;
+   st.int_choch_target       = 0.0;
+   st.int_leg_high           = 0.0;
+   st.int_leg_low            = 0.0;
+   st.int_ext_time           = 0;
+   st.int_leg_start_time     = 0;
+   st.int_idm_valid          = false;
+   st.int_idm_taken          = false;
+   st.int_idm_level          = 0.0;
+   st.int_idm_confirm_time   = 0;
+   st.int_idm_sweep_time     = 0;
+   st.int_sweep_extreme      = 0.0;
+   st.int_post_sweep_bounced = false;
+   st.int_last_event_dir     = 0;
+   st.int_last_choch_time    = 0;
+   st.int_zone_cnt           = 0;
+}
+
+// Helper terpadu IDM (Pullback >= 2 bar + Sapuan Wick / Equal H-L) untuk External & Internal
+// Mengembalikan true HANYA pada bar i tepat saat idm_taken berubah dari false -> true.
+bool StepIDMPullbackUpdate(const MqlRates &rates[], const int i, const int leg_start_idx, int &ext_idx,
+                           const int trend_dir, const double min_idm_dist, const bool req_pivot, const bool no_inside,
+                           double &leg_high, double &leg_low, datetime &ext_time, double &bos_target,
+                           bool &idm_valid, bool &idm_taken, double &idm_level, datetime &idm_confirm_time)
+{
+   bool is_bull = (trend_dir == 1);
+   double ext_cand = is_bull ? rates[i].high : rates[i].low;
+   bool new_ext = is_bull ? (ext_cand > leg_high) : (ext_cand < leg_low);
+   if(new_ext)
+   {
+      if(is_bull) leg_high = ext_cand;
+      else        leg_low  = ext_cand;
+      ext_idx  = i;
+      ext_time = rates[i].time;
+      if(!idm_taken)
+      {
+         double back_idm = 0.0;
+         if(FindNearestValidIDMBackwards(rates, leg_start_idx, ext_idx, trend_dir, ext_cand, min_idm_dist, req_pivot, no_inside, back_idm))
+         {
+            idm_valid        = true;
+            idm_level        = back_idm;
+            idm_confirm_time = rates[i].time;
+            bos_target       = ext_cand;
+         }
+         else
+         {
+            idm_valid        = false;
+            idm_level        = 0.0;
+            idm_confirm_time = 0;
+         }
+      }
+      return false;
+   }
+
+   if(idm_taken) return false;
+
+   double cur_ext = is_bull ? leg_high : leg_low;
+   bool swept = idm_valid && rates[i].time > idm_confirm_time &&
+                (is_bull ? (rates[i].low <= idm_level) : (rates[i].high >= idm_level));
+   if(swept)
+   {
+      idm_taken  = true;
+      bos_target = cur_ext;
+      return true;
+   }
+
+   int min_fwd_i = req_pivot ? (ext_idx + 3) : (ext_idx + 2);
+   if(i >= min_fwd_i)
+   {
+      int p_start = req_pivot ? (i - 1) : i;
+      for(int p = p_start; p >= ext_idx + 2; p--)
+      {
+         if(!IsValidIDMCandidate(rates, p, ext_idx, i, trend_dir, cur_ext, min_idm_dist, req_pivot, no_inside))
+            continue;
+         bool intact_f = true;
+         for(int k = p + 1; k <= i; k++)
+         {
+            if(is_bull  && rates[k].low  <= rates[p].low)  { intact_f = false; break; }
+            if(!is_bull && rates[k].high >= rates[p].high) { intact_f = false; break; }
+         }
+         if(!intact_f) continue;
+
+         double p_lvl = is_bull ? rates[p].low : rates[p].high;
+         bool should_update = (!idm_valid || idm_confirm_time <= ext_time) ||
+                              (req_pivot && (is_bull ? (p_lvl > idm_level) : (p_lvl < idm_level)));
+         if(should_update)
+         {
+            idm_valid        = true;
+            idm_level        = p_lvl;
+            idm_confirm_time = rates[i].time;
+            bos_target       = cur_ext;
+         }
+         break;
+      }
+   }
+
+   if(!idm_valid)
+   {
+      double back_idm = 0.0;
+      if(FindNearestValidIDMBackwards(rates, leg_start_idx, ext_idx, trend_dir, cur_ext, min_idm_dist, req_pivot, no_inside, back_idm))
+      {
+         idm_valid        = true;
+         idm_level        = back_idm;
+         idm_confirm_time = rates[ext_idx].time;
+         bos_target       = cur_ext;
+         if(rates[i].time > idm_confirm_time && (is_bull ? (rates[i].low <= idm_level) : (rates[i].high >= idm_level)))
+         {
+            idm_taken = true;
+            return true;
+         }
+      }
+   }
+   return false;
+}
+
+// Inisialisasi Struktur Internal tepat saat External IDM terambil:
+// Tren awal Internal SELALU reversal dari tren External untuk mengawal fase pullback.
+void InitInternalFromValidExternal(const MqlRates &rates[], const int ext_idx, const int i,
+                                   const double min_idm_dist, const bool req_pivot, const bool no_inside,
+                                   SSMCStructureCache &st)
+{
+   ResetInternalSMCState(st);
+   if(st.trend == 0 || ext_idx < 0 || ext_idx > i) return;
+
+   st.int_active         = true;
+   st.int_trend          = -st.trend; // Reversal dari External
+   st.int_leg_start_time = st.ext_time;
+
+   if(st.int_trend == 1) // External Bearish -> Valid Low (eLL) -> Internal Uptrend cari iIDM Uptrend
+   {
+      st.int_leg_low      = st.leg_low;
+      st.int_choch_target = st.leg_low;
+      double hi = rates[ext_idx].high;
+      int hi_idx = ext_idx;
+      for(int k = ext_idx; k <= i; k++)
+         if(rates[k].high > hi) { hi = rates[k].high; hi_idx = k; }
+      st.int_leg_high   = hi;
+      st.int_bos_target = hi;
+      st.int_ext_time   = rates[hi_idx].time;
+
+      double back_iidm = 0.0;
+      if(FindNearestValidIDMBackwards(rates, ext_idx, hi_idx, 1, st.int_leg_high, min_idm_dist, req_pivot, no_inside, back_iidm))
+      {
+         st.int_idm_valid        = true;
+         st.int_idm_level        = back_iidm;
+         st.int_idm_confirm_time = rates[hi_idx].time;
+         if(i > hi_idx && rates[i].low <= st.int_idm_level)
+         {
+            st.int_idm_taken      = true;
+            st.int_idm_sweep_time = rates[i].time;
+            st.int_sweep_extreme  = rates[i].low;
+         }
+      }
+   }
+   else // External Bullish -> Valid High (eHH) -> Internal Downtrend cari iIDM Downtrend
+   {
+      st.int_leg_high     = st.leg_high;
+      st.int_choch_target = st.leg_high;
+      double lo = rates[ext_idx].low;
+      int lo_idx = ext_idx;
+      for(int k = ext_idx; k <= i; k++)
+         if(rates[k].low < lo) { lo = rates[k].low; lo_idx = k; }
+      st.int_leg_low    = lo;
+      st.int_bos_target = lo;
+      st.int_ext_time   = rates[lo_idx].time;
+
+      double back_iidm = 0.0;
+      if(FindNearestValidIDMBackwards(rates, ext_idx, lo_idx, -1, st.int_leg_low, min_idm_dist, req_pivot, no_inside, back_iidm))
+      {
+         st.int_idm_valid        = true;
+         st.int_idm_level        = back_iidm;
+         st.int_idm_confirm_time = rates[lo_idx].time;
+         if(i > lo_idx && rates[i].high >= st.int_idm_level)
+         {
+            st.int_idm_taken      = true;
+            st.int_idm_sweep_time = rates[i].time;
+            st.int_sweep_extreme  = rates[i].high;
+         }
+      }
+   }
+}
+
+void StepInternalSMCStructureBar(const MqlRates &rates[], const int i, const double min_idm_dist,
+                                 const bool req_pivot, const bool no_inside, SSMCStructureCache &st)
+{
+   if(!st.int_active || st.int_trend == 0) return;
+
+   double h = rates[i].high, l = rates[i].low, c = rates[i].close;
+   int int_ext_idx   = MathMax(0, i - 1);
+   int int_start_idx = 0;
+   bool found_start  = false;
+   for(int b = i; b >= 0; b--)
+   {
+      if(rates[b].time == st.int_ext_time)       int_ext_idx = b;
+      if(rates[b].time == st.int_leg_start_time) { int_start_idx = b; found_start = true; break; }
+   }
+   if(!found_start) int_start_idx = MathMax(0, int_ext_idx - 2);
+
+   bool iidm_just_taken = StepIDMPullbackUpdate(rates, i, int_start_idx, int_ext_idx, st.int_trend,
+                                                min_idm_dist, req_pivot, no_inside,
+                                                st.int_leg_high, st.int_leg_low, st.int_ext_time, st.int_bos_target,
+                                                st.int_idm_valid, st.int_idm_taken, st.int_idm_level, st.int_idm_confirm_time);
+   if(iidm_just_taken)
+   {
+      st.int_idm_sweep_time     = rates[i].time;
+      st.int_sweep_extreme      = (st.int_trend == 1) ? l : h;
+      st.int_post_sweep_bounced = false;
+   }
+   else if(st.int_idm_taken)
+   {
+      if(st.int_trend == 1)
+      {
+         if(!st.int_post_sweep_bounced)
+         {
+            if(l < st.int_sweep_extreme || st.int_sweep_extreme <= 0.0) st.int_sweep_extreme = l;
+            if(rates[i].time > st.int_idm_sweep_time && c > rates[i].open && h > rates[i - 1].high)
+            {
+               st.int_post_sweep_bounced = true;
+               if(st.int_sweep_extreme > st.int_choch_target) st.int_choch_target = st.int_sweep_extreme;
+            }
+         }
+      }
+      else
+      {
+         if(!st.int_post_sweep_bounced)
+         {
+            if(h > st.int_sweep_extreme) st.int_sweep_extreme = h;
+            if(rates[i].time > st.int_idm_sweep_time && c < rates[i].open && l < rates[i - 1].low)
+            {
+               st.int_post_sweep_bounced = true;
+               if(st.int_choch_target <= 0.0 || st.int_sweep_extreme < st.int_choch_target) st.int_choch_target = st.int_sweep_extreme;
+            }
+         }
+      }
+   }
+
+   if(st.int_trend == 1)
+   {
+      // iCHoCH Bearish (tidak menghapus zona External)
+      if(c < st.int_choch_target)
+      {
+         st.int_zone_cnt = 0;
+         MapSMCLegPOIs(rates, int_ext_idx, i, false, st.atr_val, st.int_zones, st.int_zone_cnt);
+         st.int_trend              = -1;
+         st.int_choch_target       = st.int_leg_high;
+         st.int_bos_target         = l;
+         st.int_leg_high           = st.int_choch_target;
+         st.int_leg_low            = l;
+         st.int_leg_start_time     = st.int_ext_time;
+         st.int_ext_time           = rates[i].time;
+         st.int_idm_valid          = false;
+         st.int_idm_taken          = false;
+         st.int_idm_level          = 0.0;
+         st.int_idm_confirm_time   = 0;
+         st.int_idm_sweep_time     = 0;
+         st.int_sweep_extreme      = 0.0;
+         st.int_post_sweep_bounced = false;
+         st.int_last_event_dir     = -1;
+         st.int_last_choch_time    = rates[i].time;
+         return;
+      }
+
+      // iBOS Bullish (hanya jika iIDM Uptrend sudah tersapu!)
+      if(st.int_idm_taken)
+      {
+         if(c > st.int_bos_target)
+         {
+            double new_hl = rates[int_start_idx].low;
+            int new_hl_idx = int_start_idx;
+            for(int k = int_start_idx; k <= i; k++)
+               if(rates[k].low < new_hl) { new_hl = rates[k].low; new_hl_idx = k; }
+
+            MapSMCLegPOIs(rates, new_hl_idx, i, true, st.atr_val, st.int_zones, st.int_zone_cnt);
+            st.int_choch_target       = new_hl;
+            st.int_leg_low            = new_hl;
+            st.int_leg_high           = h;
+            st.int_bos_target         = h;
+            st.int_leg_start_time     = rates[new_hl_idx].time;
+            st.int_ext_time           = rates[i].time;
+            st.int_idm_valid          = false;
+            st.int_idm_taken          = false;
+            st.int_idm_level          = 0.0;
+            st.int_idm_confirm_time   = 0;
+            st.int_idm_sweep_time     = 0;
+            st.int_sweep_extreme      = 0.0;
+            st.int_post_sweep_bounced = false;
+            double back_idm = 0.0;
+            if(FindNearestValidIDMBackwards(rates, new_hl_idx, i, 1, st.int_leg_high, min_idm_dist, req_pivot, no_inside, back_idm))
+            {
+               st.int_idm_valid        = true;
+               st.int_idm_level        = back_idm;
+               st.int_idm_confirm_time = rates[i].time;
+            }
+            return;
+         }
+         else if(h > st.int_bos_target)
+            st.int_bos_target = h;
+      }
+   }
+   else
+   {
+      // iCHoCH Bullish (tidak menghapus zona External)
+      if(c > st.int_choch_target)
+      {
+         st.int_zone_cnt = 0;
+         MapSMCLegPOIs(rates, int_ext_idx, i, true, st.atr_val, st.int_zones, st.int_zone_cnt);
+         st.int_trend              = 1;
+         st.int_choch_target       = st.int_leg_low;
+         st.int_bos_target         = h;
+         st.int_leg_low            = st.int_choch_target;
+         st.int_leg_high           = h;
+         st.int_leg_start_time     = st.int_ext_time;
+         st.int_ext_time           = rates[i].time;
+         st.int_idm_valid          = false;
+         st.int_idm_taken          = false;
+         st.int_idm_level          = 0.0;
+         st.int_idm_confirm_time   = 0;
+         st.int_idm_sweep_time     = 0;
+         st.int_sweep_extreme      = 0.0;
+         st.int_post_sweep_bounced = false;
+         st.int_last_event_dir     = 1;
+         st.int_last_choch_time    = rates[i].time;
+         return;
+      }
+
+      // iBOS Bearish (hanya jika iIDM Downtrend sudah tersapu!)
+      if(st.int_idm_taken)
+      {
+         if(c < st.int_bos_target)
+         {
+            double new_lh = rates[int_start_idx].high;
+            int new_lh_idx = int_start_idx;
+            for(int k = int_start_idx; k <= i; k++)
+               if(rates[k].high > new_lh) { new_lh = rates[k].high; new_lh_idx = k; }
+
+            MapSMCLegPOIs(rates, new_lh_idx, i, false, st.atr_val, st.int_zones, st.int_zone_cnt);
+            st.int_choch_target       = new_lh;
+            st.int_leg_high           = new_lh;
+            st.int_leg_low            = l;
+            st.int_bos_target         = l;
+            st.int_leg_start_time     = rates[new_lh_idx].time;
+            st.int_ext_time           = rates[i].time;
+            st.int_idm_valid          = false;
+            st.int_idm_taken          = false;
+            st.int_idm_level          = 0.0;
+            st.int_idm_confirm_time   = 0;
+            st.int_idm_sweep_time     = 0;
+            st.int_sweep_extreme      = 0.0;
+            st.int_post_sweep_bounced = false;
+            double back_idm = 0.0;
+            if(FindNearestValidIDMBackwards(rates, new_lh_idx, i, -1, st.int_leg_low, min_idm_dist, req_pivot, no_inside, back_idm))
+            {
+               st.int_idm_valid        = true;
+               st.int_idm_level        = back_idm;
+               st.int_idm_confirm_time = rates[i].time;
+            }
+            return;
+         }
+         else if(l < st.int_bos_target)
+            st.int_bos_target = l;
+      }
+   }
+}
+
+// Proses maju 1 bar tertutup ke dalam state mesin SMC Dual-Layer (External + IDM-Coupled Internal)
 void StepSMCStructureBar(const MqlRates &rates[], const int i, const int atr_p, const double idm_mult,
-                         const bool req_pivot, const bool no_inside,
-                         int &trend, double &bos_target, double &choch_target,
-                         double &leg_high, double &leg_low, datetime &ext_time, datetime &leg_start_time,
-                         double &atr_val, bool &idm_valid, bool &idm_taken, double &idm_level,
-                         datetime &idm_confirm_time, SSMCPoiZone &zones[], int &zone_cnt)
+                         const bool req_pivot, const bool no_inside, SSMCStructureCache &st)
 {
    double tr = MathMax(rates[i].high - rates[i].low,
                MathMax(MathAbs(rates[i].high - rates[i - 1].close), MathAbs(rates[i].low - rates[i - 1].close)));
-   atr_val = ((atr_val * (atr_p - 1)) + tr) / (double)atr_p;
+   st.atr_val = ((st.atr_val * (atr_p - 1)) + tr) / (double)atr_p;
 
    double h = rates[i].high, l = rates[i].low, c = rates[i].close;
-   double min_idm_dist = (idm_mult > 0.0) ? (atr_val * idm_mult) : 0.0;
+   double min_idm_dist = (idm_mult > 0.0) ? (st.atr_val * idm_mult) : 0.0;
 
-   // Body-Close Invalidation per zona pada bar historis tertutup (FIX BUG SINGLE-TOUCH!):
-   // Zona Demand (bull) hanya hangus jika body close menembus ke bawah bottom zona;
-   // Zona Supply (bear) hanya hangus jika body close menembus ke atas top zona.
-   // Dengan begitu candle pullback yang menyentuh POI tidak menghapus zona sebelum candle konfirmasi muncul!
-   for(int z = 0; z < zone_cnt; z++)
+   // Body-Close Invalidation per zona pada bar historis tertutup (External & Internal)
+   for(int z = 0; z < st.zone_cnt; z++)
    {
-      if(zones[z].is_mitigated) continue;
-      if(zones[z].is_bull  && c < zones[z].bottom) zones[z].is_mitigated = true;
-      if(!zones[z].is_bull && c > zones[z].top)    zones[z].is_mitigated = true;
+      if(st.zones[z].is_mitigated) continue;
+      if(st.zones[z].is_bull  && c < st.zones[z].bottom) st.zones[z].is_mitigated = true;
+      if(!st.zones[z].is_bull && c > st.zones[z].top)    st.zones[z].is_mitigated = true;
+   }
+   for(int z = 0; z < st.int_zone_cnt; z++)
+   {
+      if(st.int_zones[z].is_mitigated) continue;
+      if(st.int_zones[z].is_bull  && c < st.int_zones[z].bottom) st.int_zones[z].is_mitigated = true;
+      if(!st.int_zones[z].is_bull && c > st.int_zones[z].top)    st.int_zones[z].is_mitigated = true;
    }
 
    int ext_idx       = i - 1;
@@ -2381,287 +2776,140 @@ void StepSMCStructureBar(const MqlRates &rates[], const int i, const int atr_p, 
    bool found_leg_start = false;
    for(int b = i; b >= 0; b--)
    {
-      if(rates[b].time == ext_time)       ext_idx = b;
-      if(rates[b].time == leg_start_time) { leg_start_idx = b; found_leg_start = true; break; }
+      if(rates[b].time == st.ext_time)       ext_idx = b;
+      if(rates[b].time == st.leg_start_time) { leg_start_idx = b; found_leg_start = true; break; }
    }
    if(!found_leg_start) leg_start_idx = 0;
 
-   if(trend == 1)
+   bool ext_idm_just_taken = StepIDMPullbackUpdate(rates, i, leg_start_idx, ext_idx, st.trend,
+                                                   min_idm_dist, req_pivot, no_inside,
+                                                   st.leg_high, st.leg_low, st.ext_time, st.bos_target,
+                                                   st.idm_valid, st.idm_taken, st.idm_level, st.idm_confirm_time);
+
+   if(st.trend == 1)
    {
-      if(h > leg_high)
+      // CHoCH Bearish External
+      if(c < st.choch_target)
       {
-         // Calon High baru terbentuk -> pindai mundur ke belakang mencari IDM valid terdekat sesuai syarat aktif
-         leg_high = h;
-         ext_idx  = i;
-         ext_time = rates[i].time;
-         if(!idm_taken)
-         {
-            double back_idm = 0.0;
-            if(FindNearestValidIDMBackwards(rates, leg_start_idx, ext_idx, 1, leg_high, min_idm_dist, req_pivot, no_inside, back_idm))
-            {
-               idm_valid        = true;
-               idm_level        = back_idm;
-               idm_confirm_time = rates[i].time;
-               bos_target       = leg_high;
-            }
-            else
-            {
-               idm_valid        = false;
-               idm_level        = 0.0;
-               idm_confirm_time = 0;
-            }
-         }
-      }
-      else if(!idm_taken)
-      {
-         // 1. Cek apakah IDM aktif yang sudah terkonfirmasi sebelumnya tersapu pada bar i (Equal Low / Wick Sweep)
-         if(idm_valid && rates[i].time > idm_confirm_time && l <= idm_level)
-         {
-            idm_taken  = true;
-            bos_target = leg_high;
-         }
-
-         // 2. Jika belum terambil, cek apakah di DEPAN (setelah ext_idx, pullback >= 2 bar) terbentuk IDM valid baru
-         //    yang lebih dekat ke calon High!
-         int min_fwd_i = req_pivot ? (ext_idx + 3) : (ext_idx + 2);
-         if(!idm_taken && i >= min_fwd_i)
-         {
-            int p_start = req_pivot ? (i - 1) : i;
-            for(int p = p_start; p >= ext_idx + 2; p--)
-            {
-               if(!IsValidIDMCandidate(rates, p, ext_idx, i, 1, leg_high, min_idm_dist, req_pivot, no_inside))
-                  continue;
-               bool intact_f = true;
-               for(int k = p + 1; k <= i; k++)
-                  if(rates[k].low <= rates[p].low) { intact_f = false; break; }
-               if(!intact_f) continue;
-
-               bool should_update = (!idm_valid || idm_confirm_time <= ext_time) ||
-                                    (req_pivot && rates[p].low > idm_level);
-               if(should_update)
-               {
-                  idm_valid        = true;
-                  idm_level        = rates[p].low;
-                  idm_confirm_time = rates[i].time;
-                  bos_target       = leg_high;
-               }
-               break;
-            }
-         }
-
-         // 3. Fallback mundur ke belakang jika belum ada IDM valid sama sekali
-         if(!idm_taken && !idm_valid)
-         {
-            double back_idm = 0.0;
-            if(FindNearestValidIDMBackwards(rates, leg_start_idx, ext_idx, 1, leg_high, min_idm_dist, req_pivot, no_inside, back_idm))
-            {
-               idm_valid        = true;
-               idm_level        = back_idm;
-               idm_confirm_time = rates[ext_idx].time;
-               bos_target       = leg_high;
-               if(rates[i].time > idm_confirm_time && l <= idm_level)
-                  idm_taken = true;
-            }
-         }
-      }
-
-      // CHoCH Bearish (Body Break -> hapus seluruh POI tren lama)
-      if(c < choch_target)
-      {
-         zone_cnt = 0;
-         MapSMCLegPOIs(rates, ext_idx, i, false, atr_val, zones, zone_cnt);
-         trend            = -1;
-         choch_target     = leg_high;
-         bos_target       = l;
-         leg_high         = choch_target;
-         leg_low          = l;
-         leg_start_time   = ext_time;
-         ext_time         = rates[i].time;
-         idm_valid        = false;
-         idm_taken        = false;
-         idm_level        = 0.0;
-         idm_confirm_time = 0;
+         st.zone_cnt = 0;
+         MapSMCLegPOIs(rates, ext_idx, i, false, st.atr_val, st.zones, st.zone_cnt);
+         st.trend            = -1;
+         st.choch_target     = st.leg_high;
+         st.bos_target       = l;
+         st.leg_high         = st.choch_target;
+         st.leg_low          = l;
+         st.leg_start_time   = st.ext_time;
+         st.ext_time         = rates[i].time;
+         st.idm_valid        = false;
+         st.idm_taken        = false;
+         st.idm_level        = 0.0;
+         st.idm_confirm_time = 0;
+         ResetInternalSMCState(st);
          return;
       }
-      else if(l < choch_target)
-      {
-         choch_target = l; // Wick sweep menggeser target CHoCH
-      }
+      else if(l < st.choch_target)
+         st.choch_target = l;
 
-      // BOS Bullish (hanya jika IDM terambil & Body Break)
-      if(idm_taken)
+      // BOS Bullish External
+      if(st.idm_taken)
       {
-         if(c > bos_target)
+         if(c > st.bos_target)
          {
             double new_hl = rates[leg_start_idx].low;
             int new_hl_idx = leg_start_idx;
             for(int k = leg_start_idx; k <= i; k++)
                if(rates[k].low < new_hl) { new_hl = rates[k].low; new_hl_idx = k; }
 
-            MapSMCLegPOIs(rates, new_hl_idx, i, true, atr_val, zones, zone_cnt);
-            choch_target     = new_hl;
-            leg_low          = new_hl;
-            leg_high         = h;
-            bos_target       = h;
-            leg_start_time   = rates[new_hl_idx].time;
-            ext_time         = rates[i].time;
-            idm_valid        = false;
-            idm_taken        = false;
-            idm_level        = 0.0;
-            idm_confirm_time = 0;
+            MapSMCLegPOIs(rates, new_hl_idx, i, true, st.atr_val, st.zones, st.zone_cnt);
+            st.choch_target     = new_hl;
+            st.leg_low          = new_hl;
+            st.leg_high         = h;
+            st.bos_target       = h;
+            st.leg_start_time   = rates[new_hl_idx].time;
+            st.ext_time         = rates[i].time;
+            st.idm_valid        = false;
+            st.idm_taken        = false;
+            st.idm_level        = 0.0;
+            st.idm_confirm_time = 0;
+            ResetInternalSMCState(st);
             double back_idm = 0.0;
-            if(FindNearestValidIDMBackwards(rates, new_hl_idx, i, 1, leg_high, min_idm_dist, req_pivot, no_inside, back_idm))
+            if(FindNearestValidIDMBackwards(rates, new_hl_idx, i, 1, st.leg_high, min_idm_dist, req_pivot, no_inside, back_idm))
             {
-               idm_valid        = true;
-               idm_level        = back_idm;
-               idm_confirm_time = rates[i].time;
+               st.idm_valid        = true;
+               st.idm_level        = back_idm;
+               st.idm_confirm_time = rates[i].time;
             }
             return;
          }
-         else if(h > bos_target)
-         {
-            bos_target = h; // Wick sweep menggeser target BOS
-         }
+         else if(h > st.bos_target)
+            st.bos_target = h;
       }
    }
-   else // trend == -1 (Bearish)
+   else
    {
-      if(l < leg_low)
+      // CHoCH Bullish External
+      if(c > st.choch_target)
       {
-         // Calon Low baru terbentuk -> pindai mundur ke belakang mencari IDM valid terdekat sesuai syarat aktif
-         leg_low  = l;
-         ext_idx  = i;
-         ext_time = rates[i].time;
-         if(!idm_taken)
-         {
-            double back_idm = 0.0;
-            if(FindNearestValidIDMBackwards(rates, leg_start_idx, ext_idx, -1, leg_low, min_idm_dist, req_pivot, no_inside, back_idm))
-            {
-               idm_valid        = true;
-               idm_level        = back_idm;
-               idm_confirm_time = rates[i].time;
-               bos_target       = leg_low;
-            }
-            else
-            {
-               idm_valid        = false;
-               idm_level        = 0.0;
-               idm_confirm_time = 0;
-            }
-         }
-      }
-      else if(!idm_taken)
-      {
-         // 1. Cek apakah IDM aktif yang sudah terkonfirmasi sebelumnya tersapu pada bar i (Equal High / Wick Sweep)
-         if(idm_valid && rates[i].time > idm_confirm_time && h >= idm_level)
-         {
-            idm_taken  = true;
-            bos_target = leg_low;
-         }
-
-         // 2. Jika belum terambil, cek apakah di DEPAN (setelah ext_idx, pullback >= 2 bar) terbentuk IDM valid baru
-         //    yang lebih dekat ke calon Low!
-         int min_fwd_i = req_pivot ? (ext_idx + 3) : (ext_idx + 2);
-         if(!idm_taken && i >= min_fwd_i)
-         {
-            int p_start = req_pivot ? (i - 1) : i;
-            for(int p = p_start; p >= ext_idx + 2; p--)
-            {
-               if(!IsValidIDMCandidate(rates, p, ext_idx, i, -1, leg_low, min_idm_dist, req_pivot, no_inside))
-                  continue;
-               bool intact_f = true;
-               for(int k = p + 1; k <= i; k++)
-                  if(rates[k].high >= rates[p].high) { intact_f = false; break; }
-               if(!intact_f) continue;
-
-               bool should_update = (!idm_valid || idm_confirm_time <= ext_time) ||
-                                    (req_pivot && rates[p].high < idm_level);
-               if(should_update)
-               {
-                  idm_valid        = true;
-                  idm_level        = rates[p].high;
-                  idm_confirm_time = rates[i].time;
-                  bos_target       = leg_low;
-               }
-               break;
-            }
-         }
-
-         // 3. Fallback mundur ke belakang jika belum ada IDM valid sama sekali
-         if(!idm_taken && !idm_valid)
-         {
-            double back_idm = 0.0;
-            if(FindNearestValidIDMBackwards(rates, leg_start_idx, ext_idx, -1, leg_low, min_idm_dist, req_pivot, no_inside, back_idm))
-            {
-               idm_valid        = true;
-               idm_level        = back_idm;
-               idm_confirm_time = rates[ext_idx].time;
-               bos_target       = leg_low;
-               if(rates[i].time > idm_confirm_time && h >= idm_level)
-                  idm_taken = true;
-            }
-         }
-      }
-
-      // CHoCH Bullish (Body Break -> hapus seluruh POI tren lama)
-      if(c > choch_target)
-      {
-         zone_cnt = 0;
-         MapSMCLegPOIs(rates, ext_idx, i, true, atr_val, zones, zone_cnt);
-         trend            = 1;
-         choch_target     = leg_low;
-         bos_target       = h;
-         leg_low          = choch_target;
-         leg_high         = h;
-         leg_start_time   = ext_time;
-         ext_time         = rates[i].time;
-         idm_valid        = false;
-         idm_taken        = false;
-         idm_level        = 0.0;
-         idm_confirm_time = 0;
+         st.zone_cnt = 0;
+         MapSMCLegPOIs(rates, ext_idx, i, true, st.atr_val, st.zones, st.zone_cnt);
+         st.trend            = 1;
+         st.choch_target     = st.leg_low;
+         st.bos_target       = h;
+         st.leg_low          = st.choch_target;
+         st.leg_high         = h;
+         st.leg_start_time   = st.ext_time;
+         st.ext_time         = rates[i].time;
+         st.idm_valid        = false;
+         st.idm_taken        = false;
+         st.idm_level        = 0.0;
+         st.idm_confirm_time = 0;
+         ResetInternalSMCState(st);
          return;
       }
-      else if(h > choch_target)
-      {
-         choch_target = h;
-      }
+      else if(h > st.choch_target)
+         st.choch_target = h;
 
-      // BOS Bearish
-      if(idm_taken)
+      // BOS Bearish External
+      if(st.idm_taken)
       {
-         if(c < bos_target)
+         if(c < st.bos_target)
          {
             double new_lh = rates[leg_start_idx].high;
             int new_lh_idx = leg_start_idx;
             for(int k = leg_start_idx; k <= i; k++)
                if(rates[k].high > new_lh) { new_lh = rates[k].high; new_lh_idx = k; }
 
-            MapSMCLegPOIs(rates, new_lh_idx, i, false, atr_val, zones, zone_cnt);
-            choch_target     = new_lh;
-            leg_high         = new_lh;
-            leg_low          = l;
-            bos_target       = l;
-            leg_start_time   = rates[new_lh_idx].time;
-            ext_time         = rates[i].time;
-            idm_valid        = false;
-            idm_taken        = false;
-            idm_level        = 0.0;
-            idm_confirm_time = 0;
+            MapSMCLegPOIs(rates, new_lh_idx, i, false, st.atr_val, st.zones, st.zone_cnt);
+            st.choch_target     = new_lh;
+            st.leg_high         = new_lh;
+            st.leg_low          = l;
+            st.bos_target       = l;
+            st.leg_start_time   = rates[new_lh_idx].time;
+            st.ext_time         = rates[i].time;
+            st.idm_valid        = false;
+            st.idm_taken        = false;
+            st.idm_level        = 0.0;
+            st.idm_confirm_time = 0;
+            ResetInternalSMCState(st);
             double back_idm = 0.0;
-            if(FindNearestValidIDMBackwards(rates, new_lh_idx, i, -1, leg_low, min_idm_dist, req_pivot, no_inside, back_idm))
+            if(FindNearestValidIDMBackwards(rates, new_lh_idx, i, -1, st.leg_low, min_idm_dist, req_pivot, no_inside, back_idm))
             {
-               idm_valid        = true;
-               idm_level        = back_idm;
-               idm_confirm_time = rates[i].time;
+               st.idm_valid        = true;
+               st.idm_level        = back_idm;
+               st.idm_confirm_time = rates[i].time;
             }
             return;
          }
-         else if(l < bos_target)
-         {
-            bos_target = l;
-         }
+         else if(l < st.bos_target)
+            st.bos_target = l;
       }
    }
+
+   // Update Layer 2 Internal (aktif hanya setelah External IDM terambil; inisialisasi selalu reversal dari External)
+   if(ext_idm_just_taken)
+      InitInternalFromValidExternal(rates, ext_idx, i, min_idm_dist, req_pivot, no_inside, st);
+   else if(st.int_active)
+      StepInternalSMCStructureBar(rates, i, min_idm_dist, req_pivot, no_inside, st);
 }
 
 // Bangun / perbarui cache struktur SMC secara inkremental O(1) per candle baru:
@@ -2700,6 +2948,7 @@ int GetOrBuildSMCBaseCache(const string sym, const ENUM_TIMEFRAMES tf, const int
       g_smc_cache[cache_idx].idm_mult             = -1.0;
       g_smc_cache[cache_idx].idm_req_pivot        = false;
       g_smc_cache[cache_idx].idm_no_inside        = false;
+      ResetInternalSMCState(g_smc_cache[cache_idx]);
    }
 
    g_smc_cache[cache_idx].sym       = sym;
@@ -2717,7 +2966,6 @@ int GetOrBuildSMCBaseCache(const string sym, const ENUM_TIMEFRAMES tf, const int
    // FAST INCREMENTAL UPDATE PATH (hanya aktif jika InpSMCEngineMode == SMC_ENGINE_INCREMENTAL):
    if(InpSMCEngineMode == SMC_ENGINE_INCREMENTAL && g_smc_cache[cache_idx].valid && g_smc_cache[cache_idx].last_closed_bar_time > 0 && cfg_matches_cache)
    {
-      // Pastikan jendela copy selalu mencakup leg_start_time & last_closed_bar_time (meski ada posisi/jeda panjang)
       int leg_bars_ago = (g_smc_cache[cache_idx].leg_start_time > 0)
                          ? iBarShift(sym, tf, g_smc_cache[cache_idx].leg_start_time, false)
                          : 100;
@@ -2752,48 +3000,12 @@ int GetOrBuildSMCBaseCache(const string sym, const ENUM_TIMEFRAMES tf, const int
             int max_inc_gap = MathMax(120, MathMin(600, max_hist / 2));
             if(last_idx >= 1 && last_idx < replay_end && (replay_end - last_idx) <= max_inc_gap)
             {
-               int         trend            = g_smc_cache[cache_idx].trend;
-               double      bos_target       = g_smc_cache[cache_idx].bos_target;
-               double      choch_target     = g_smc_cache[cache_idx].choch_target;
-               double      leg_high         = g_smc_cache[cache_idx].leg_high;
-               double      leg_low          = g_smc_cache[cache_idx].leg_low;
-               datetime    ext_time         = g_smc_cache[cache_idx].ext_time;
-               datetime    leg_start_time   = g_smc_cache[cache_idx].leg_start_time;
-               double      atr_val          = g_smc_cache[cache_idx].atr_val;
-               bool        idm_valid        = g_smc_cache[cache_idx].idm_valid;
-               bool        idm_taken        = g_smc_cache[cache_idx].idm_taken;
-               double      idm_level        = g_smc_cache[cache_idx].idm_level;
-               datetime    idm_confirm_time = g_smc_cache[cache_idx].idm_confirm_time;
-               int         zone_cnt         = g_smc_cache[cache_idx].zone_cnt;
-               SSMCPoiZone zones[64];
-               for(int z = 0; z < zone_cnt; z++) zones[z] = g_smc_cache[cache_idx].zones[z];
-
                for(int i = last_idx + 1; i <= replay_end; i++)
-               {
-                  StepSMCStructureBar(inc_rates, i, atr_p, idm_mult, req_pivot, no_inside,
-                                      trend, bos_target, choch_target,
-                                      leg_high, leg_low, ext_time, leg_start_time,
-                                      atr_val, idm_valid, idm_taken, idm_level,
-                                      idm_confirm_time, zones, zone_cnt);
-               }
+                  StepSMCStructureBar(inc_rates, i, atr_p, idm_mult, req_pivot, no_inside, g_smc_cache[cache_idx]);
 
-               CompactSMCPoiZones(zones, zone_cnt);
+               CompactSMCPoiZones(g_smc_cache[cache_idx].zones, g_smc_cache[cache_idx].zone_cnt);
+               CompactSMCPoiZones(g_smc_cache[cache_idx].int_zones, g_smc_cache[cache_idx].int_zone_cnt);
                g_smc_cache[cache_idx].last_closed_bar_time = inc_rates[replay_end].time;
-               g_smc_cache[cache_idx].trend                = trend;
-               g_smc_cache[cache_idx].bos_target           = bos_target;
-               g_smc_cache[cache_idx].choch_target         = choch_target;
-               g_smc_cache[cache_idx].leg_high             = leg_high;
-               g_smc_cache[cache_idx].leg_low              = leg_low;
-               g_smc_cache[cache_idx].ext_time             = ext_time;
-               g_smc_cache[cache_idx].leg_start_time       = leg_start_time;
-               g_smc_cache[cache_idx].atr_val              = atr_val;
-               g_smc_cache[cache_idx].idm_valid            = idm_valid;
-               g_smc_cache[cache_idx].idm_taken            = idm_taken;
-               g_smc_cache[cache_idx].idm_level            = idm_level;
-               g_smc_cache[cache_idx].idm_confirm_time     = idm_confirm_time;
-               g_smc_cache[cache_idx].zone_cnt             = zone_cnt;
-               for(int z = 0; z < zone_cnt; z++)
-                  g_smc_cache[cache_idx].zones[z] = zones[z];
                return cache_idx;
             }
          }
@@ -2807,6 +3019,7 @@ int GetOrBuildSMCBaseCache(const string sym, const ENUM_TIMEFRAMES tf, const int
    g_smc_cache[cache_idx].valid         = false;
    g_smc_cache[cache_idx].trend         = 0;
    g_smc_cache[cache_idx].zone_cnt      = 0;
+   ResetInternalSMCState(g_smc_cache[cache_idx]);
 
    int avail_bars = iBars(sym, tf);
    if(avail_bars < 40) return cache_idx;
@@ -2904,19 +3117,19 @@ int GetOrBuildSMCBaseCache(const string sym, const ENUM_TIMEFRAMES tf, const int
    int replay_end = n - 1 - shift - 1;
    if(start_trend == 0 || seed_idx < 0 || seed_idx > replay_end) return cache_idx;
 
-   int         trend            = start_trend;
-   double      bos_target       = seed_bos;
-   double      choch_target     = seed_choch;
-   double      leg_high         = (trend == 1) ? seed_bos   : seed_choch;
-   double      leg_low          = (trend == 1) ? seed_choch : seed_bos;
-   datetime    ext_time         = rates[seed_idx].time;
-   datetime    leg_start_time   = (seed_origin_t > 0) ? seed_origin_t : rates[seed_idx].time;
-   bool        idm_valid        = false;
-   bool        idm_taken        = false;
-   double      idm_level        = 0.0;
-   datetime    idm_confirm_time = 0;
-   SSMCPoiZone zones[64];
-   int         zone_cnt         = 0;
+   g_smc_cache[cache_idx].trend            = start_trend;
+   g_smc_cache[cache_idx].bos_target       = seed_bos;
+   g_smc_cache[cache_idx].choch_target     = seed_choch;
+   g_smc_cache[cache_idx].leg_high         = (start_trend == 1) ? seed_bos   : seed_choch;
+   g_smc_cache[cache_idx].leg_low          = (start_trend == 1) ? seed_choch : seed_bos;
+   g_smc_cache[cache_idx].ext_time         = rates[seed_idx].time;
+   g_smc_cache[cache_idx].leg_start_time   = (seed_origin_t > 0) ? seed_origin_t : rates[seed_idx].time;
+   g_smc_cache[cache_idx].idm_valid        = false;
+   g_smc_cache[cache_idx].idm_taken        = false;
+   g_smc_cache[cache_idx].idm_level        = 0.0;
+   g_smc_cache[cache_idx].idm_confirm_time = 0;
+   g_smc_cache[cache_idx].zone_cnt         = 0;
+   ResetInternalSMCState(g_smc_cache[cache_idx]);
 
    double atr_val = 0.0;
    int atr_start = MathMax(1, seed_idx - atr_p + 1);
@@ -2924,34 +3137,15 @@ int GetOrBuildSMCBaseCache(const string sym, const ENUM_TIMEFRAMES tf, const int
       atr_val += MathMax(rates[a].high - rates[a].low,
                  MathMax(MathAbs(rates[a].high - rates[a - 1].close), MathAbs(rates[a].low - rates[a - 1].close)));
    atr_val /= (double)MathMax(1, seed_idx - atr_start + 1);
+   g_smc_cache[cache_idx].atr_val = atr_val;
 
    for(int i = seed_idx + 1; i <= replay_end; i++)
-   {
-      StepSMCStructureBar(rates, i, atr_p, idm_mult, req_pivot, no_inside,
-                          trend, bos_target, choch_target,
-                          leg_high, leg_low, ext_time, leg_start_time,
-                          atr_val, idm_valid, idm_taken, idm_level,
-                          idm_confirm_time, zones, zone_cnt);
-   }
+      StepSMCStructureBar(rates, i, atr_p, idm_mult, req_pivot, no_inside, g_smc_cache[cache_idx]);
 
-   CompactSMCPoiZones(zones, zone_cnt);
+   CompactSMCPoiZones(g_smc_cache[cache_idx].zones, g_smc_cache[cache_idx].zone_cnt);
+   CompactSMCPoiZones(g_smc_cache[cache_idx].int_zones, g_smc_cache[cache_idx].int_zone_cnt);
    g_smc_cache[cache_idx].valid                = true;
    g_smc_cache[cache_idx].last_closed_bar_time = rates[replay_end].time;
-   g_smc_cache[cache_idx].trend                = trend;
-   g_smc_cache[cache_idx].bos_target           = bos_target;
-   g_smc_cache[cache_idx].choch_target         = choch_target;
-   g_smc_cache[cache_idx].leg_high             = leg_high;
-   g_smc_cache[cache_idx].leg_low              = leg_low;
-   g_smc_cache[cache_idx].ext_time             = ext_time;
-   g_smc_cache[cache_idx].leg_start_time       = leg_start_time;
-   g_smc_cache[cache_idx].atr_val              = atr_val;
-   g_smc_cache[cache_idx].idm_valid            = idm_valid;
-   g_smc_cache[cache_idx].idm_taken            = idm_taken;
-   g_smc_cache[cache_idx].idm_level            = idm_level;
-   g_smc_cache[cache_idx].idm_confirm_time     = idm_confirm_time;
-   g_smc_cache[cache_idx].zone_cnt             = zone_cnt;
-   for(int z = 0; z < zone_cnt; z++)
-      g_smc_cache[cache_idx].zones[z] = zones[z];
 
    return cache_idx;
 }
@@ -2966,7 +3160,79 @@ int SMCPoiKindTiePriority(const int kind)
    return 10;
 }
 
-// Evaluasi SELURUH kandidat sinyal aktif (SMC POI, SMC Breakout BOS/CHoCH, dan NEWS High Impact),
+bool IsSMCPoiWidthSane(const double ztop, const double zbot, const double spread, const double atr_val)
+{
+   double zw = ztop - zbot;
+   if(zw <= 0.0) return false;
+   if(spread > 0.0 && zw < spread * 1.5) return false;
+   if(atr_val > 0.0 && zw > atr_val * 2.5) return false;
+   return true;
+}
+
+bool HasCloseOpposingSMCPoi(const int cidx, const bool check_buy, const double entry_p, const double clear_dist)
+{
+   if(cidx < 0 || InpSMCOppPoiClearMult <= 0.0 || clear_dist <= 0.0) return false;
+   for(int z = 0; z < g_smc_cache[cidx].zone_cnt; z++)
+   {
+      if(g_smc_cache[cidx].zones[z].is_mitigated) continue;
+      if(g_smc_cache[cidx].zones[z].is_bull == check_buy) continue;
+      double ztop = g_smc_cache[cidx].zones[z].top;
+      double zbot = g_smc_cache[cidx].zones[z].bottom;
+      if(check_buy  && ((entry_p >= zbot && entry_p <= ztop) || (zbot > entry_p && (zbot - entry_p) < clear_dist))) return true;
+      if(!check_buy && ((entry_p >= zbot && entry_p <= ztop) || (ztop < entry_p && (entry_p - ztop) < clear_dist))) return true;
+   }
+   if(InpSMCDualLayer)
+   {
+      for(int z = 0; z < g_smc_cache[cidx].int_zone_cnt; z++)
+      {
+         if(g_smc_cache[cidx].int_zones[z].is_mitigated) continue;
+         if(g_smc_cache[cidx].int_zones[z].is_bull == check_buy) continue;
+         double ztop = g_smc_cache[cidx].int_zones[z].top;
+         double zbot = g_smc_cache[cidx].int_zones[z].bottom;
+         if(check_buy  && ((entry_p >= zbot && entry_p <= ztop) || (zbot > entry_p && (zbot - entry_p) < clear_dist))) return true;
+         if(!check_buy && ((entry_p >= zbot && entry_p <= ztop) || (ztop < entry_p && (entry_p - ztop) < clear_dist))) return true;
+      }
+   }
+   return false;
+}
+
+bool HasStrongSMCDisplacement(const double o, const double h, const double l, const double c,
+                              const double atr_val, const bool is_buy)
+{
+   if(atr_val <= 0.0) return false;
+   double body = is_buy ? (c - o) : (o - c);
+   if(body < atr_val) return false;
+   double ext_wick = is_buy ? (h - c) : (c - l);
+   return (ext_wick <= 0.35 * body);
+}
+
+bool ShouldAbortSMCReentry(const string sym, const ENUM_TIMEFRAMES tf, const bool buy_win,
+                           const double ref_p, string &out_reason)
+{
+   out_reason = "";
+   int cidx = GetOrBuildSMCBaseCache(sym, tf, 0);
+   if(cidx < 0 || !g_smc_cache[cidx].valid) return false;
+
+   int win_dir = buy_win ? 1 : -1;
+   if(g_smc_cache[cidx].trend != 0 && g_smc_cache[cidx].trend != win_dir)
+   {
+      out_reason = "ExtTrendFlip";
+      return true;
+   }
+   for(int z = 0; z < g_smc_cache[cidx].zone_cnt; z++)
+   {
+      if(g_smc_cache[cidx].zones[z].is_mitigated) continue;
+      if(g_smc_cache[cidx].zones[z].is_bull == buy_win) continue;
+      if(ref_p >= g_smc_cache[cidx].zones[z].bottom && ref_p <= g_smc_cache[cidx].zones[z].top)
+      {
+         out_reason = "HitOppExtPOI[" + SMCPoiKindToStr(g_smc_cache[cidx].zones[z].poi_kind) + "]";
+         return true;
+      }
+   }
+   return false;
+}
+
+// Evaluasi SELURUH kandidat sinyal aktif (SMC Dual-Layer POI/Alignment, Breakout BOS/CHoCH, dan NEWS High Impact),
 // beri skor kelengkapan syarat (Confluence Score), lalu pilih kandidat dengan skor TERTINGGI dulu;
 // jika skor seri barulah diurutkan berdasarkan tie_prio!
 bool EvaluateBestSignalCandidate(const int r, const bool check_buy, const int shift,
@@ -2997,7 +3263,7 @@ bool EvaluateBestSignalCandidate(const int r, const bool check_buy, const int sh
    double prev_h = eval_bars[1].high, prev_l = eval_bars[1].low;
    double min_sl_req = (g_rules[r].min_sl_spread_mult > 0.0 && spread > 0.0) ? (spread * g_rules[r].min_sl_spread_mult) : 0.0;
 
-   // Shared Confirmation Layer (ENG, HMR/SS, STOCH) — dipakai bersama oleh SMC POI, SMC Breakout (bonus), & NEWS
+   // Shared Confirmation Layer (ENG, HMR/SS, STOCH) — dipakai bersama oleh SMC & NEWS
    double conf_anchor = 0.0;
    int    conf_count  = 0;
    string conf_detail = "";
@@ -3009,7 +3275,7 @@ bool EvaluateBestSignalCandidate(const int r, const bool check_buy, const int sh
    bool any_raw_hit = false;
    bool any_passed_ha = false;
 
-   // --- 1. SMC + POI CANDIDATES (Retracement POI + Breakout BOS/CHoCH, keduanya dievaluasi tanpa early return!) ---
+   // --- 1. SMC + POI DUAL-LAYER CANDIDATES ---
    if(en_smc)
    {
       int cidx = GetOrBuildSMCBaseCache(sym, tf, shift);
@@ -3022,16 +3288,18 @@ bool EvaluateBestSignalCandidate(const int r, const bool check_buy, const int sh
          double leg_low      = g_smc_cache[cidx].leg_low;
          double atr_val      = g_smc_cache[cidx].atr_val;
          bool   idm_taken    = g_smc_cache[cidx].idm_taken;
+         bool   dir_matches  = (check_buy && trend == 1) || (!check_buy && trend == -1);
+         bool   strong_disp  = HasStrongSMCDisplacement(o, h, l, c, atr_val, check_buy);
+         bool   brk_conf_ok  = (!InpSMCBreakoutNeedConf || has_shared_conf || strong_disp);
+         double fib_mid      = (leg_high > leg_low) ? ((leg_high + leg_low) * 0.5) : 0.0;
+         double fib_deep     = (leg_high > leg_low)
+                               ? (check_buy ? (leg_high - (leg_high - leg_low) * 0.618) : (leg_low + (leg_high - leg_low) * 0.618))
+                               : 0.0;
+         bool   int_aligned  = (InpSMCDualLayer && g_smc_cache[cidx].int_active && g_smc_cache[cidx].int_trend == trend);
 
-         // 1A. Jalur Retracement POI (searah tren + 50% Fibo + zona POI aktif disentuh eval_bar ATAU bar sebelumnya saat reaksi + Shared Confirmation)
-         bool dir_matches = (check_buy && trend == 1) || (!check_buy && trend == -1);
-         if(dir_matches && leg_high > leg_low && has_shared_conf)
+         // 1A. External Retracement POI (wajib External IDM Taken jika InpSMCReqIdmForPoi aktif!)
+         if(dir_matches && leg_high > leg_low && has_shared_conf && (!InpSMCReqIdmForPoi || idm_taken))
          {
-            double fib_mid  = (leg_high + leg_low) * 0.5;
-            double fib_deep = check_buy ? (leg_high - (leg_high - leg_low) * 0.618)
-                                        : (leg_low  + (leg_high - leg_low) * 0.618);
-
-            // Hitung jumlah zona POI aktif yang bertumpuk pada harga saat ini (Confluence Bonus!)
             int overlap_cnt = 0;
             int matched_idx[16];
             int matched_cnt = 0;
@@ -3041,6 +3309,7 @@ bool EvaluateBestSignalCandidate(const int r, const bool check_buy, const int sh
                if(g_smc_cache[cidx].zones[z].is_bull != check_buy) continue;
                double ztop = g_smc_cache[cidx].zones[z].top;
                double zbot = g_smc_cache[cidx].zones[z].bottom;
+               if(!IsSMCPoiWidthSane(ztop, zbot, spread, atr_val)) continue;
                double zmid = (ztop + zbot) * 0.5;
                bool fib_ok = check_buy ? (zmid <= fib_mid) : (zmid >= fib_mid);
                if(!fib_ok) continue;
@@ -3073,13 +3342,19 @@ bool EvaluateBestSignalCandidate(const int r, const bool check_buy, const int sh
                                                     g_rules[r].sl_target_buy, g_rules[r].sl_target_sell);
                double sl_d = MathAbs(entry_p - sl_p);
                if(min_sl_req > 0.0 && sl_d < min_sl_req) continue;
+               if(InpSMCOppPoiClearMult > 0.0 && HasCloseOpposingSMCPoi(cidx, check_buy, entry_p, sl_d * InpSMCOppPoiClearMult))
+               {
+                  if(g_is_tester) g_tdiag.opp_poi_blocks++;
+                  continue;
+               }
 
-               int sc = 35; // Base POI Retracement (memiliki zona + konfirmasi)
-               sc += (15 * conf_count); // Makin banyak konfirmasi bersamaan (ENG+HMR+STOCH), makin tinggi skor!
-               sc += (10 * MathMin(3, MathMax(0, overlap_cnt - 1))); // Tumpukan confluence antar POI
+               int sc = 35;
+               sc += (15 * conf_count);
+               sc += (10 * MathMin(3, MathMax(0, overlap_cnt - 1)));
                bool deep_fib = check_buy ? (zmid <= fib_deep) : (zmid >= fib_deep);
                if(deep_fib) sc += 10;
                if(idm_taken) sc += 10;
+               if(int_aligned) sc += 15; // Tier 1 Synergy: External POI + Internal Alignment!
                if(is_combo_mode && ha_ok) sc += 10;
                if(spread > 0.0 && sl_d >= spread * 3.0) sc += 5;
 
@@ -3095,13 +3370,155 @@ bool EvaluateBestSignalCandidate(const int r, const bool check_buy, const int sh
             }
          }
 
-         // 1B. Jalur Breakout CHoCH / BOS (tetap dievaluasi sejajar dalam sistem scoring!)
+         // 1B. Dual-Layer Internal Candidates (hanya saat External IDM terambil -> Internal aktif)
+         if(InpSMCDualLayer && g_smc_cache[cidx].int_active && g_smc_cache[cidx].int_trend != 0)
+         {
+            int itrend        = g_smc_cache[cidx].int_trend;
+            double il_hi      = g_smc_cache[cidx].int_leg_high;
+            double il_lo      = g_smc_cache[cidx].int_leg_low;
+            double il_mid     = (il_hi > il_lo) ? ((il_hi + il_lo) * 0.5) : 0.0;
+            bool i_choch_live = dir_matches && (itrend != trend) &&
+                                ((check_buy && c > g_smc_cache[cidx].int_choch_target) ||
+                                 (!check_buy && c < g_smc_cache[cidx].int_choch_target));
+            bool i_choch_bar1 = dir_matches && int_aligned &&
+                                (g_smc_cache[cidx].int_last_choch_time == g_smc_cache[cidx].last_closed_bar_time) &&
+                                (g_smc_cache[cidx].int_last_event_dir == (check_buy ? 1 : -1));
+
+            // 1B-i: Pro-Trend Internal Retracement POI (iPOI) setelah Internal iCHoCH selaras dengan External
+            if(dir_matches && int_aligned && il_hi > il_lo && has_shared_conf &&
+               (g_smc_cache[cidx].int_idm_taken || i_choch_bar1))
+            {
+               for(int z = g_smc_cache[cidx].int_zone_cnt - 1; z >= 0 && cand_cnt < 16; z--)
+               {
+                  if(g_smc_cache[cidx].int_zones[z].is_mitigated) continue;
+                  if(g_smc_cache[cidx].int_zones[z].is_bull != check_buy) continue;
+                  double ztop = g_smc_cache[cidx].int_zones[z].top;
+                  double zbot = g_smc_cache[cidx].int_zones[z].bottom;
+                  if(!IsSMCPoiWidthSane(ztop, zbot, spread, atr_val)) continue;
+                  double zmid = (ztop + zbot) * 0.5;
+                  bool ext_half_ok = (fib_mid <= 0.0) || (check_buy ? (zmid <= fib_mid) : (zmid >= fib_mid));
+                  bool int_half_ok = check_buy ? (zmid <= il_mid) : (zmid >= il_mid);
+                  if(!ext_half_ok && !int_half_ok) continue;
+
+                  if((l <= ztop && h >= zbot) || (prev_l <= ztop && prev_h >= zbot))
+                  {
+                     any_raw_hit = true;
+                     if(g_is_tester) g_tdiag.smc_int_hits++;
+                     if(!ha_ok) continue;
+                     any_passed_ha = true;
+
+                     double sl_ref = (conf_anchor > 0.0) ? conf_anchor : entry_p;
+                     double sl_p   = ComputeStopLossPrice(sym, tf, ptype, sl_ref, entry_p, spread, digits,
+                                                          g_rules[r].sl_mode, g_rules[r].sl_value,
+                                                          g_rules[r].sl_target_buy, g_rules[r].sl_target_sell);
+                     double sl_d = MathAbs(entry_p - sl_p);
+                     if(min_sl_req > 0.0 && sl_d < min_sl_req) continue;
+                     if(InpSMCOppPoiClearMult > 0.0 && HasCloseOpposingSMCPoi(cidx, check_buy, entry_p, sl_d * InpSMCOppPoiClearMult))
+                     {
+                        if(g_is_tester) g_tdiag.opp_poi_blocks++;
+                        continue;
+                     }
+
+                     int sc = 35 + (15 * conf_count) + 10; // Pro-trend Internal Alignment
+                     if(ext_half_ok && int_half_ok) sc += 10;
+                     if(is_combo_mode && ha_ok) sc += 10;
+                     if(spread > 0.0 && sl_d >= spread * 3.0) sc += 5;
+
+                     cands[cand_cnt].sig_name   = is_combo_mode ? "COMBO[SMC[iPOI]+HA]" : "SMC[iPOI]";
+                     cands[cand_cnt].sl_price   = sl_p;
+                     cands[cand_cnt].score      = sc;
+                     cands[cand_cnt].tie_prio   = 55;
+                     cands[cand_cnt].has_poi    = true;
+                     cands[cand_cnt].poi_top    = ztop;
+                     cands[cand_cnt].poi_bottom = zbot;
+                     cand_cnt++;
+                     break;
+                  }
+               }
+            }
+
+            // 1B-ii: Pro-Trend Internal Alignment Trigger (iCHoCH di area Discount/Premium External)
+            bool ext_zone_side_ok = (fib_mid <= 0.0) || (check_buy ? (c <= fib_mid || l <= fib_mid) : (c >= fib_mid || h >= fib_mid));
+            if((i_choch_live || i_choch_bar1) && ext_zone_side_ok && brk_conf_ok && cand_cnt < 16)
+            {
+               any_raw_hit = true;
+               if(g_is_tester) g_tdiag.smc_int_hits++;
+               if(ha_ok)
+               {
+                  any_passed_ha = true;
+                  double sl_ref = (conf_anchor > 0.0) ? conf_anchor : entry_p;
+                  double sl_p   = ComputeStopLossPrice(sym, tf, ptype, sl_ref, entry_p, spread, digits,
+                                                       g_rules[r].sl_mode, g_rules[r].sl_value,
+                                                       g_rules[r].sl_target_buy, g_rules[r].sl_target_sell);
+                  double sl_d = MathAbs(entry_p - sl_p);
+                  if(min_sl_req <= 0.0 || sl_d >= min_sl_req)
+                  {
+                     if(InpSMCOppPoiClearMult > 0.0 && HasCloseOpposingSMCPoi(cidx, check_buy, entry_p, sl_d * InpSMCOppPoiClearMult))
+                     {
+                        if(g_is_tester) g_tdiag.opp_poi_blocks++;
+                     }
+                     else
+                     {
+                        int sc = 35 + (15 * conf_count) + (strong_disp ? 10 : 0);
+                        if(is_combo_mode && ha_ok) sc += 10;
+                        if(spread > 0.0 && sl_d >= spread * 3.0) sc += 5;
+
+                        cands[cand_cnt].sig_name   = is_combo_mode ? "COMBO[SMC[iCHoCH]+HA]" : "SMC[iCHoCH]";
+                        cands[cand_cnt].sl_price   = sl_p;
+                        cands[cand_cnt].score      = sc;
+                        cands[cand_cnt].tie_prio   = 45;
+                        cands[cand_cnt].has_poi    = false;
+                        cands[cand_cnt].poi_top    = 0.0;
+                        cands[cand_cnt].poi_bottom = 0.0;
+                        cand_cnt++;
+                     }
+                  }
+               }
+            }
+
+            // 1B-iii: Opsional Counter-Trend iBOS (Default OFF agar tidak melawan External)
+            if(InpSMCAllowCounterInt && !dir_matches && g_smc_cache[cidx].int_idm_taken && brk_conf_ok && cand_cnt < 16)
+            {
+               bool ibos_ct = (itrend == 1 && check_buy && c > g_smc_cache[cidx].int_bos_target) ||
+                              (itrend == -1 && !check_buy && c < g_smc_cache[cidx].int_bos_target);
+               if(ibos_ct)
+               {
+                  any_raw_hit = true;
+                  if(g_is_tester) g_tdiag.smc_int_hits++;
+                  if(ha_ok)
+                  {
+                     any_passed_ha = true;
+                     double sl_ref = (conf_anchor > 0.0) ? conf_anchor : entry_p;
+                     double sl_p   = ComputeStopLossPrice(sym, tf, ptype, sl_ref, entry_p, spread, digits,
+                                                          g_rules[r].sl_mode, g_rules[r].sl_value,
+                                                          g_rules[r].sl_target_buy, g_rules[r].sl_target_sell);
+                     double sl_d = MathAbs(entry_p - sl_p);
+                     double ct_clr = MathMax(1.5, InpSMCOppPoiClearMult);
+                     if((min_sl_req <= 0.0 || sl_d >= min_sl_req) && !HasCloseOpposingSMCPoi(cidx, check_buy, entry_p, sl_d * ct_clr))
+                     {
+                        int sc = 25 + (15 * conf_count) + (strong_disp ? 10 : 0);
+                        if(is_combo_mode && ha_ok) sc += 10;
+                        cands[cand_cnt].sig_name   = is_combo_mode ? "COMBO[SMC[iBOS]+HA]" : "SMC[iBOS]";
+                        cands[cand_cnt].sl_price   = sl_p;
+                        cands[cand_cnt].score      = sc;
+                        cands[cand_cnt].tie_prio   = 15;
+                        cands[cand_cnt].has_poi    = false;
+                        cands[cand_cnt].poi_top    = 0.0;
+                        cands[cand_cnt].poi_bottom = 0.0;
+                        cand_cnt++;
+                     }
+                  }
+               }
+            }
+         }
+
+         // 1C. Validated Breakout CHoCH / BOS External (Wajib Shared Conf atau Strong Displacement jika InpSMCBreakoutNeedConf=true!)
          bool is_choch = (trend == 1 && !check_buy && c < choch_target) ||
                          (trend == -1 && check_buy && c > choch_target);
          bool is_bos   = (trend == 1 && check_buy && idm_taken && c > bos_target) ||
                          (trend == -1 && !check_buy && idm_taken && c < bos_target);
 
-         if((is_choch || is_bos) && cand_cnt < 16)
+         if((is_choch || is_bos) && brk_conf_ok && cand_cnt < 16)
          {
             any_raw_hit = true;
             if(g_is_tester) g_tdiag.smc_brk_hits++;
@@ -3114,21 +3531,29 @@ bool EvaluateBestSignalCandidate(const int r, const bool check_buy, const int sh
                double sl_d = MathAbs(entry_p - sl_p);
                if(min_sl_req <= 0.0 || sl_d >= min_sl_req)
                {
-                  int sc = 25; // Base Breakout BOS/CHoCH
-                  sc += (15 * conf_count); // Jika breakout sekaligus terkonfirmasi ENG/HMR/STOCH -> skor naik
-                  if(atr_val > 0.0 && MathAbs(c - o) >= 0.7 * atr_val) sc += 10; // Strong impulse body
-                  if(is_combo_mode && ha_ok) sc += 10;
-                  if(spread > 0.0 && sl_d >= spread * 3.0) sc += 5;
+                  if(InpSMCOppPoiClearMult > 0.0 && HasCloseOpposingSMCPoi(cidx, check_buy, entry_p, sl_d * InpSMCOppPoiClearMult))
+                  {
+                     if(g_is_tester) g_tdiag.opp_poi_blocks++;
+                  }
+                  else
+                  {
+                     int sc = 25;
+                     sc += (15 * conf_count);
+                     if(strong_disp) sc += 10;
+                     else if(atr_val > 0.0 && MathAbs(c - o) >= 0.7 * atr_val) sc += 5;
+                     if(is_combo_mode && ha_ok) sc += 10;
+                     if(spread > 0.0 && sl_d >= spread * 3.0) sc += 5;
 
-                  string bstr = is_choch ? "CHOCH" : "BOS";
-                  cands[cand_cnt].sig_name   = is_combo_mode ? ("COMBO[SMC[" + bstr + "]+HA]") : ("SMC[" + bstr + "]");
-                  cands[cand_cnt].sl_price   = sl_p;
-                  cands[cand_cnt].score      = sc;
-                  cands[cand_cnt].tie_prio   = is_choch ? 25 : 20;
-                  cands[cand_cnt].has_poi    = false;
-                  cands[cand_cnt].poi_top    = 0.0;
-                  cands[cand_cnt].poi_bottom = 0.0;
-                  cand_cnt++;
+                     string bstr = is_choch ? "CHOCH" : "BOS";
+                     cands[cand_cnt].sig_name   = is_combo_mode ? ("COMBO[SMC[" + bstr + "]+HA]") : ("SMC[" + bstr + "]");
+                     cands[cand_cnt].sl_price   = sl_p;
+                     cands[cand_cnt].score      = sc;
+                     cands[cand_cnt].tie_prio   = is_choch ? 25 : 20;
+                     cands[cand_cnt].has_poi    = false;
+                     cands[cand_cnt].poi_top    = 0.0;
+                     cands[cand_cnt].poi_bottom = 0.0;
+                     cand_cnt++;
+                  }
                }
             }
          }
@@ -3196,10 +3621,10 @@ bool EvaluateBestSignalCandidate(const int r, const bool check_buy, const int sh
 
 //+------------------------------------------------------------------+
 //| REALTIME TICK ORDERFLOW FILTER & BURST METRICS SNAPSHOT          |
-//| 1. Bid/Ask Imbalance (DOM or CopyTicks directional pressure)     |
+//| 1. Bid/Ask Imbalance (Trade Flags / Opt DOM / MQL5 Bid+Ask Delta)|
 //| 2. Tick Volume Spike vs baseline windows                         |
 //| 3. Tick Speed Acceleration (ticks/sec burst vs baseline)         |
-//| Default Mode: TICK_FLOW_BURST2 (Vol + Speed, tanpa Imbalance)    |
+//| Default Mode: TICK_FLOW_ALL (BST ALL: Imb + Vol + Speed)         |
 //+------------------------------------------------------------------+
 bool MeasureRealtimeOrderflow(const string sym, const bool is_buy,
                               const int window_sec, const int min_burst_ticks,
@@ -3221,6 +3646,9 @@ bool MeasureRealtimeOrderflow(const string sym, const bool is_buy,
       out_err = "No live tick";
       return false;
    }
+
+   double pt_t = SymbolInfoDouble(sym, SYMBOL_POINT);
+   if(pt_t <= 0.0) pt_t = 0.00001;
 
    ulong now_ms   = (ulong)last_tick.time_msc;
    ulong from_ms  = (now_ms > (ulong)total_sec * 1000) ? (now_ms - (ulong)total_sec * 1000) : 0;
@@ -3273,29 +3701,36 @@ bool MeasureRealtimeOrderflow(const string sym, const bool is_buy,
             buy_press += tv;
          else if(is_sell_tick && !is_buy_tick)
             sell_press += tv;
-         else if(i > 0)
+         else if(i > 0 && ((ticks[i].flags & (TICK_FLAG_ASK | TICK_FLAG_BID)) != 0 ||
+                           ticks[i].bid != ticks[i - 1].bid || ticks[i].ask != ticks[i - 1].ask))
          {
-            double d_bid = ticks[i].bid - ticks[i - 1].bid;
-            double d_ask = ticks[i].ask - ticks[i - 1].ask;
-            if(d_ask > 0.0 || d_bid > 0.0)      buy_press  += tv;
-            else if(d_bid < 0.0 || d_ask < 0.0) sell_press += tv;
+            // MQL5 Book best practice untuk Forex/ECN/Zero-Spread/Standard (INFO_TICKS):
+            // Akumulasi delta (ask + bid) dalam satuan point (anti bias pelebaran spread & presisi di 0-spread).
+            double s_cur  = (ticks[i].ask > 0.0)     ? (ticks[i].ask + ticks[i].bid)         : (ticks[i].bid * 2.0);
+            double s_prev = (ticks[i - 1].ask > 0.0) ? (ticks[i - 1].ask + ticks[i - 1].bid) : (ticks[i - 1].bid * 2.0);
+            double d_pts  = MathRound((s_cur - s_prev) / pt_t);
+            if(d_pts > 0.0)      buy_press  += d_pts;
+            else if(d_pts < 0.0) sell_press += (-d_pts);
          }
       }
    }
 
    double dom_bid_vol = 0.0, dom_ask_vol = 0.0;
-   MqlBookInfo book[];
-   if(MarketBookGet(sym, book))
+   if(InpTickUseDOM)
    {
-      for(int b = 0; b < ArraySize(book); b++)
+      MqlBookInfo book[];
+      if(MarketBookGet(sym, book))
       {
-         double bv = (book[b].volume_real > 0.0) ? book[b].volume_real : (double)book[b].volume;
-         if(book[b].type == BOOK_TYPE_BUY  || book[b].type == BOOK_TYPE_BUY_MARKET)  dom_bid_vol += bv;
-         if(book[b].type == BOOK_TYPE_SELL || book[b].type == BOOK_TYPE_SELL_MARKET) dom_ask_vol += bv;
+         for(int b = 0; b < ArraySize(book); b++)
+         {
+            double bv = (book[b].volume_real > 0.0) ? book[b].volume_real : (double)book[b].volume;
+            if(book[b].type == BOOK_TYPE_BUY  || book[b].type == BOOK_TYPE_BUY_MARKET)  dom_bid_vol += bv;
+            if(book[b].type == BOOK_TYPE_SELL || book[b].type == BOOK_TYPE_SELL_MARKET) dom_ask_vol += bv;
+         }
       }
    }
 
-   out_use_dom    = (dom_bid_vol > 0.0 && dom_ask_vol > 0.0);
+   out_use_dom    = (InpTickUseDOM && dom_bid_vol > 0.0 && dom_ask_vol > 0.0);
    double lhs_vol = out_use_dom ? (is_buy ? dom_bid_vol : dom_ask_vol) : (is_buy ? buy_press  : sell_press);
    double rhs_vol = out_use_dom ? (is_buy ? dom_ask_vol : dom_bid_vol) : (is_buy ? sell_press : buy_press);
    out_imb        = (rhs_vol > 0.0) ? (lhs_vol / rhs_vol) : (lhs_vol > 0.0 ? 9.99 : 0.0);
@@ -3661,6 +4096,7 @@ string SignalNameToCommentTag(const string sig_name)
    if(StringFind(sig_name, "COMBO[SMC[") == 0)
    {
       string inner = StringSubstr(sig_name, 6, StringLen(sig_name) - 10);
+      StringReplace(inner, "iCHoCH", "iCH");
       StringReplace(inner, "CHOCH", "CH");
       StringReplace(inner, "IFVG", "IFV");
       return inner + "+HA";
@@ -4268,85 +4704,101 @@ void ProcessBEProtection()
       }
 
       // STEP B3 (ExpV2 Additive): Dynamic Realtime Tick-Burst Trailing TP
-      // Berjalan berdampingan dengan Trail TP lama (RelVol). Menggeser TP searah tick realtime jika KETIGA metrik burst
-      // (Imbalance, Volume, Speed) >= level saat entri awal (atau >= threshold default bila dibuka tanpa burst).
+      // Disamakan dengan ambang progres Trail TP V1 (default >= 80% jarak TP1 via TrailExtRemPct = 20%)
+      // agar posisi tidak prematur ditarik ke BE maupun membatalkan Stop Order sejak +1 spread!
       if(g_be_list[i].enable_rt_trail_tp && cur_tp > 0.0)
       {
          double live_p = (ptype == POSITION_TYPE_BUY) ? bid : ask;
-         if(g_be_list[i].rt_last_ref_price <= 0.0) g_be_list[i].rt_last_ref_price = open_p;
-         double delta = (ptype == POSITION_TYPE_BUY) ? (live_p - g_be_list[i].rt_last_ref_price)
-                                                     : (g_be_list[i].rt_last_ref_price - live_p);
-         double min_step = MathMax(GetSmartPipSize(sym), spread);
-         if(min_step <= 0.0) min_step = pt * 10.0;
+         double base_tp_d_rt = (g_be_list[i].initial_tp_dist > 0.0) ? g_be_list[i].initial_tp_dist : MathAbs(cur_tp - open_p);
+         double ext_pct_rt   = (g_be_list[i].trail_ext_pct > 0.0) ? (g_be_list[i].trail_ext_pct / 100.0) : (InpTrailExtRemPct / 100.0);
+         double ext_rem_rt   = (ptype == POSITION_TYPE_BUY) ? (cur_tp - bid) : (ask - cur_tp);
+         double ext_gain_rt  = (ptype == POSITION_TYPE_BUY) ? (bid - open_p) : (open_p - ask);
+         bool   rt_prog_ok   = (base_tp_d_rt > 0.0) && (ext_rem_rt <= base_tp_d_rt * ext_pct_rt) && (ext_gain_rt >= base_tp_d_rt * (1.0 - ext_pct_rt));
 
-         if(delta >= min_step)
+         if(!rt_prog_ok)
          {
-            // Advance watermark smoothly regardless so resumed burst never leaps stale distance
-            g_be_list[i].rt_last_ref_price = live_p;
+            // Belum mencapai zona ambang TP (80% TP1) -> geser watermark secara halus tanpa memanggil CopyTicksRange!
+            if(g_be_list[i].rt_last_ref_price <= 0.0) g_be_list[i].rt_last_ref_price = live_p;
+            else if(ptype == POSITION_TYPE_BUY  && live_p > g_be_list[i].rt_last_ref_price) g_be_list[i].rt_last_ref_price = live_p;
+            else if(ptype == POSITION_TYPE_SELL && live_p < g_be_list[i].rt_last_ref_price) g_be_list[i].rt_last_ref_price = live_p;
+         }
+         else
+         {
+            if(g_be_list[i].rt_last_ref_price <= 0.0) g_be_list[i].rt_last_ref_price = live_p;
+            double delta = (ptype == POSITION_TYPE_BUY) ? (live_p - g_be_list[i].rt_last_ref_price)
+                                                        : (g_be_list[i].rt_last_ref_price - live_p);
+            double min_step = MathMax(GetSmartPipSize(sym), spread);
+            if(min_step <= 0.0) min_step = pt * 10.0;
 
-            int r_idx_rt = (g_be_list[i].rule_id > 0) ? FindRuleIndexById(g_be_list[i].rule_id) : g_be_list[i].rule_idx;
-            int w_sec_rt = (r_idx_rt >= 0 && r_idx_rt < ArraySize(g_rules)) ? g_rules[r_idx_rt].tick_window_sec : InpTickWindowSec;
-            int mb_rt    = (r_idx_rt >= 0 && r_idx_rt < ArraySize(g_rules)) ? g_rules[r_idx_rt].tick_min_burst  : InpTickMinBurst;
-
-            double rt_imb = 0.0, rt_vol = 0.0, rt_spd = 0.0;
-            int rt_bt = 0, rt_ft = 0; bool rt_dom = false; string rt_err = "";
-            if(MeasureRealtimeOrderflow(sym, (ptype == POSITION_TYPE_BUY), w_sec_rt, mb_rt,
-                                        rt_imb, rt_vol, rt_spd, rt_bt, rt_ft, rt_dom, rt_err))
+            if(delta >= min_step)
             {
-               bool burst3_ok = (rt_imb >= g_be_list[i].init_burst_imb &&
-                                 rt_vol >= g_be_list[i].init_burst_vol &&
-                                 rt_spd >= g_be_list[i].init_burst_spd);
-               if(burst3_ok)
+               // Advance watermark smoothly regardless so resumed burst never leaps stale distance
+               g_be_list[i].rt_last_ref_price = live_p;
+
+               int r_idx_rt = (g_be_list[i].rule_id > 0) ? FindRuleIndexById(g_be_list[i].rule_id) : g_be_list[i].rule_idx;
+               int w_sec_rt = (r_idx_rt >= 0 && r_idx_rt < ArraySize(g_rules)) ? g_rules[r_idx_rt].tick_window_sec : InpTickWindowSec;
+               int mb_rt    = (r_idx_rt >= 0 && r_idx_rt < ArraySize(g_rules)) ? g_rules[r_idx_rt].tick_min_burst  : InpTickMinBurst;
+
+               double rt_imb = 0.0, rt_vol = 0.0, rt_spd = 0.0;
+               int rt_bt = 0, rt_ft = 0; bool rt_dom = false; string rt_err = "";
+               if(MeasureRealtimeOrderflow(sym, (ptype == POSITION_TYPE_BUY), w_sec_rt, mb_rt,
+                                           rt_imb, rt_vol, rt_spd, rt_bt, rt_ft, rt_dom, rt_err))
                {
-                  double new_tp = (ptype == POSITION_TYPE_BUY) ? NormalizeDouble(cur_tp + delta, digits)
-                                                               : NormalizeDouble(cur_tp - delta, digits);
-                  double new_sl = cur_sl;
-                  bool do_primary_be = !g_be_list[i].is_runner;
-                  if(do_primary_be)
+                  bool burst3_ok = (rt_imb >= g_be_list[i].init_burst_imb &&
+                                    rt_vol >= g_be_list[i].init_burst_vol &&
+                                    rt_spd >= g_be_list[i].init_burst_spd);
+                  if(burst3_ok)
                   {
-                     double be_sl = (ptype == POSITION_TYPE_BUY) ? NormalizeDouble(open_p + be_offset, digits)
-                                                                 : NormalizeDouble(open_p - be_offset, digits);
-                     if(ptype == POSITION_TYPE_BUY  && (bid - be_sl) >= min_safe_dist && be_sl > new_sl + eps) new_sl = be_sl;
-                     if(ptype == POSITION_TYPE_SELL && (be_sl - ask) >= min_safe_dist && (new_sl == 0.0 || be_sl < new_sl - eps)) new_sl = be_sl;
-                  }
-
-                  bool tp_valid = (ptype == POSITION_TYPE_BUY) ? (new_tp > cur_tp + pt) : (new_tp < cur_tp - pt);
-                  if(tp_valid && m_trade.PositionModify(tkt, new_sl, new_tp))
-                  {
-                     if(g_be_list[i].prev_tp_level <= 0.0) g_be_list[i].prev_tp_level = cur_tp;
-                     double old_tp_log = cur_tp;
-                     cur_tp = new_tp;
-                     cur_sl = new_sl;
-                     if(g_is_tester) g_tdiag.rt_trail_triggers++;
-
+                     double new_tp = (ptype == POSITION_TYPE_BUY) ? NormalizeDouble(cur_tp + delta, digits)
+                                                                  : NormalizeDouble(cur_tp - delta, digits);
+                     double new_sl = cur_sl;
+                     bool do_primary_be = !g_be_list[i].is_runner;
                      if(do_primary_be)
                      {
-                        bool sl_now_be = (ptype == POSITION_TYPE_BUY) ? (cur_sl > open_p + eps) : (cur_sl > 0.0 && cur_sl < open_p - eps);
-                        if(sl_now_be)
-                        {
-                           g_be_list[i].be_applied = true;
-                           if(g_be_list[i].be_bar_time == 0) g_be_list[i].be_bar_time = iTime(sym, g_be_list[i].timeframe, 0);
-                        }
-                        if(!g_be_list[i].cleared_stop_on_tr && r_idx_rt >= 0 && r_idx_rt < ArraySize(g_rules))
-                        {
-                           CancelCyclePendingOrders(r_idx_rt);
-                           g_rules[r_idx_rt].wave_stop_placed = true;
-                           for(int k = 0; k < g_rules[r_idx_rt].wave_pos_cnt; k++)
-                           {
-                              ulong r_tk = g_rules[r_idx_rt].wave_pos_tickets[k];
-                              if(r_tk != tkt && g_rules[r_idx_rt].wave_pos_is_runner[k] && PositionSelectByTicket(r_tk))
-                                 MarkRunnerForImmediateBE(r_tk);
-                           }
-                           m_position.SelectByTicket(tkt);
-                           g_be_list[i].cleared_stop_on_tr = true;
-                           SyncRuleIdsAndSave();
-                        }
+                        double be_sl = (ptype == POSITION_TYPE_BUY) ? NormalizeDouble(open_p + be_offset, digits)
+                                                                    : NormalizeDouble(open_p - be_offset, digits);
+                        if(ptype == POSITION_TYPE_BUY  && (bid - be_sl) >= min_safe_dist && be_sl > new_sl + eps) new_sl = be_sl;
+                        if(ptype == POSITION_TYPE_SELL && (be_sl - ask) >= min_safe_dist && (new_sl == 0.0 || be_sl < new_sl - eps)) new_sl = be_sl;
                      }
-                     PrintFormat("[RT TRAIL TP] %s #%I64u (%s) Burst(%.2f/%.2f/%.2f >= %.2f/%.2f/%.2f) | TP %.5f -> %.5f | SL=%.5f",
-                                 sym, tkt, (ptype == POSITION_TYPE_BUY ? "BUY" : "SELL"),
-                                 rt_imb, rt_vol, rt_spd,
-                                 g_be_list[i].init_burst_imb, g_be_list[i].init_burst_vol, g_be_list[i].init_burst_spd,
-                                 old_tp_log, cur_tp, cur_sl);
+
+                     bool tp_valid = (ptype == POSITION_TYPE_BUY) ? (new_tp > cur_tp + pt) : (new_tp < cur_tp - pt);
+                     if(tp_valid && m_trade.PositionModify(tkt, new_sl, new_tp))
+                     {
+                        if(g_be_list[i].prev_tp_level <= 0.0) g_be_list[i].prev_tp_level = cur_tp;
+                        double old_tp_log = cur_tp;
+                        cur_tp = new_tp;
+                        cur_sl = new_sl;
+                        if(g_is_tester) g_tdiag.rt_trail_triggers++;
+
+                        if(do_primary_be)
+                        {
+                           bool sl_now_be = (ptype == POSITION_TYPE_BUY) ? (cur_sl > open_p + eps) : (cur_sl > 0.0 && cur_sl < open_p - eps);
+                           if(sl_now_be)
+                           {
+                              g_be_list[i].be_applied = true;
+                              if(g_be_list[i].be_bar_time == 0) g_be_list[i].be_bar_time = iTime(sym, g_be_list[i].timeframe, 0);
+                           }
+                           if(!g_be_list[i].cleared_stop_on_tr && r_idx_rt >= 0 && r_idx_rt < ArraySize(g_rules))
+                           {
+                              CancelCyclePendingOrders(r_idx_rt);
+                              g_rules[r_idx_rt].wave_stop_placed = true;
+                              for(int k = 0; k < g_rules[r_idx_rt].wave_pos_cnt; k++)
+                              {
+                                 ulong r_tk = g_rules[r_idx_rt].wave_pos_tickets[k];
+                                 if(r_tk != tkt && g_rules[r_idx_rt].wave_pos_is_runner[k] && PositionSelectByTicket(r_tk))
+                                    MarkRunnerForImmediateBE(r_tk);
+                              }
+                              m_position.SelectByTicket(tkt);
+                              g_be_list[i].cleared_stop_on_tr = true;
+                              SyncRuleIdsAndSave();
+                           }
+                        }
+                        PrintFormat("[RT TRAIL TP] %s #%I64u (%s) Burst(%.2f/%.2f/%.2f >= %.2f/%.2f/%.2f) | TP %.5f -> %.5f | SL=%.5f",
+                                    sym, tkt, (ptype == POSITION_TYPE_BUY ? "BUY" : "SELL"),
+                                    rt_imb, rt_vol, rt_spd,
+                                    g_be_list[i].init_burst_imb, g_be_list[i].init_burst_vol, g_be_list[i].init_burst_spd,
+                                    old_tp_log, cur_tp, cur_sl);
+                     }
                   }
                }
             }
@@ -6397,7 +6849,7 @@ void CreateDashboardUI()
    CreateRect("WIN_BG",  root_x, root_y, win_w, win_h, CLR_PANEL_BG, CLR_BORDER_HARD);
    CreateRect("WIN_TOP", root_x, root_y, win_w, 36,    CLR_CARD_BG,  CLR_BORDER_HARD);
    CreateLabel("WIN_TITLE", root_x + 14, root_y + 9, "STOP-REVERSE EXPV2 TRADER", CLR_GOLD_NEON, 10, true);
-   CreateLabel("WIN_TAG",   root_x + 244, root_y + 11, "[SMC+NEWS | DYN STOP | BST2 | RT TRAIL]", CLR_CYAN_NEON, 8, true);
+   CreateLabel("WIN_TAG",   root_x + 244, root_y + 11, "[SMC+NEWS | DYN STOP | BST ALL | RT TRAIL]", CLR_CYAN_NEON, 8, true);
 
    // Point 9: 3 Separate Push Notification Checkboxes right in top bar (Default ALL ON)
    CreateLabel("LBL_NOTIF_TOP", root_x + 560, root_y + 11, "PUSH:", CLR_TEXT_MED, 8, true);
@@ -6672,7 +7124,7 @@ void CreateDashboardUI()
    if(g_form_tf_logic == TICK_FLOW_CALM_ALL) { tf_lbl = "TF: CLM ALL"; tf_clr = CLR_BULL_NEON; }
    if(g_form_tf_logic == TICK_FLOW_CALM_ANY) { tf_lbl = "TF: CLM ANY"; tf_clr = CLR_TEXT_PURE; }
    CreateButton("BTN_TF_LOGIC", root_x + 456, ry, 78, 20, tf_lbl,
-                (g_form_tf_logic == TICK_FLOW_BURST2) ? CLR_POWER_ON_BG : CLR_PANEL_BG, tf_clr, tf_clr);
+                (g_form_tf_logic == TICK_FLOW_ALL) ? CLR_POWER_ON_BG : CLR_PANEL_BG, tf_clr, tf_clr);
    }
    else
    {
@@ -7578,8 +8030,8 @@ void PrintTesterDiagnostics()
    Print("================ [STOP-REVERSE EXPV2 TESTER DIAGNOSTICS] ================");
    PrintFormat("Mode: %s | TF: %s | SMC_Engine: %s | QuietBlk: %I64d | AntiChopBlk: %I64d | SmartReEntryRevert: %I64d | EntriesOpened: %I64d",
                mode_s, TimeframeToShortStr(InpTimeframe), smc_m, g_tdiag.quiet_hour_blocks, g_tdiag.anti_chop_blocks, g_tdiag.smart_reentry_reverts, g_tdiag.entries_opened);
-   PrintFormat("RawHits  -> SMC_POI: %I64d | SMC_BRK: %I64d | NEWS: %I64d | ComboHA_Fail: %I64d",
-               g_tdiag.smc_poi_hits, g_tdiag.smc_brk_hits, g_tdiag.news_hits, g_tdiag.combo_ha_fails);
+   PrintFormat("RawHits  -> SMC_POI: %I64d | SMC_INT: %I64d | SMC_BRK: %I64d | OppPOIBlk: %I64d | NEWS: %I64d | ComboHA_Fail: %I64d",
+               g_tdiag.smc_poi_hits, g_tdiag.smc_int_hits, g_tdiag.smc_brk_hits, g_tdiag.opp_poi_blocks, g_tdiag.news_hits, g_tdiag.combo_ha_fails);
    PrintFormat("PostSig  -> Triggered: %I64d | SpreadBlk: %I64d | TickPass: %I64d | TickFail: %I64d (LowTicks: %I64d)",
                g_tdiag.trigger_hits, g_tdiag.spread_blocks, g_tdiag.tick_pass, g_tdiag.tick_fail, g_tdiag.tick_low_ticks);
    PrintFormat("Entries  -> SMC: %I64d | NEWS: %I64d | RE-ENTRY: %I64d (Cont: %I64d) | FailsafeRev: %I64d | RT_Trail: %I64d | BE_Neutral: %I64d",
@@ -7822,7 +8274,7 @@ void ScanAllRules()
          continue;
       }
 
-      // Gate 5: Smart Re-Entry Guard (v1 Parity: EMA20 alignment + ADX >= MinADX + Not Overextended + Runner Clearance)
+      // Gate 5: Smart Re-Entry Guard (v1 Parity + SMC End-of-Trend Brake on Opposing POI / Ext Flip)
       if(reentry_mode && g_rules[r].reentry_use_trend)
       {
          double ema20 = GetEma20Value(sym, g_rules[r].timeframe, 0);
@@ -7836,14 +8288,18 @@ void ScanAllRules()
             bool adx_ok   = (adx14 < 0.0 || adx14 >= g_rules[r].min_adx);
             bool ext_ok   = (MathAbs(ref_p - ema20) <= (atr14 * g_rules[r].reentry_max_ext_atr));
 
-            if(!trend_ok || !adx_ok || !ext_ok)
+            bool smc_active_rule = (g_rules[r].signal_mode == SIGNAL_MODE_COMBO) ? g_rules[r].combo_sig_smc : g_rules[r].sig_smc_poi;
+            string smc_abort_rsn = "";
+            bool smc_abort = smc_active_rule && ShouldAbortSMCReentry(sym, g_rules[r].timeframe, buy_win, ref_p, smc_abort_rsn);
+
+            if(!trend_ok || !adx_ok || !ext_ok || smc_abort)
             {
                g_rules[r].last_cycle_won = false;
                reentry_mode = false;
                if(g_is_tester) g_tdiag.smart_reentry_reverts++;
                SyncRuleIdsAndSave();
-               PrintFormat("[SMART RE-ENTRY OFF] Rule #%d (ID=%d) %s trend/ext invalid (EMA=%.5f ADX=%.1f) -> reverted to Signal mode",
-                           r + 1, g_rules[r].rule_id, sym, ema20, adx14);
+               PrintFormat("[SMART RE-ENTRY OFF] Rule #%d (ID=%d) %s invalid (%s EMA=%.5f ADX=%.1f) -> reverted to Signal mode",
+                           r + 1, g_rules[r].rule_id, sym, (smc_abort ? smc_abort_rsn : "EMA/ADX"), ema20, adx14);
             }
             else if(open_all > 0 && open_primary == 0)
             {

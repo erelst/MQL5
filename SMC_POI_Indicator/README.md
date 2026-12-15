@@ -17,9 +17,11 @@ Indikator visual **Dual-Layer Smart Money Concept (SMC) & Point of Interest (POI
 1. **Layer 1 — External / Major SMC + POI (100% Parity `StopReverse_ExpV2`):**
    - Memindai hingga `InpSMCHistoryBars` (default `1500` bar) menggunakan aturan penuh `StopReverse_ExpV2.mq5` (`IDM`, *Body-Close* `BOS`/`CHoCH`, *Wick Sweep*, `50% EQ`, `61.8% OTE`, dan 8 jenis POI).
    - Digambar dengan garis tebal/solid (`BOS`, `CHoCH`, `HH/HL/LH/LL`) dan kotak POI besar berlabel `[DISC OK]`, `[PREM OK]`, `[61.8%*]`, `[WAIT EQ]`, `[CT]`, serta `*TOUCH*`.
-2. **Layer 2 — Internal Sub-Structure & Live-Leg POI (`InpShowInternalSMC = true`):**
-   - Menangkap struktur lokal di dalam *leg* eksternal besar pada `InpInternalLookback` (`250`) bar terbaru dengan pivot `InpInternalPivotLen` (`3` bar): **`iHH/iHL/iLH/iLL`**, **`iBOS`**, **`iCHoCH`**, serta **Internal & Live-Leg POI** (`iOB`, `iFVG`, `iRBR/iDBD/iDBR/iRBD`, `iBB`, `iIFVG`).
-   - Sehingga saat leg eksternal besar berada di luar jendela zoom layar, struktur lokal & zona POI segar di sekitar candle live tetap langsung tervisualisasi rapi.
+2. **Layer 2 — Internal Sub-Structure (`InpShowInternalSMC = true`, IDM-Coupled Parity `ExpV2`):**
+   - Menggunakan aturan **External -> Inducement -> Internal** yang **100% identik** dengan `StopReverse_ExpV2.mq5` (memakai parameter IDM yang sama persis dengan External tanpa pivot acak):
+     - **Aktif hanya setelah External IDM tersapu** (`eLL` / `eHH` valid).
+     - **Inisialisasi pertama selalu reversal dari tren External** (mis. External Downtrend -> Internal mulai sebagai Uptrend untuk mengawal fase pullback), lalu mencari **Internal IDM (`iIDM`)** guna memvalidkan `iHH`/`iHL` (atau `iLL`/`iLH`).
+     - Menampilkan garis & titik **`iIDM` aktif / `iIDM x`**, **`iBOS`**, **`iCHoCH`**, **`iHH/iHL/iLH/iLL`**, serta zona **Internal POI** (`iOB`, `iFVG`, `iRBR/iDBD/iDBR/iRBD`, `iBB`, `iIFVG`) lengkap dengan status **`REV`** vs **`ALIGN!`** di HUD Card.
 
 ---
 

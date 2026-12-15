@@ -10,7 +10,7 @@
 
 ## 1. Ringkasan Konsep & Arsitektur ExpV2
 
-`StopReverse_ExpV2` adalah penyempurnaan menyeluruh dari `StopReverse_v1` dengan fokus pada **isolasi penuh antar-rule**, **akurasi eksekusi Stop-Reverse**, **perbaikan logika SMC POI**, **penambahan sinyal News High Impact**, **Smart Re-Entry pasca-TP paritas V1**, serta **Trailing TP Dinamis Realtime berbasis Tick Burst**.
+`StopReverse_ExpV2` adalah penyempurnaan menyeluruh dari `StopReverse_v1` dengan fokus pada **isolasi penuh antar-rule**, **akurasi eksekusi Stop-Reverse**, **Dual-Layer SMC+POI (IDM-Coupled + Body-Close + Filter Anti-Chop)**, **penambahan sinyal News High Impact**, **Orderflow `BST ALL` dengan Bid+Ask Imbalance standar MQL5 Book**, **Smart Re-Entry pasca-TP paritas V1**, serta **Trailing TP Dinamis Realtime berbasis Tick Burst (`>= 80%` TP1)**.
 
 ### Pilar Utama ExpV2:
 1. **Abaikan Posisi Manual & EA Lain 100%:** Baik saat `Continuation` **ON** maupun **OFF**, transaksi manual atau EA lain di simbol sama maupun berbeda **tidak pernah memblokir** rule EA ini.
@@ -92,10 +92,17 @@ Untuk mencegah kesalahan skala saat mengganti mode risiko di tab **Inputs** MT5,
 ### 6.1 Shared Confirmation Layer
 Detektor **Engulfing**, **Hammer / Shooting Star**, dan **Stochastic** dipakai sebagai modul konfirmasi bersama (`EvaluateSharedConfirmations`). Di mode **COMBO**, ditambah konfirmasi **Heikin Ashi** (ukuran lebih kecil dari bar sebelumnya ATAU warna searah).
 
-### 6.2 Perbaikan SMC + POI (*Body-Close Invalidation*)
-- Pada versi sebelumnya, sentuhan pertama candle pullback ke zona POI langsung menghapus zona sebelum candle konfirmasi pantulan terbentuk.
-- Di `ExpV2`, zona POI **tidak lagi dihapus saat tersentuh pertama kali**. Zona Demand (BUY) baru hangus jika **body close menembus di bawah batas bawah zona (`Close < Bottom`)**, dan zona Supply (SELL) baru hangus jika **`Close > Top`**.
-- Saat evaluasi Retracement POI, EA mengecek apakah candle evaluasi **atau candle tepat sebelumnya** menyentuh zona POI aktif di area 50% Discount/Premium lalu muncul konfirmasi dari Shared Confirmation Layer.
+### 6.2 Arsitektur SMC + POI Dual-Layer (IDM-Coupled) & Pengaman Kualitas
+- **Body-Close Invalidation:** Zona Demand (BUY) baru hangus jika **body close menembus di bawah batas bawah zona (`Close < Bottom`)**, dan zona Supply (SELL) baru hangus jika **`Close > Top`** (berlaku untuk External maupun Internal POI).
+- **Dual-Layer IDM-Coupled (`InpSMCDualLayer = true`):**
+  1. **External -> Inducement -> Valid Extreme:** Saat pasar tren turun (Bearish), titik terendah berjalan **belum valid** sampai External menyapu **External Inducement (`ext_idm`)**.
+  2. **Inisialisasi Internal sebagai Reversal:** Begitu External IDM tersapu (`eLL` valid), Struktur Internal otomatis aktif sebagai **Uptrend (reversal dari tren External)** guna mengawal fase pullback, lalu mencari **Internal Uptrend IDM (`iIDM`)** (memakai parameter IDM yang sama persis dengan External: `InpSMCIdmAtrMult`, `InpSMCIdmRequirePivot`, `InpSMCIdmNoInsideBar`) untuk memvalidkan `iHH` & `iHL`. (Berlaku simetris untuk External Uptrend).
+  3. **Internal Alignment (`iCHoCH` & `iPOI`):** Saat harga masuk area External Discount/Premium lalu mematahkan struktur internal kembali searah External (`iCHoCH`), tercipta **Alignment (`Ext == Int`)** yang memetakan `iPOI` presisi. Entry *Counter-Trend* Internal (`iBOS` melawan External) dibuat **OFF by default** (`InpSMCAllowCounterInt = false`).
+- **4 Pengaman Anti-Chop SMC:**
+  - `InpSMCReqIdmForPoi` *(Default `true`)*: POI Retracement External hanya boleh di-entry sesudah External IDM tersapu (mencegah *early entry* sebelum likuiditas diambil).
+  - `InpSMCBreakoutNeedConf` *(Default `true`)*: Breakout `BOS`/`CHoCH`/`iCHoCH` wajib memiliki minimal 1 **Shared Confirmation** *atau* **Strong Displacement** (`body >= 1.0x ATR` dengan sumbu ekstrem `<= 35%`).
+  - `InpSMCOppPoiClearMult` *(Default `1.0x SL`)*: Menolak entry bila harga sudah menempel atau jarak ke zona POI berlawanan arah masih `< 1.0x SL`.
+  - **Sanity Filter Ukuran Zona:** Mengabaikan mikro-zona `< 1.5x spread` atau zona terlalu lebar `> 2.5x ATR`.
 
 ### 6.3 Sinyal NEWS High Impact (MQL5 Economic Calendar + Auto-Cache Tester)
 - Memanfaatkan API Kalender Ekonomi bawaan MQL5 (`CalendarValueHistory`, `CalendarEventById`, `CalendarCountryById`) khusus filter **`CALENDAR_IMPORTANCE_HIGH`** yang relevan dengan mata uang simbol (untuk Gold/Index/Crypto otomatis memantau `USD`).
@@ -110,20 +117,29 @@ Jika beberapa kandidat (berbagai POI SMC, BOS/CHoCH, dan NEWS) aktif bersamaan p
    - Jumlah konfirmasi candle bersamaan (`+15` per konfirmasi ENG / HMR-SS / STOCH).
    - Tumpukan confluence antar-POI aktif di harga sama (`+10` per POI tambahan, maks +30).
    - Posisi zona di Deep Discount/Premium `61.8%` Fibo (`+10`).
-   - IDM sudah tersapu (`+10`), strong impulse body (`+10`), COMBO HA valid (`+10`), jarak SL sehat `>= 3x spread` (`+5`).
-2. Kandidat dengan **skor tertinggi dipilih pertama kali**. Jika skor sama, barulah dipakai tie-breaker (`NEWS > DBR/RBD > RBR/DBD > BB/IFVG > OB > FVG > CHOCH > BOS`).
+   - Skor ekstra: Deep Discount/Premium `61.8%` (`+10`), External IDM taken (`+10`), **Sinergi Dual-Layer External + Internal Aligned (`+15`)**, strong impulse (`+10`), COMBO HA valid (`+10`), jarak SL sehat `>= 3x spread` (`+5`).
+2. Kandidat dengan **skor tertinggi dipilih pertama kali**. Jika skor sama, barulah dipakai tie-breaker (`NEWS > DBR/RBD > RBR/DBD > iPOI > BB/IFVG > iCHoCH > OB > FVG > CHOCH > BOS`).
 
 ---
 
-## 7. Tick Flow Orderflow & Opsi Default "Burst 2"
+## 7. Tick Flow Orderflow: Default `BST ALL` & Metode Imbalance Standar MQL5 Book
 
-| Mode (`InpTickFlowLogic`) | Logika Evaluasi (Entri Awal) |
+| Mode (`InpTickFlowLogic`) | Logika Evaluasi (Entri Awal & Re-Entry) |
 | :--- | :--- |
-| **`TICK_FLOW_BURST2` (`BST2`)** *(Default)* | **Volume Spike AND Tick Speed** — **TANPA** syarat Bid/Ask Imbalance. |
-| **`TICK_FLOW_ALL` (`BST ALL`)** | Bid/Ask Imbalance **AND** Volume Spike **AND** Tick Speed. |
+| **`TICK_FLOW_ALL` (`BST ALL`)** *(Default)* | **Bid/Ask Imbalance AND Volume Spike AND Tick Speed.** |
+| **`TICK_FLOW_BURST2` (`BST2`)** | Volume Spike **AND** Tick Speed (**TANPA** syarat Bid/Ask Imbalance). |
 | **`TICK_FLOW_ANY` (`BST ANY`)** | Salah satu dari Imbalance / Volume / Speed. |
 | **`TICK_FLOW_CALM_ALL` (`CLM ALL`)** | Ketiganya di bawah threshold (fase tenang). |
 | **`TICK_FLOW_CALM_ANY` (`CLM ANY`)** | Salah satu di bawah threshold. |
+
+### Cara EA Mengukur Bid/Ask Imbalance (Akun Biasa, ECN, Raw & Zero-Spread)
+Sesuai praktik terbaik resmi dokumentasi MQL5 Book (`CopyTicksRange` / `MqlTick`):
+1. **Instrumen Bursa Asli (`TICK_FLAG_BUY` / `TICK_FLAG_SELL`):** Jika tick membawa flag transaksi dan volume asli (mis. Saham, Futures, Crypto tertentu), EA langsung memakai volume beli/jual aktual tersebut.
+2. **DOM Broker Opsional (`InpTickUseDOM`, Default `false`):** Jika diaktifkan manual, `MarketBookGet()` dipakai bila broker menyediakan Depth of Market. Nilai default-nya `false` agar perilaku akun ECN live dan Strategy Tester tetap **100% identik** (DOM broker OTC umumnya berupa kuota pasif LP, bukan agresor pasar).
+3. **Forex / Gold / CFD OTC — Akun Biasa (Standard), ECN, Raw, maupun Zero-Spread (`Default`):** Memakai rumus resmi MQL5 Book `Δ(ask + bid)` dalam satuan point (`MathRound(((ask + bid) - (prev_ask + prev_bid)) / Point)`):
+   - **Tahan *Spread Jitter* ECN:** Pelebaran spread simetris saling meniadakan sehingga tidak memicu tekanan palsu.
+   - **Presisi di Akun Zero-Spread:** Saat `Ask == Bid`, `(ask + bid) = 2 × price` sehingga perhitungan tetap akurat tanpa pembagian nol maupun kehilangan bobot ukuran lonjakan harga (*magnitude*).
+   - **Berfungsi penuh di Akun Biasa:** Tetap menghitung tekanan Bid & Ask di setiap tick yang menggerakkan harga.
 
 ---
 
@@ -137,9 +153,10 @@ Saat siklus sebelumnya selesai **Profit (TP)** dan `InpEnableProfitReentry = tru
      - **`ADX >= InpMinADX`** pada Rule TF.
      - Tidak overextended: jarak harga ke EMA20 `<= InpReentryMaxExtATR × ATR(14)` (default `2.5x`).
      - **Runner Clearance:** Jika masih ada sisa runner 1/3 yang sudah BE, jarak harga ke harga open runner wajib `>= InpReentryRunnerClr × ATR(14)` (default `0.5x`).
-     - Jika arah EMA20 / ADX / MaxExt tidak terpenuhi, EA otomatis mencetak `[SMART RE-ENTRY OFF]` dan kembali ke mode Sinyal normal.
+     - **Rem Struktural Akhir Tren SMC:** Khusus saat sinyal SMC aktif, `RE-ENTRY(WIN)` otomatis dimatikan kembali ke mode sinyal jika **tren External sudah berbalik** (`ExtTrendFlip`) atau harga baru saja menyentuh **Opposing External POI** yang masih fresh (`HitOppExtPOI`).
+     - Jika arah EMA20 / ADX / MaxExt / Rem SMC tidak terpenuhi, EA otomatis mencetak `[SMART RE-ENTRY OFF]` dan kembali ke mode Sinyal normal.
   2. **Anti-Chop Regime Filter (`Gate 4`):** Ikut memblokir Re-Entry bila `ADX < MinADX` **AND** `ATR(14) < MinRatio × ATR(50)`.
-  3. **Delay Bar & Tick Flow Rule:** Mengikuti pengaturan `Delay % TF` / `TF Close` (maks 1x per bar) dan mode **Tick Flow** rule (default `Burst 2`), lalu masuk ke jalur sinyal `RE-ENTRY(WIN)` dengan tetap mematuhi **Quiet Hours**, **Spread Safety**, dan **Price Bounds**.
+  3. **Delay Bar & Tick Flow Rule:** Mengikuti pengaturan `Delay % TF` / `TF Close` (maks 1x per bar) dan mode **Tick Flow** rule (default `BST ALL`), lalu masuk ke jalur sinyal `RE-ENTRY(WIN)` dengan tetap mematuhi **Quiet Hours**, **Spread Safety**, dan **Price Bounds**.
 
 ---
 
@@ -156,10 +173,10 @@ EA mendeteksi simbol **Crypto** (BTC, ETH, SOL, XRP, dll.) secara otomatis dan m
 
 Di `ExpV2`, kedua mekanisme Trailing TP berjalan **berdampingan** dan masing-masing dapat diaktifkan/dinonaktifkan di Inputs maupun UI Tab 2 (`TRAIL TP` & `RT`):
 1. **Multirule RelVol Trailing TP (`[TRAIL TP]`):** Memperpanjang TP ketika harga mendekati sisa jarak `EXT%` (default 20%) disertai `RelVol >= 1.25x`.
-2. **Realtime Tick-Burst Trailing TP (`[RT TRAIL TP]` — Tambahan Baru):**
+2. **Realtime Tick-Burst Trailing TP (`[RT TRAIL TP]` — Ambang Selaras V1):**
    - Pada saat entri awal dibuka, EA merekam 3 nilai metrik burst awal (`Imb`, `Vol`, `Spd`) — atau memakai threshold default rule (`1.30 / 1.50 / 1.50`) jika entri dibuka tanpa burst.
-   - Setiap kali harga mencetak harga profit baru minimal sebesar `Max(1 pip, spread)`, EA mengukur 3 metrik burst realtime. Jika **ketiganya `>=` burst awal**, TP langsung digeser searah pergerakan harga tick realtime sebesar selisih pergerakan tersebut!
-   - Saat pertama kali terpicu pada posisi **Primary**, EA otomatis memindahkan SL Primary ke **BE (`± Spread`)**, menghapus Pending Stop Order, dan menandai runner `1/3` untuk ikut ke BE.
+   - Agar posisi tidak ditarik ke BE maupun membatalkan Stop Order terlalu dini di area `+1 spread`, `[RT TRAIL TP]` **menyamakan ambang progres dengan `TRAIL TP` V1 (`>= 100% - TrailExtRemPct`, default `80%` jarak `TP1`)**.
+   - Setelah profit melewati `80%` jarak `TP1`, setiap kenaikan harga minimal `Max(1 pip, spread)` yang disertai 3 metrik burst `>=` burst awal langsung menggeser TP searah tick realtime — dan saat pertama kali terpicu pada **Primary**, SL dipindah ke **BE (`± Spread`)**, Pending Stop dihapus, serta runner `1/3` ditandai ke BE.
 
 ---
 

@@ -38,6 +38,21 @@ Dashboard manajemen posisi terbuka dan pemantau multi-symbol real-time.
 
 ---
 
+## 3. Seri Stop-Reverse EA (`StopReverse/`)
+
+- **`StopReverse_base.mq5`**: Versi dasar Stop-Reverse (Martingale, Split Primary/Runner, `BST ALL`).
+- **`StopReverse_v1.mq5`**: Penyatuan Exp/ExpP (Multi-Rule, `TRAIL TP` RelVol 80%, Smart Re-Entry V1, per-signal pause).
+- **`StopReverse_ExpV2.mq5`**: Versi terbaru — Multi-Rule independen di simbol sama, Dual-Layer SMC+POI (IDM-Coupled + Anti-Chop Guards), sinyal High-Impact News (MQL5 Calendar), `BST ALL` default dengan Bid+Ask Imbalance standar MQL5 Book (`Δ(Ask+Bid)` kompatibel akun Standard, ECN, Raw & Zero-Spread), Dynamic Post-Fill Stop SL/TP, BE Netral terpisah, & Realtime Trail TP (gate 80%).
+- Panduan perbedaan lengkap: [`StopReverse/DifferenceBetweenVersion.md`](StopReverse/DifferenceBetweenVersion.md).
+
+---
+
+## 4. Indikator SMC + POI Pro (`SMC_POI_Indicator/`)
+
+- **`SMC_POI_Indicator.mq5`**: Indikator MT5 Dual-Layer External + Internal (IDM-Coupled parity 1:1 dengan `StopReverse_ExpV2.mq5`), lengkap dengan **Auto Pro Chart Theme** (`THEME_TV_DARK` / `OBSIDIAN` / `LIGHT_PRO`), HUD Card status real-time, 5 buffer `DRAW_NONE`, dan visualisasi 8 kategori POI (fresh & termitigasi).
+
+---
+
 ## Struktur Repository
 
 ```
@@ -45,7 +60,9 @@ README.md                          (file ini)
 DUAL_TIMEFRAME.md                  (dokumen lintas-EA: ATR base TF & duel M5/M1)
 RANCANGAN_MULTIRULE_V3.md          (arsitektur & spesifikasi teknis lengkap MultiRuleAutoTrader v3)
 RANCANGAN_RADAR_V2.md              (arsitektur & spesifikasi teknis lengkap TradeManagerReversalRadar v2)
-test_autotrader.py                 (unit test suite 19/19 validasi logika entry, trailing, dan UI)
+test_autotrader.py                 (unit test suite validasi logika entry, trailing, dan UI)
+test_stopreverse_expv2.py          (unit test suite validasi StopReverse_ExpV2.mq5)
+test_smc_poi_indicator.py          (unit test suite parity SMC_POI_Indicator.mq5 vs ExpV2)
 .gitignore
 MultiRuleAutoTrader/
    MultiRuleAutoTrader.mq5
@@ -55,6 +72,15 @@ TradeManagerReversalRadar/
    TradeManagerReversalRadar.mq5
    README.md
    dashboard_preview.html
+StopReverse/
+   StopReverse_base.mq5 & manual
+   StopReverse_v1.mq5 & manual
+   StopReverse_ExpV2.mq5 & manual
+   DifferenceBetweenVersion.md
+   futures.md
+SMC_POI_Indicator/
+   SMC_POI_Indicator.mq5
+   README.md
 ```
 
 Satu file `.mq5` hanya ada di folder proyeknya masing-masing.

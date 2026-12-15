@@ -175,9 +175,11 @@ check('[BE NEUTRAL]' in code, "Missing [BE NEUTRAL] log")
 check('g_monthly.be_cycles' in code, "Missing be_cycles in monthly stats")
 check('bool               locked_profit_floor;' in code, "Missing locked_profit_floor in SBETracking")
 
-# 9. Burst 2 Default + Restored V1 Smart Re-Entry Parity
+# 9. Burst ALL Default (MQL5 Book Bid+Ask Imbalance) + Restored V1 Smart Re-Entry Parity
 check('TICK_FLOW_BURST2   = 0' in code, "Missing TICK_FLOW_BURST2 enum value")
-check('InpTickFlowLogic    = TICK_FLOW_BURST2;' in code, "Default Tick Flow Logic must be TICK_FLOW_BURST2")
+check('InpTickFlowLogic    = TICK_FLOW_ALL;' in code, "Default Tick Flow Logic must be TICK_FLOW_ALL (BURST ALL)")
+check('input bool                  InpTickUseDOM       = false;' in code, "Missing InpTickUseDOM = false default")
+check('MathRound((s_cur - s_prev) / pt_t)' in code, "Missing MQL5 Book (ask+bid) point-delta imbalance")
 check('input bool                  InpReentryUseTrend  = true;' in code, "Missing InpReentryUseTrend")
 check('BTN_SMART_RE' in code, "Missing BTN_SMART_RE UI toggle")
 check('Gate 5: Smart Re-Entry Guard' in code, "Missing Gate 5: Smart Re-Entry Guard in CheckDirectionSignal")
@@ -188,9 +190,16 @@ check('input bool                  InpEnableRTTrailTP  = true;' in code, "Missin
 check('[RT TRAIL TP]' in code, "Missing [RT TRAIL TP] realtime trailing TP")
 check('[TRAIL TP]' in code, "Legacy RelVol [TRAIL TP] must still exist alongside RT Trail TP")
 
-# 11. SMC POI Fix + Shared Confirmation + Quality Scoring + High-Impact News
-check('if(zones[z].is_bull  && c < zones[z].bottom) zones[z].is_mitigated = true;' in code, "Missing Body-Close POI invalidation fix")
-check('if(!zones[z].is_bull && c > zones[z].top)    zones[z].is_mitigated = true;' in code, "Missing Body-Close POI invalidation fix (bear)")
+# 11. SMC Dual-Layer + POI Fix + Shared Confirmation + Quality Scoring + Guards + News
+check('if(st.zones[z].is_bull  && c < st.zones[z].bottom) st.zones[z].is_mitigated = true;' in code, "Missing Body-Close POI invalidation fix")
+check('if(!st.zones[z].is_bull && c > st.zones[z].top)    st.zones[z].is_mitigated = true;' in code, "Missing Body-Close POI invalidation fix (bear)")
+check('if(st.int_zones[z].is_bull  && c < st.int_zones[z].bottom) st.int_zones[z].is_mitigated = true;' in code, "Missing Internal Body-Close POI invalidation fix")
+check('input bool                  InpSMCDualLayer       = true;' in code, "Missing InpSMCDualLayer = true")
+check('input bool                  InpSMCAllowCounterInt = false;' in code, "Missing InpSMCAllowCounterInt = false")
+check('input bool                  InpSMCReqIdmForPoi    = true;' in code, "Missing InpSMCReqIdmForPoi = true")
+check('input bool                  InpSMCBreakoutNeedConf= true;' in code, "Missing InpSMCBreakoutNeedConf = true")
+check('input double                InpSMCOppPoiClearMult = 1.0;' in code, "Missing InpSMCOppPoiClearMult = 1.0")
+check('bool   rt_prog_ok   =' in code, "Missing RT Trail TP progress threshold gate matching V1")
 check('bool EvaluateSharedConfirmations(' in code, "Missing EvaluateSharedConfirmations()")
 check('bool EvaluateBestSignalCandidate(' in code, "Missing EvaluateBestSignalCandidate() quality scoring")
 check('CalendarValueHistory(' in code, "Missing MQL5 Economic Calendar API")
@@ -219,6 +228,13 @@ for must_def in [
     "EvaluateSharedConfirmations",
     "SyncNewsCalendarCache",
     "IsHighImpactNewsWindow",
+    "StepIDMPullbackUpdate",
+    "InitInternalFromValidExternal",
+    "StepInternalSMCStructureBar",
+    "IsSMCPoiWidthSane",
+    "HasCloseOpposingSMCPoi",
+    "HasStrongSMCDisplacement",
+    "ShouldAbortSMCReentry",
     "EvaluateBestSignalCandidate",
     "MeasureRealtimeOrderflow",
     "CheckRealtimeOrderflowBurst",

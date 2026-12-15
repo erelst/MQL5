@@ -125,24 +125,28 @@ for token in [
 ]:
     check(token in ind_code, f"Missing Pro Theme / HUD Card token: {token}")
 
-# 5. Dual-Layer Internal SMC + Live-Leg POI checks
+# 5. Dual-Layer IDM-Coupled Internal SMC checks (External IDM -> Internal Reversal -> iIDM)
 for token in [
     "InpShowInternalSMC",
-    "ComputeInternalSMC",
+    "InitIntVisualFromExternal",
+    "StepIntVisualBar",
+    "StepIDMVisualPullbackUpdate",
     "IsDuplicateOfExternalPoi",
     '"iBOS"',
     '"iCHoCH"',
+    '"iIDM x"',
     '"iHH"',
     '"iHL"',
     '"iLH"',
     '"iLL"',
+    "WAIT ExtIDM",
     "ChartGetInteger(0, CHART_SHIFT)",
 ]:
     check(token in ind_code, f"Missing Dual-Layer Internal SMC token: {token}")
 
 # 6. Verify user defaults
 inputs = re.findall(r"^\s*input\s+.+?;", ind_code, re.M)
-check(len(inputs) >= 48, f"Expected >= 48 inputs, found {len(inputs)}")
+check(len(inputs) >= 46, f"Expected >= 46 inputs, found {len(inputs)}")
 check(re.search(r"InpShowMitigatedPOI\s*=\s*true", ind_code) is not None,
       "Mitigated/broken POI zones must be ON by default")
 check(re.search(r"InpShowInternalSMC\s*=\s*true", ind_code) is not None,
@@ -187,4 +191,4 @@ for token in [
 ]:
     check(token in ind_code, f"Parity token missing in indicator: {token}")
 
-print(f"ALL INDICATOR V2 CHECKS PASSED ({len(ind_code.splitlines())} lines, {len(inputs)} inputs verified in SMC_POI_Indicator.mq5)")
+print(f"ALL INDICATOR V2+ CHECKS PASSED ({len(ind_code.splitlines())} lines, {len(inputs)} inputs verified in SMC_POI_Indicator.mq5)")

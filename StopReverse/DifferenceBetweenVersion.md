@@ -4,7 +4,7 @@ Dokumen ini disusun bergaya panduan pengguna (*user manual*) untuk menjelaskan s
 
 1. **`StopReverse_base.mq5`** — Versi Dasar (*Original Stop-Reverse*).
 2. **`StopReverse_v1.mq5`** — Versi V1 (*Penyatuan Exp + ExpP*).
-3. **`StopReverse_ExpV2.mq5`** — Versi Eksperimental V2 (*Pelurusan Arsitektur, Multi-Rule Independen, SMC Fix, News Calendar, Dynamic Stop SL/TP, Burst 2 & Realtime Trail TP*).
+3. **`StopReverse_ExpV2.mq5`** — Versi Eksperimental V2 (*Pelurusan Arsitektur, Multi-Rule Independen, Dual-Layer SMC IDM-Coupled + Guards, News Calendar, Dynamic Stop SL/TP, `BST ALL` + MQL5 Book Bid/Ask Imbalance & Realtime Trail TP 80%*).
 
 ---
 
@@ -18,7 +18,7 @@ Dokumen ini disusun bergaya panduan pengguna (*user manual*) untuk menjelaskan s
 | **Multi-Rule di Simbol Sama** | Belum dirancang independen penuh | `rule_id` di-renumber (`ri+1`) saat hapus rule -> rawan bentrok kepemilikan | **100% Independen:** `rule_id` immutable, bebas multi-rule di simbol sama (wajib minimal 1 perbedaan parameter) |
 | **Sinyal Utama Aktif** | ENG, HMR/SS, STOCH | ENG, HMR/SS, STOCH, HL-BRK (+ EMA200 Counter Trend), SMC+POI | **Hanya Strategi Utuh:** **SMC+POI** & **NEWS High Impact** (MQL5 Calendar + Tester Cache) |
 | **Pola Candle (ENG/HMR/STOCH)** | Sinyal utama | Sinyal utama + konfirmasi SMC | **Shared Confirmation Layer** (dipakai bersama oleh SMC, NEWS & strategi masa depan di `futures.md`) |
-| **Mitigasi Zona POI SMC** | *(Tidak ada SMC)* | *Single-touch mitigation* (bug: zona terhapus saat candle pullback pertama masuk!) | ***Body-Close Invalidation*** (zona tetap hidup sampai body close menembus keluar batas zona) |
+| **Mesin SMC & Kualitas Entry** | External single-layer, *single-touch* POI, & `BOS`/`CHoCH` early return | **Dual-Layer IDM-Coupled (Ext IDM -> Internal Reversal -> iIDM)**, *Body-Close* POI, **wajib IDM & Conf breakout**, **Opposing POI Clearance** |
 | **Prioritas Sinyal Bersamaan** | Urutan tetap | Hardcoded first-match (`CHoCH -> BOS -> POI`, `SMC -> HL-BRK -> ...`) | **Quality Scoring dulu** (skor kelengkapan syarat & confluence), baru tie-breaker jika seri |
 | **Mode SL (`ENUM_SL_MODE`)** | ATR%, Range, Target | ATR%, Range, Target | ATR% *(Default)*, **Current True Range `Max(TR0, TR1)`** *(Baru)*, Range, Target |
 | **Input Risk Sizing** | 1 kolom `InpLotValue` | 1 kolom `InpLotValue` (ganti mode di Inputs berisiko salah skala!) | **3 kolom terpisah:** `InpRiskMoney` (`50`), `InpRiskPct` (`0.50`), `InpFixedLot` (`0.01`) |
@@ -28,9 +28,9 @@ Dokumen ini disusun bergaya panduan pengguna (*user manual*) untuk menjelaskan s
 | **Failsafe Reverse Saat SL Kena** | Tidak ada (tunggu pending saja) | Tidak ada (bisa reset/gantung bila pending batal) | **Unconditional Failsafe Market Reverse** bila SL kena tapi pending gagal/terlewat (`< Max Loss`) |
 | **Jam Sepi (Quiet Hours)** | Tidak ada | Tidak ada | **Larangan Penuh Entri Baru & Re-Entry** — dipisah **Non-Crypto** (ON `21:00–00:00 UTC`) vs **Crypto** (OFF default, dapat diatur) |
 | **Kategori BE Exit** | Tidak dipisah | Rawan terhitung Loss (bila minus komisi) atau Win | **Kategori BE Netral Terpisah** (tidak dihitung SL maupun TP; Profit Floor tinggi tetap Win) |
-| **Tick Flow Default** | `BST ALL` (Imb + Vol + Spd) | `BST ALL` (pilihan: ALL, ANY, CLM ALL, CLM ANY) | **`BST2` (Default: Vol + Spd tanpa Imbalance)** + ALL, ANY, CLM ALL, CLM ANY |
+| **Tick Flow Default** | `BST ALL` (Imb + Vol + Spd) | `BST ALL` (pilihan: ALL, ANY, CLM ALL, CLM ANY) | **`BST ALL` (Default: Imb + Vol + Spd)** *(MQL5 Book `Δ(Ask+Bid)` Imbalance, `InpTickUseDOM=false`)* + opsi `BST2`/ANY/CALM |
 | **Profit Re-Entry Setelah TP** | Tidak ada | Smart Re-Entry Guard (EMA20, ADX, MaxExt, RunnerClr, Anti-Chop, Delay, Full Burst) | **Unlimited (Paritas V1):** Smart Re-Entry Guard (`SMART: ON/OFF`), Anti-Chop, Delay Bar & Tick Flow Rule (`RE-ENTRY(WIN)`) |
-| **Trailing TP** | Tidak ada | RelVol Trailing TP (`[TRAIL TP]`) | **Dual Trailing TP:** RelVol (`[TRAIL TP]`) **+** **Realtime Tick-Burst Trail TP (`[RT TRAIL TP]`)** |
+| **Trailing TP** | Tidak ada | RelVol Trailing TP (`[TRAIL TP]`, ambang 80% TP1) | **Dual Trailing TP:** RelVol (`[TRAIL TP]`) **+** **Realtime Tick-Burst Trail TP (`[RT TRAIL TP]` dengan ambang selaras 80% TP1)** |
 
 ---
 
@@ -55,28 +55,30 @@ Dokumen ini disusun bergaya panduan pengguna (*user manual*) untuk menjelaskan s
   - Kena SL saat **BE murni** -> **`[BE NEUTRAL]`** (tidak dihitung SL/Loss, tidak dihitung TP/Win, siklus reset 1x, dicatat terpisah di `BE Neutral` pada laporan `.txt`).
   - Kena SL saat **`locked_profit_floor == true`** -> tetap dihitung **`[PROFIT SL]` (Win)**.
 
-### 2.4 Perbaikan Bug Kritis SMC POI & Sistem Scoring Kualitas
-- **Temuan Bug di V1:** Pada `StepSMCStructureBar`, setiap bar tertutup yang menyentuh kotak POI langsung menandai zona sebagai `is_mitigated = true` dan menghapusnya. Akibatnya, saat harga retrace ke Demand dengan candle merah (bar 1), zona langsung dihapus sebelum candle hijau konfirmasi (bar 2) sempat terbentuk — membuat BOS dan CHoCH mendominasi hampir seluruh entri SMC!
-- **Perbaikan di ExpV2:**
-  - Zona POI menggunakan **Body-Close Invalidation** (baru hangus jika body close menembus keluar zona), bukan single-touch.
-  - BOS/CHoCH tidak lagi melakukan *early return* yang menyingkirkan POI.
-  - Seluruh kandidat (POI Retracement, BOS/CHoCH, dan NEWS High Impact) diberi **Quality Score** terlebih dahulu (konfirmasi candle bertumpuk, confluence antar-POI, Deep Fibo 61.8%, IDM, HA, kesehatan SL/Spread); skor tertinggi yang menjadi entri, dan tie-breaker hanya dipakai bila skor seri.
+### 2.4 Upgrade Mesin SMC Dual-Layer (IDM-Coupled) & Sistem Scoring Kualitas
+- **Temuan Bug di V1 & Masalah Awal ExpV2:** Di V1, *single-touch* langsung menghapus zona saat candle pullback pertama masuk. Saat diperbaiki menjadi *Body-Close Invalidation* di awal ExpV2, zona menjadi terlalu banyak hidup tanpa saringan `IDM Taken`, `BOS`/`CHoCH` bisa terbuka tanpa konfirmasi candle, dan belum ada Layer Internal untuk menangkap pullback valid di leg besar.
+- **Perbaikan Final di ExpV2:**
+  - **Dual-Layer SMC Berbasis Inducement:** Struktur Internal **hanya aktif setelah External IDM terambil** (`eLL`/`eHH` valid), langsung dimulai sebagai **reversal dari tren External**, lalu wajib mengambil **Internal IDM (`iIDM`)** memakai parameter IDM yang sama dengan External sebelum mencetak `iBOS`/`iCHoCH` & `iPOI`. Entry *Counter-Trend* Internal (`iBOS` lawan External) default OFF.
+  - **Pengaman Anti-Chop SMC:** Retracement POI External mewajibkan `ext_idm_taken` (`InpSMCReqIdmForPoi`), breakout `BOS`/`CHoCH`/`iCHoCH` wajib memiliki Shared Confirmation atau Strong Displacement (`InpSMCBreakoutNeedConf`), plus **Opposing POI Clearance** (`>= 1.0x SL`) dan sanity check ukuran zona (`1.5x spread .. 2.5x ATR`).
+  - **Quality Scoring:** Seluruh kandidat (POI External, `iPOI` / `iCHoCH` Internal, Breakout, dan NEWS) diberi skor kualitas terlebih dahulu sebelum tie-breaker.
 
 ### 2.5 Penyederhanaan Sinyal ke Strategi Utuh + News Calendar + Burst 2
 - **Di V1:** Memiliki sinyal pola tunggal (ENG, HMR/SS, STOCH, HL-BRK + EMA200 Counter Trend) dan default Tick Flow `BST ALL` (mewajibkan Bid/Ask Imbalance).
 - **Di ExpV2:**
   - Sinyal pola tunggal dihapus dari sinyal mandiri dan dipindahkan menjadi **Shared Confirmation Layer** untuk SMC, NEWS, dan strategi masa depan (`futures.md`).
   - Ditambahkan sinyal **NEWS High Impact Only** (MQL5 Economic Calendar + auto-cache `FILE_COMMON\SREV2_NewsCache.bin` untuk Strategy Tester).
-  - Ditambahkan mode **`TICK_FLOW_BURST2` (`BST2`: Volume + Speed tanpa Bid/Ask Imbalance)** sebagai **default** untuk entri awal.
+  - Tetap menyediakan opsi `TICK_FLOW_BURST2` (`BST2`), namun **default dikembalikan ke `TICK_FLOW_ALL` (`BST ALL`: Imbalance + Volume + Speed)** karena terbukti memberi kurva lebih selektif dan mulus.
+  - Pengukuran Imbalance untuk Forex/XAUUSD/CFD (baik **Akun Biasa, ECN, Raw, maupun Zero-Spread**) disempurnakan mengikuti best practice resmi **MQL5 Book (`Δ(Ask + Bid)` dalam point)** dengan `InpTickUseDOM = false` by default agar kebal *spread jitter*, akurat di spread 0, dan konsisten antara live vs backtest.
 
 ### 2.6 Profit Re-Entry Tanpa Batas dengan Paritas Filter V1
 - **Di V1:** Re-Entry pasca-TP dijaga oleh **Smart Re-Entry Guard** (EMA20 alignment, `ADX >= MinADX`, `MaxExt ATR`, `Runner Clearance`), **Anti-Chop**, **Delay Bar**, dan **Tick Flow Rule**.
-- **Di ExpV2 (Final):** Setelah uji coba penyederhanaan tanpa filter, mekanisme Re-Entry **dikembalikan persis ke kondisi V1** (`RE-ENTRY(WIN)` dengan Smart Re-Entry Guard `SMART: ON/OFF`, Anti-Chop, Delay Bar, serta mengikuti Tick Flow default rule seperti `Burst 2`), sambil tetap mewarisi proteksi baru `ExpV2` (Jam Sepi Non-Crypto/Crypto, Spread Safety, dan pemisahan BE Netral).
+- **Di ExpV2 (Final):** Mekanisme Re-Entry **dikembalikan persis ke kondisi V1** (`RE-ENTRY(WIN)` dengan Smart Re-Entry Guard `SMART: ON/OFF` + rem struktural baru saat External berbalik / menyentuh Opposing POI, Anti-Chop, Delay Bar, serta Tick Flow default **`BST ALL`**), sambil mewarisi proteksi baru `ExpV2` (Jam Sepi Non-Crypto/Crypto, Spread Safety, dan pemisahan BE Netral).
 
 ### 2.7 Penambahan SL Current True Range, Quiet Hours & Realtime Tick-Burst Trail TP
 - **Current True Range (`SL_MODE_CURR_TR`):** Opsi baru SL berbasis `Max(TR Bar 0, TR Bar 1)` × `%`, sementara default tetap `SL_MODE_ATR_PCT`.
 - **Quiet Hours (Jam Sepi):** Larangan penuh entri baru & Re-Entry saat jam sepi, dipisahkan otomatis antara **Non-Crypto** (default ON `21:00–00:00 UTC`) dan **Crypto** (default OFF karena pasar 24/7, jam dapat dikonfigurasi).
-- **Realtime Tick-Burst Trail TP (`[RT TRAIL TP]`):** Mekanisme tambahan di samping Trail TP lama (`RelVol`). Selama 3 metrik burst realtime `>=` burst entri awal, TP digeser mengikuti kenaikan/penurunan harga tick realtime (throttle `>= Max(1 pip, spread)`), dan saat pertama kali terpicu pada Primary otomatis menggeser SL ke BE & menghapus pending stop.
+- **Realtime Tick-Burst Trail TP (`[RT TRAIL TP]`):** Mekanisme tambahan di samping Trail TP lama (`RelVol`) dengan **ambang progres selaras V1 (`>= 100% - TrailExtRemPct`, default `80%` jarak `TP1`)**. Setelah profit mencapai zona tersebut dan 3 metrik burst realtime `>=` burst entri awal, TP digeser mengikuti pergerakan harga tick realtime (throttle `>= Max(1 pip, spread)`), dan saat pertama kali terpicu pada Primary otomatis menggeser SL ke BE & menghapus pending stop.
+- **Rem Struktural Re-Entry:** Selain **Smart Re-Entry Guard V1** (`EMA20`, `ADX`, `MaxExt`, `RunnerClr`, `Anti-Chop`), `ExpV2` kini otomatis menghentikan `RE-ENTRY(WIN)` bila tren External berbalik atau harga menyentuh **Opposing External POI** yang masih fresh.
 
 ### 2.8 Pemisahan Input Risk & Transparansi Jurnal
 - **Di V1:** Hanya ada 1 input `InpLotValue` sehingga mengganti `InpLotMode` dari Money ke `%` di tab Inputs tanpa mengubah angkanya berisiko mengubah `$50` menjadi `50%`.
