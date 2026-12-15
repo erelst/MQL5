@@ -1,0 +1,180 @@
+# User Manual — Stop-Reverse ExpV2 (`StopReverse_ExpV2.mq5`)
+
+> **Versi:** 2.00 (`ExpV2`)  
+> **File EA:** `StopReverse/StopReverse_ExpV2.mq5`  
+> **Magic Number Default:** `883403` *(Terisolasi penuh dari `StopReverse_base.mq5` dan `StopReverse_v1.mq5`)*  
+> **Prefix UI / State / Report:** `SREV2_` / `SREV2_Rules_<Account>.bin` (Schema v11) / `SREV2_Report_YYYY-MM.txt`  
+> **Prasyarat Akun:** **Hedging Account** *(wajib untuk Multi-Rule di simbol sama, Split Order, dan Stop-Reverse independen)*.
+
+---
+
+## 1. Ringkasan Konsep & Arsitektur ExpV2
+
+`StopReverse_ExpV2` adalah penyempurnaan menyeluruh dari `StopReverse_v1` dengan fokus pada **isolasi penuh antar-rule**, **akurasi eksekusi Stop-Reverse**, **perbaikan logika SMC POI**, **penambahan sinyal News High Impact**, **Re-Entry pasca-TP berbasis zona POI + 1.5x TF**, serta **Trailing TP Dinamis Realtime berbasis Tick Burst**.
+
+### Pilar Utama ExpV2:
+1. **Abaikan Posisi Manual & EA Lain 100%:** Baik saat `Continuation` **ON** maupun **OFF**, transaksi manual atau EA lain di simbol sama maupun berbeda **tidak pernah memblokir** rule EA ini.
+2. **Multi-Rule Independen di Simbol Sama:** Anda bebas menambahkan beberapa rule dengan simbol yang sama (misal 2 atau 3 rule `XAUUSD` dengan TF/strategi/risk berbeda). Setiap rule berjalan 100% mandiri tanpa saling memblokir, asalkan terdapat **minimal 1 perbedaan parameter**.
+3. **Strategi Utuh + Shared Confirmation Engine:** Sinyal standalone non-SMC (ENG, HMR/SS, STOCH, HL-BRK) dihapus dari pilihan sinyal utama. `ExpV2` fokus pada **2 Strategi Utama**:
+   - **SMC + POI** (dengan perbaikan *Body-Close Invalidation* agar zona POI tidak terhapus sebelum candle konfirmasi muncul), dan
+   - **NEWS (High Impact Only)** via **MQL5 Economic Calendar** (dilengkapi auto-cache untuk Strategy Tester).
+   - Pola candle **Engulfing**, **Hammer/Shooting Star**, dan **Stochastic** (plus **Heikin Ashi** di mode COMBO) kini menjadi **Shared Confirmation Layer** untuk SMC, News, dan seluruh strategi masa depan (lihat `futures.md`).
+4. **Quality Scoring Sebelum Tie-Breaker:** Jika beberapa sinyal atau POI muncul bersamaan, EA menilai **skor kelengkapan syarat** terlebih dahulu sebelum mengurutkan prioritas tie-breaker.
+5. **Martingale Eksklusif di Stop Order Kebalikan + SL/TP Dinamis Pasca-Eksekusi:** Entri awal dan Re-Entry selalu memakai risiko dasar **1x (`W0`)**. Stop Order kebalikan dipasang tepat di harga SL (**0 buffer**, Bid-to-Bid / Ask-to-Ask) dengan `SL = 0, TP = 0` saat pending, lalu SL & TP langsung diset mengikuti volatilitas terbaru segera setelah tereksekusi. Dilengkapi **Failsafe Market Reverse** tanpa syarat agar siklus selalu berlanjut hingga TP atau Max Loss.
+
+---
+
+## 2. Isolasi Multi-Rule & Validasi Rule Identik
+
+- Setiap rule diberi `rule_id` unik yang **bersifat tetap (immutable)** — tidak akan bergeser atau tertukar meskipun rule lain dihapus saat posisi sedang berjalan.
+- Seluruh pemeriksaan posisi (`CountRuleOpenPositions`, `CountRulePrimaryOpenPositions`, `CountRulePendingStopOrders`, `AreRuleOpenPositionsSLInProfit`, `OnTradeTransaction`, `AdoptOpenEAPositions`) memverifikasi secara ketat `Magic == InpMagicNumber` **DAN** `rule_id` milik rule terkait (memeriksa komentar live maupun deal pembuka via `HistorySelectByPosition`).
+- **Rule 1 (`XAUUSD`) vs Rule 2 (`XAUUSD`):** Jika Rule 1 sedang floating loss atau berada di tengah gelombang Martingale, Rule 2 **tetap bebas membuka posisi baru** tanpa terpengaruh status Rule 1.
+- **Validasi Duplikasi (`AreRulesIdentical`):** Saat menekan `+ ADD EXP RULE` atau `UPDATE RULE`, EA mengecek apakah ada rule lain yang 100% identik di seluruh parameter. Jika identik, EA menampilkan `[DUPLICATE RULE]` dan menolak; jika ada **minimal 1 perbedaan parameter apapun**, rule langsung diterima.
+
+---
+
+## 3. Pengaturan Risk Sizing (3 Kolom Terpisah) & Format Jurnal
+
+Untuk mencegah kesalahan skala saat mengganti mode risiko di tab **Inputs** MT5, `ExpV2` memisahkan nilai risiko menjadi **3 input independen**:
+
+| Input | Default | Dipakai Saat `InpLotMode` = |
+| :--- | :--- | :--- |
+| `InpRiskMoney` | `50.0` | `LOT_RISK_MONEY` (Nominal mata uang akun, misal USD/USC) |
+| `InpRiskPct` | `0.50` | `LOT_RISK_PCT` (% Balance per SL) |
+| `InpFixedLot` | `0.01` | `LOT_FIXED` (Ukuran lot tetap) |
+
+- Di UI Panel, menekan tombol mode Risk otomatis memuat nilai default yang sesuai dari ketiga input tersebut.
+- **Format Jurnal & Notifikasi:** Seluruh log pembukaan posisi dan Stop Order EA kini selalu menampilkan mata uang, persentase (jika mode %), pengali Martingale (jika `W1+`), sekaligus ukuran Lot — misalnya:
+  - `Risk: 50.00 USD | Lot: 1.25`
+  - `Risk: 0.50% (25.00 USD) | Lot: 0.62`
+  - `Fixed Lot: 0.01 (Est.Risk: 3.20 USD)`
+  - *(Catatan: baris internal mesin Strategy Tester MT5 seperti `market sell 100 BTCUSD.sc` adalah format bawaan MetaTrader 5 yang menampilkan ukuran lot).*
+
+---
+
+## 4. Mode Stop Loss (`ENUM_SL_MODE`) & Current True Range
+
+| Mode SL | Keterangan |
+| :--- | :--- |
+| **`SL_MODE_ATR_PCT`** *(Default)* | Persentase dari `ATR(14)` strictly pada Rule TF (default `100%`). |
+| **`SL_MODE_CURR_TR`** *(Baru)* | Persentase dari **`Max(True Range Bar 0, True Range Bar 1)`** pada Rule TF (default `100%`). Sangat responsif terhadap lonjakan volatilitas candle aktif/News, sekaligus aman dari True Range nyaris 0 di detik awal candle baru. |
+| **`SL_MODE_RANGE`** | Jarak SL tetap dalam Smart Pips. |
+| **`SL_MODE_TARGET`** | Level harga SL spesifik (dengan safe fallback otomatis bila melanggar `STOPS_LEVEL`). |
+
+---
+
+## 5. Mekanisme Siklus, Martingale, Stop Order Dinamis & BE Netral
+
+### 5.1 Definisi 1 Siklus & Max Loss (Default 3)
+- **1 Siklus** dimulai dari **Entri Awal (`W0`, risiko 1x)** dan berakhir saat:
+  1. **Profit (TP / Profit Lock Floor)** -> Dihitung **Win Siklus**, risiko reset ke 1x, membuka jalur Profit Re-Entry (jika aktif).
+  2. **Max Loss (`InpMaxLoss = 3`)** -> Entri Awal (`W0`) loss -> Stop Order 1 (`W1`, 3x) loss -> Stop Order 2 (`W2`, 9x) loss = **3x loss beruntun** -> Dihitung **1x Loss Siklus**, risiko reset kembali ke 1x, masuk Cooldown / Session Pause (jika mencapai 3x Loss Siklus berturut-turut).
+- **Martingale Eksklusif di Stop Order:** Entri awal (baik sinyal baru maupun Re-Entry) **tidak pernah** dikalikan Martingale. Pengali `InpMartingaleMult` hanya berlaku untuk Stop Order kebalikan (`W1 = mult^1`, `W2 = mult^2`, dst.).
+
+### 5.2 Eksekusi Bersamaan SL & Stop Order + SL/TP Dinamis Pasca-Fill
+- **Sinkronisasi Spread 0 Buffer:**
+  - Posisi **BUY** terkena SL oleh **`Bid`** -> Pending **`SELL_STOP`** dipasang tepat di harga SL BUY (juga dipicu oleh **`Bid`**).
+  - Posisi **SELL** terkena SL oleh **`Ask`** -> Pending **`BUY_STOP`** dipasang tepat di harga SL SELL (juga dipicu oleh **`Ask`**).
+- **SL & TP Dinamis Pasca-Eksekusi:** Pending Stop Order dikirim dengan **`SL = 0.0` dan `TP = 0.0`**. Estimasi jarak SL terbaru hanya dipakai untuk menghitung ukuran Lot Martingale saat pending dipasang. Segera setelah Stop Order tereksekusi (`DEAL_ENTRY_IN`), EA langsung menghitung dan memasang **SL terbaru** (ATR / Current TR / Range / Target terkini) dan **TP terbaru** (`PositionModify`), lalu langsung memasang Stop Order gelombang berikutnya jika belum menyentuh `Max Loss`.
+- **Failsafe Market Reverse Tanpa Syarat:** Jika posisi kena SL tetapi Pending Stop Order gagal terpicu atau terlewat karena gap/slippage/reject broker sementara jumlah loss masih `< Max Loss`, EA otomatis menjalankan `[FAILSAFE REVERSE]` membuka Market Order kebalikan **tanpa syarat apapun** (tidak diblokir Jam Sepi, Burst, Anti-Chop, atau Spread) agar siklus 100% konsisten hingga TP atau Max Loss.
+
+### 5.3 Kategori BE Netral (Terpisah dari SL & TP)
+- Posisi yang ditutup oleh SL saat masih berada di **BE Murni (`Open ± Spread`)** (belum dinaikkan oleh BE Guard Floor / Runner Lock):
+  - **TIDAK dihitung sebagai SL / Loss** (tidak menambah counter loss, tidak memicu Martingale/Cooldown/Session Pause).
+  - **TIDAK dihitung sebagai TP / Win** (tidak memicu Profit Re-Entry).
+  - Menghapus Pending Stop, mereset siklus bersih ke risiko 1x, dan dicatat di baris tersendiri (`BE Neutral`) pada laporan bulanan `.txt`.
+- Posisi yang ditutup oleh SL yang sudah dikunci jauh di zona profit oleh **BE Guard Floor** atau **Runner Lock Stage 1/2** (`locked_profit_floor == true` dan `net > 0`) tetap dihitung sebagai **Profit / Win (`[PROFIT SL]`)**.
+
+---
+
+## 6. Sinyal Aktif, Perbaikan SMC POI, Ranking Skor & News High Impact
+
+### 6.1 Shared Confirmation Layer
+Detektor **Engulfing**, **Hammer / Shooting Star**, dan **Stochastic** dipakai sebagai modul konfirmasi bersama (`EvaluateSharedConfirmations`). Di mode **COMBO**, ditambah konfirmasi **Heikin Ashi** (ukuran lebih kecil dari bar sebelumnya ATAU warna searah).
+
+### 6.2 Perbaikan SMC + POI (*Body-Close Invalidation*)
+- Pada versi sebelumnya, sentuhan pertama candle pullback ke zona POI langsung menghapus zona sebelum candle konfirmasi pantulan terbentuk.
+- Di `ExpV2`, zona POI **tidak lagi dihapus saat tersentuh pertama kali**. Zona Demand (BUY) baru hangus jika **body close menembus di bawah batas bawah zona (`Close < Bottom`)**, dan zona Supply (SELL) baru hangus jika **`Close > Top`**.
+- Saat evaluasi Retracement POI, EA mengecek apakah candle evaluasi **atau candle tepat sebelumnya** menyentuh zona POI aktif di area 50% Discount/Premium lalu muncul konfirmasi dari Shared Confirmation Layer.
+
+### 6.3 Sinyal NEWS High Impact (MQL5 Economic Calendar + Auto-Cache Tester)
+- Memanfaatkan API Kalender Ekonomi bawaan MQL5 (`CalendarValueHistory`, `CalendarEventById`, `CalendarCountryById`) khusus filter **`CALENDAR_IMPORTANCE_HIGH`** yang relevan dengan mata uang simbol (untuk Gold/Index/Crypto otomatis memantau `USD`).
+- **Jendela Waktu Default:** `5 menit sebelum` (`InpNewsPreMinutes`) hingga `30 menit sesudah` (`InpNewsPostMinutes`) waktu rilis berita.
+- Di dalam jendela waktu News, pembukaan posisi tetap wajib terintegrasi penuh dengan **Shared Confirmation Layer** (+ HA jika COMBO), **Tick Flow/Burst**, **Spread Safety**, **Quiet Hours**, dan seluruh mekanisme EA lainnya.
+- **Cara Backtest Sinyal News di Strategy Tester:** Karena MT5 memblokir pemanggilan langsung fungsi Kalender di Strategy Tester (`Error 4014`), pasang `StopReverse_ExpV2` **1 kali saja** pada chart Live/Demo (dengan `InpNewsAutoCache = true`). EA otomatis menyimpan riwayat 1 tahun berita High Impact ke folder bersama (`FILE_COMMON\SREV2_NewsCache.bin`), yang kemudian otomatis dimuat saat Anda menjalankan backtest di Strategy Tester!
+
+### 6.4 Quality Scoring Sebelum Tie-Breaker
+Jika beberapa kandidat (berbagai POI SMC, BOS/CHoCH, dan NEWS) aktif bersamaan pada bar yang sama:
+1. Setiap kandidat diberi **Skor Kelengkapan Syarat**:
+   - Base: POI Retracement (`+35`), NEWS High Impact (`+35`), Breakout BOS/CHoCH (`+25`).
+   - Jumlah konfirmasi candle bersamaan (`+15` per konfirmasi ENG / HMR-SS / STOCH).
+   - Tumpukan confluence antar-POI aktif di harga sama (`+10` per POI tambahan, maks +30).
+   - Posisi zona di Deep Discount/Premium `61.8%` Fibo (`+10`).
+   - IDM sudah tersapu (`+10`), strong impulse body (`+10`), COMBO HA valid (`+10`), jarak SL sehat `>= 3x spread` (`+5`).
+2. Kandidat dengan **skor tertinggi dipilih pertama kali**. Jika skor sama, barulah dipakai tie-breaker (`NEWS > DBR/RBD > RBR/DBD > BB/IFVG > OB > FVG > CHOCH > BOS`).
+
+---
+
+## 7. Tick Flow Orderflow & Opsi Default "Burst 2"
+
+| Mode (`InpTickFlowLogic`) | Logika Evaluasi (Entri Awal) |
+| :--- | :--- |
+| **`TICK_FLOW_BURST2` (`BST2`)** *(Default)* | **Volume Spike AND Tick Speed** — **TANPA** syarat Bid/Ask Imbalance. |
+| **`TICK_FLOW_ALL` (`BST ALL`)** | Bid/Ask Imbalance **AND** Volume Spike **AND** Tick Speed. |
+| **`TICK_FLOW_ANY` (`BST ANY`)** | Salah satu dari Imbalance / Volume / Speed. |
+| **`TICK_FLOW_CALM_ALL` (`CLM ALL`)** | Ketiganya di bawah threshold (fase tenang). |
+| **`TICK_FLOW_CALM_ANY` (`CLM ANY`)** | Salah satu di bawah threshold. |
+
+---
+
+## 8. Unlimited Profit Re-Entry Setelah TP
+
+Saat siklus sebelumnya selesai **Profit (TP)** dan `InpEnableProfitReentry = true`:
+- **Tanpa batasan maksimal** jumlah re-entry beruntun.
+- **Syarat khusus Re-Entry dihapus:** Tidak memakai Smart Re-Entry (EMA20, ADX, MaxExt, Runner Clearance), tidak terkena Anti-Chop, dan tidak menunggu Delay bar.
+- **Pengaman dasar tetap aktif:** Jam Sepi (`Quiet Hours`), `Spread Safety` (`MinSLSpreadMult` / `MaxSpreadPips`), `Price Bounds`, dan `Continuation` (jika masih ada sisa runner 1/3 yang belum BE).
+- **Dua Jalur Re-Entry:**
+  1. **Di dalam Zona POI (zona POI entri awal ATAU sembarang zona POI searah yang masih aktif) ATAU masih dalam toleransi waktu `1.5x TF Rule` sejak keluar zona** -> **Langsung Re-Entry (`RE-ENTRY(POI)`) TANPA syarat Burst**.
+  2. **Di luar Zona POI & lewat `1.5x TF Rule`** (atau siklus sebelumnya dari BOS/CHoCH / NEWS yang tidak memiliki kotak POI) -> Tetap diizinkan Re-Entry (`RE-ENTRY(BST2)`) dengan syarat **Burst 2 (Volume Spike + Tick Speed saja, tanpa Imbalance)**.
+
+---
+
+## 9. Larangan Penuh Jam Sepi (Quiet Hours: Non-Crypto vs Crypto)
+
+EA mendeteksi simbol **Crypto** (BTC, ETH, SOL, XRP, dll.) secara otomatis dan memisahkannya dari **Non-Crypto** (Forex, Gold, Index):
+- **Non-Crypto:** Default **ON**, jam **`21:00 – 00:00 UTC`** (`04:00 – 07:00 WIB` — periode rollover harian dengan spread melebar dan likuiditas sepi).
+- **Crypto:** Default **OFF** (karena pasar Crypto berjalan 24/7), namun dapat diaktifkan kapan saja lewat `InpEnableCryptoQuietHours = true` dengan jam `InpCryptoQuietStartUTC` / `InpCryptoQuietEndUTC`.
+- **Cakupan Blokir:** Hanya melarang penuh pembukaan **entri awal baru & Re-Entry**. Siklus yang sudah aktif tetap menjalankan Stop Order kebalikan & BE Guard secara normal tanpa syarat.
+
+---
+
+## 10. Dual Trailing TP: RelVol Extension + Realtime Tick-Burst Trail TP
+
+Di `ExpV2`, kedua mekanisme Trailing TP berjalan **berdampingan** dan masing-masing dapat diaktifkan/dinonaktifkan di Inputs maupun UI Tab 2 (`TRAIL TP` & `RT`):
+1. **Multirule RelVol Trailing TP (`[TRAIL TP]`):** Memperpanjang TP ketika harga mendekati sisa jarak `EXT%` (default 20%) disertai `RelVol >= 1.25x`.
+2. **Realtime Tick-Burst Trailing TP (`[RT TRAIL TP]` — Tambahan Baru):**
+   - Pada saat entri awal dibuka, EA merekam 3 nilai metrik burst awal (`Imb`, `Vol`, `Spd`) — atau memakai threshold default rule (`1.30 / 1.50 / 1.50`) jika entri dibuka tanpa burst.
+   - Setiap kali harga mencetak harga profit baru minimal sebesar `Max(1 pip, spread)`, EA mengukur 3 metrik burst realtime. Jika **ketiganya `>=` burst awal**, TP langsung digeser searah pergerakan harga tick realtime sebesar selisih pergerakan tersebut!
+   - Saat pertama kali terpicu pada posisi **Primary**, EA otomatis memindahkan SL Primary ke **BE (`± Spread`)**, menghapus Pending Stop Order, dan menandai runner `1/3` untuk ikut ke BE.
+
+---
+
+## 11. Kode Komentar Order (`SV2|R...`)
+
+Format komentar 5 segmen di `ExpV2`:  
+`SV2|R<rule_id>|W<wave>|<role>|<SIG>`
+
+| Segmen | Arti | Contoh |
+| :--- | :--- | :--- |
+| `SV2` | Identitas EA `StopReverse_ExpV2` | `SV2` |
+| `R<id>` | `rule_id` **immutable** pemilik posisi (tidak berubah walau rule lain dihapus) | `R1`, `R2` |
+| `W<n>` | Gelombang siklus (`W0` = entri awal 1x, `W1` = Stop Order 1, `W2` = Stop Order 2) | `W0`, `W1`, `W2` |
+| `<role>` | Peran posisi: `P1` (Primary awal), `P1[RE]` (Re-Entry), `P1[CONT]` (Continuation), `RN` (Runner 1/3) | `P1`, `P1[RE]`, `RN` |
+| `<SIG>` | Sumber sinyal pemicu | `SMC[OB]+HA`, `SMC[BOS]+HA`, `NEWS+HA`, `RE` |
+
+---
+
+## 12. Pengaman Tambahan & Laporan Bulanan Realtime
+- **3-Pillar BE Safeguards:** Guaranteed Floor, Decaying Target, dan Bar-1 Rejection Kill-Switch tetap aktif untuk posisi yang sudah BE (termasuk runner No-TP).
+- **Hardcoded Mandatory Push Alert DD >= 20%:** Jika Equity turun `>= 20%` dari Balance siklus profit terakhir, EA wajib mengirim Push Notification berisi saran penarikan **90% Balance** lengkap dengan mata uang dan pemisah ribuan titik (tidak terpengaruh toggle UI).
+- **Laporan Bulanan `.txt` (`MQL5\Files\SREV2_Report_YYYY-MM.txt`):** Diperbarui realtime dengan Net Profit, Return %, Max Equity DD, Profit Factor, Winrate Trade, Winrate Siklus, **BE Neutral Cycles**, dan rincian per Simbol & Timeframe.
