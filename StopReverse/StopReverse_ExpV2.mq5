@@ -368,7 +368,7 @@ struct STesterDiag
 //+------------------------------------------------------------------+
 //| INPUTS                                                           |
 //+------------------------------------------------------------------+
-input group "=== DEFAULT RULE & STRATEGY SETTINGS ==="
+input group "=== 1. CORE & RULE DEFAULTS ==="
 input ENUM_TRADE_DIRECTION  InpTradeDirection   = TRADE_DIR_BOTH;    // Default Direction
 input ENUM_TIMEFRAMES       InpTimeframe        = PERIOD_M1;         // Default Timeframe (1 Minute)
 input ENUM_SL_MODE          InpDefaultSLMode    = SL_MODE_ATR_PCT;   // Default Stop Loss Mode (ATR% / Current TR / Range / Target)
@@ -379,8 +379,9 @@ input int                   InpMaxOrders        = 0;                 // Default 
 input int                   InpSlippage         = 10;                // Max Slippage (Points)
 input ulong                 InpMagicNumber      = 883403;            // Magic Number (StopReverse ExpV2 Isolated)
 
-input group "=== SIGNALS: SMC+POI & HIGH-IMPACT NEWS ==="
+input group "=== 2. SIGNALS: SMC+POI & HIGH-IMPACT NEWS ==="
 input ENUM_SIGNAL_MODE      InpDefaultSigMode   = SIGNAL_MODE_COMBO; // Default Signal Mode (ANY=OHLC / COMBO=+HA)
+input bool                  InpIndependentSignals = false;           // Independent Signal Execution (Each Signal Opens Own Cycle)
 input bool                  InpAnySigSMC        = true;              // [ANY] Enable SMC+POI (Retrace POI + BOS/CHoCH)
 input bool                  InpAnySigNews       = true;              // [ANY] Enable NEWS High Impact (MQL5 Calendar)
 input bool                  InpComboSigSMC      = true;              // [COMBO] Enable SMC+POI + HA (SMC+HA)
@@ -408,7 +409,7 @@ input double                InpStochOB          = 80.0;              // Shared C
 input double                InpStochOS          = 20.0;              // Shared Confirm: Stochastic Oversold
 input int                   InpStochRecentBars  = 3;                 // Shared Confirm: Lookback Bar Stoch Pernah OB/OS (1-5)
 
-input group "=== RISK SIZING (SEPARATE FIELDS) & STOP-REVERSE MARTINGALE ==="
+input group "=== 3. RISK SIZING & STOP-REVERSE MARTINGALE ==="
 input ENUM_LOT_MODE         InpLotMode          = LOT_RISK_MONEY;    // Default Risk Mode (Money / % / Fixed Lot)
 input double                InpRiskMoney        = 50.0;              // Risk Amount (Account Currency, dipakai jika Risk Money)
 input double                InpRiskPct          = 0.50;              // Risk Percentage (% Balance per SL, dipakai jika Risk %)
@@ -420,21 +421,19 @@ input double                InpRunnerRRMult     = 2.0;               // Default 
 input int                   InpMaxLoss          = 3;                 // Max Consecutive Losses per Cycle (Default 3: W0+W1+W2)
 input bool                  InpContinuationMode = true;              // Default Continuation Mode (ON: Rule's SL strictly in profit)
 
-input group "=== DELAY, START GUARD & QUIET HOURS (JAM SEPI) ==="
-input int                   InpDelayTFPct       = 30;                // Default Entry Delay (% TF Progress, 0..99)
-input bool                  InpDelayIsTfClose   = false;             // Default Delay Mode (false=%TF, true=TF Close)
-input ENUM_START_GUARD_MODE InpStartGuardMode   = START_GUARD_TIMER; // Default Start Guard Mode
-input int                   InpStartGuardHour   = 0;                 // Default Start Guard WIB Hour (0..23)
-input int                   InpStartGuardMin    = 1;                 // Default Start Guard Minutes
-input int                   InpStartGuardSec    = 0;                 // Default Start Guard Seconds
-input bool                  InpEnableQuietHours = true;              // Larangan Penuh Jam Sepi — Non-Crypto (Forex/Gold/Index)
-input int                   InpQuietStartUTC    = 21;                // Jam Mulai Sepi Non-Crypto (UTC, 21 = 04:00 WIB)
-input int                   InpQuietEndUTC      = 0;                 // Jam Selesai Sepi Non-Crypto (UTC, 0 = 07:00 WIB)
-input bool                  InpEnableCryptoQuietHours = false;       // Larangan Penuh Jam Sepi — Crypto (Default OFF, 24/7)
-input int                   InpCryptoQuietStartUTC    = 22;          // Jam Mulai Sepi Crypto (UTC, jika aktif)
-input int                   InpCryptoQuietEndUTC      = 1;           // Jam Selesai Sepi Crypto (UTC, jika aktif)
+input group "=== 4. ORDERFLOW BURST & ANTI-CHOP ==="
+input bool                  InpEnableTickFilter = true;              // Default Enable Tick Orderflow Filter
+input ENUM_TICK_FLOW_LOGIC  InpTickFlowLogic    = TICK_FLOW_ALL;     // Tick Flow Logic (Default: BST ALL = Imb + Vol + Spd)
+input int                   InpTickWindowSec    = 10;                // Realtime Tick Burst Window (Seconds)
+input double                InpTickImbRatio     = 1.30;              // Min Bid/Ask Imbalance Ratio
+input double                InpTickVolMult      = 1.50;              // Min Tick Volume Spike Multiplier
+input double                InpTickSpeedMult    = 1.50;              // Min Tick Speed Acceleration Multiplier
+input int                   InpTickMinBurst     = 5;                 // Min Ticks in Burst Window
+input bool                  InpUseAntiChop      = true;              // Enable Anti-Chop Filter (ADX + ATR Ratio)
+input double                InpMinADX           = 20.0;              // Anti-Chop & Smart Re-Entry Min ADX(14) Threshold
+input double                InpMinATRRatio      = 0.85;              // Anti-Chop Min ATR(14)/ATR(50) Ratio
 
-input group "=== BE SAFEGUARD & TRAILING TP (RELVOL + REALTIME TICK BURST) ==="
+input group "=== 5. BE SAFEGUARD & TRAILING TP ==="
 input bool                  InpEnableBEGuard    = true;              // Default Enable BE Safeguards
 input int                   InpDecayBars        = 4;                 // Decaying Target Bars (when TP > 0, 0=Off)
 input bool                  InpEnableKillSwitch = true;              // Enable Bar-1 Rejection Kill-Switch (Works w/ No TP)
@@ -451,28 +450,28 @@ input int                   InpEWMABars         = 30;                // EWMA TR 
 input double                InpExtendFactor     = 0.70;              // TP Extension Factor (excess * ATR * factor)
 input double                InpMaxExtendATR     = 1.80;              // Max TP Extension (in ATR units)
 
-input group "=== 3x CYCLE-LOSS SESSION PAUSE (UTC) ==="
+input group "=== 6. DELAY, START GUARD, QUIET HOURS & SESSION PAUSE ==="
+input int                   InpDelayTFPct       = 30;                // Default Entry Delay (% TF Progress, 0..99)
+input bool                  InpDelayIsTfClose   = false;             // Default Delay Mode (false=%TF, true=TF Close)
+input ENUM_START_GUARD_MODE InpStartGuardMode   = START_GUARD_TIMER; // Default Start Guard Mode
+input int                   InpStartGuardHour   = 0;                 // Default Start Guard WIB Hour (0..23)
+input int                   InpStartGuardMin    = 1;                 // Default Start Guard Minutes
+input int                   InpStartGuardSec    = 0;                 // Default Start Guard Seconds
+input bool                  InpEnableQuietHours = true;              // Larangan Penuh Jam Sepi — Non-Crypto (Forex/Gold/Index)
+input int                   InpQuietStartUTC    = 21;                // Jam Mulai Sepi Non-Crypto (UTC, 21 = 04:00 WIB)
+input int                   InpQuietEndUTC      = 0;                 // Jam Selesai Sepi Non-Crypto (UTC, 0 = 07:00 WIB)
+input bool                  InpEnableCryptoQuietHours = false;       // Larangan Penuh Jam Sepi — Crypto (Default OFF, 24/7)
+input int                   InpCryptoQuietStartUTC    = 22;          // Jam Mulai Sepi Crypto (UTC, jika aktif)
+input int                   InpCryptoQuietEndUTC      = 1;           // Jam Selesai Sepi Crypto (UTC, jika aktif)
 input int                   InpCycleLossLimit   = 3;                 // Consecutive Cycle Losses -> Session Pause
 input int                   InpAsiaOpenUTC      = 0;                 // Asia Session Open Hour (UTC, 0 = 07:00 WIB)
 input int                   InpLondonOpenUTC    = 8;                 // London Session Open Hour (UTC, 8 = 15:00 WIB)
 input int                   InpNYOpenUTC        = 13;                // New York Session Open Hour (UTC, 13 = 20:00 WIB)
 
-input group "=== REALTIME TICK ORDERFLOW FILTER ==="
-input bool                  InpEnableTickFilter = true;              // Default Enable Tick Orderflow Filter
-input ENUM_TICK_FLOW_LOGIC  InpTickFlowLogic    = TICK_FLOW_ALL;     // Tick Flow Logic (Default: BST ALL = Imb + Vol + Spd)
-input int                   InpTickWindowSec    = 10;                // Realtime Tick Burst Window (Seconds)
-input double                InpTickImbRatio     = 1.30;              // Min Bid/Ask Imbalance Ratio
-input double                InpTickVolMult      = 1.50;              // Min Tick Volume Spike Multiplier
-input double                InpTickSpeedMult    = 1.50;              // Min Tick Speed Acceleration Multiplier
-input int                   InpTickMinBurst     = 5;                 // Min Ticks in Burst Window
-
-input group "=== ANTI-PINGPONG, SPREAD SAFETY & PROFIT RE-ENTRY ==="
+input group "=== 7. SPREAD SAFETY, ANTI-PINGPONG & PROFIT RE-ENTRY ==="
 input double                InpMinSLSpreadMult  = 2.0;               // Min SL Distance vs Spread (Default 2.0, 0 = Off)
 input double                InpMaxSpreadPips    = 0.0;               // Max Allowed Spread in Pips (0 = Off)
 input int                   InpMaxLossCooldownBars = 3;              // Post-Max-Loss Cooldown Bars (Rule TF, 0 = Off)
-input bool                  InpUseAntiChop      = true;              // Enable Anti-Chop Filter (ADX + ATR Ratio)
-input double                InpMinADX           = 20.0;              // Anti-Chop & Smart Re-Entry Min ADX(14) Threshold
-input double                InpMinATRRatio      = 0.85;              // Anti-Chop Min ATR(14)/ATR(50) Ratio
 input double                InpMartPrimaryRRMult= 0.80;              // W1+ Primary Quick-Exit TP Multiplier (x RR)
 input bool                  InpEnableProfitReentry = true;           // Default Enable Profit Re-Entry (Same Dir on Win)
 input bool                  InpReentryUseTrend  = true;              // Smart Re-Entry Guard (ADX + EMA20 + <=2x ATR)
@@ -481,7 +480,7 @@ input double                InpReentryRunnerClr = 0.50;              // Smart Re
 input string                InpDefaultBuyBound  = "ALL";             // Default Buy Price Bound (e.g. "ALL" or "<=2650")
 input string                InpDefaultSellBound = "ALL";             // Default Sell Price Bound (e.g. "ALL" or ">=2600")
 
-input group "=== PUSH NOTIFICATIONS & ALERTS ==="
+input group "=== 8. PUSH NOTIFICATIONS & ALERTS ==="
 input bool                  InpNotifOpen        = true;              // Default Push Notif: Open Position
 input bool                  InpNotifSL          = true;              // Default Push Notif: SL (Only on Max Loss)
 input bool                  InpNotifTP          = true;              // Default Push Notif: TP (with Profit Money)
@@ -8047,6 +8046,27 @@ int OnInit()
       g_rules[0].active                 = true;
       InitRuleRuntimeDefaults(g_rules[0]);
       ArmRuleStartGuard(g_rules[0]);
+
+      if(InpIndependentSignals)
+      {
+         bool has_smc  = (InpDefaultSigMode == SIGNAL_MODE_COMBO) ? InpComboSigSMC  : InpAnySigSMC;
+         bool has_news = (InpDefaultSigMode == SIGNAL_MODE_COMBO) ? InpComboSigNews : InpAnySigNews;
+         if(has_smc && has_news)
+         {
+            g_rules[0].sig_news       = false;
+            g_rules[0].combo_sig_news = false;
+
+            ArrayResize(g_rules, 2);
+            g_rules[1]                = g_rules[0];
+            g_rules[1].rule_id        = 2;
+            g_rules[1].sig_smc_poi    = false;
+            g_rules[1].combo_sig_smc  = false;
+            g_rules[1].sig_news       = InpAnySigNews;
+            g_rules[1].combo_sig_news = InpComboSigNews;
+            InitRuleRuntimeDefaults(g_rules[1]);
+            ArmRuleStartGuard(g_rules[1]);
+         }
+      }
    }
 
    PrewarmStochAndBooks();

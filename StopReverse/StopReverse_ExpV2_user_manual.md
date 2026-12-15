@@ -121,6 +121,12 @@ Jika beberapa kandidat (berbagai POI SMC, BOS/CHoCH, dan NEWS) aktif bersamaan p
    - Skor ekstra: Deep Discount/Premium `61.8%` (`+10`), External IDM taken (`+10`), **Sinergi Dual-Layer External + Internal Aligned (`+15`)**, strong impulse (`+10`), COMBO HA valid (`+10`), jarak SL sehat `>= 3x spread` (`+5`).
 2. Kandidat dengan **skor tertinggi dipilih pertama kali**. Jika skor sama, barulah dipakai tie-breaker (`NEWS > DBR/RBD > RBR/DBD > iPOI > BB/IFVG > iCHoCH > OB > FVG > CHOCH > BOS`).
 
+### 6.5 Eksekusi Sinyal Independen (`InpIndependentSignals`) & Kategorisasi Inputs
+- **Kategorisasi Inputs:** Seluruh parameter dikelompokkan rapi ke dalam 8 kategori berurutan (`1. CORE & RULE DEFAULTS` s.d. `8. PUSH NOTIFICATIONS & ALERTS`).
+- **`InpIndependentSignals` (Default: `false`):**
+  - Jika `false`, 1 Rule menjalankan 1 siklus aktif pada satu waktu (sinyal lain menunggu siklus selesai).
+  - Jika `true` dan kedua sinyal (`SMC+POI` & `NEWS`) sama-sama aktif, EA otomatis memisahkan keduanya menjadi rule independen (`Rule #1` khusus `SMC+POI`, `Rule #2` khusus `NEWS`) sehingga masing-masing dapat membuka entri, Stop-Reverse, BE Guard, dan Re-Entry tanpa saling memblokir.
+
 ---
 
 ## 7. Tick Flow Orderflow: Default `BST ALL` & Metode Imbalance Standar MQL5 Book

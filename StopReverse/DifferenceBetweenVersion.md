@@ -63,7 +63,8 @@ Dokumen ini disusun bergaya panduan pengguna (*user manual*) untuk menjelaskan s
   - **Pengaman Anti-Chop SMC:** Retracement POI External mewajibkan `ext_idm_taken` (`InpSMCReqIdmForPoi`), breakout `BOS`/`CHoCH`/`iCHoCH` wajib memiliki Shared Confirmation atau Strong Displacement (`InpSMCBreakoutNeedConf`), plus **Opposing POI Clearance** (`>= 1.0x SL`) dan sanity check ukuran zona (`1.5x spread .. 2.5x ATR`).
   - **Quality Scoring:** Seluruh kandidat (POI External, `iPOI` / `iCHoCH` Internal, Breakout, dan NEWS) diberi skor kualitas terlebih dahulu sebelum tie-breaker.
 
-### 2.5 Penyederhanaan Sinyal ke Strategi Utuh + News Calendar + Burst 2
+### 2.5 Penyederhanaan Sinyal ke Strategi Utuh + News Calendar + Burst 2 + Independen
+- **Kategorisasi Inputs & `InpIndependentSignals = false`:** Inputs dirapikan menjadi 8 grup berurutan, dan ditambahkan opsi `InpIndependentSignals` agar jika `true`, sinyal `SMC+POI` dan `NEWS` berjalan sebagai rule independen (tidak saling memblokir saat salah satu sedang memiliki posisi aktif).
 - **Di V1:** Memiliki sinyal pola tunggal (ENG, HMR/SS, STOCH, HL-BRK + EMA200 Counter Trend) dan default Tick Flow `BST ALL` (mewajibkan Bid/Ask Imbalance).
 - **Di ExpV2:**
   - Sinyal pola tunggal dihapus dari sinyal mandiri dan dipindahkan menjadi **Shared Confirmation Layer** untuk SMC, NEWS, dan strategi masa depan (`futures.md`).
