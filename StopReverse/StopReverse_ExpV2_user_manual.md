@@ -109,7 +109,7 @@ Detektor **Engulfing**, **Hammer / Shooting Star**, dan **Stochastic** dipakai s
 - Memanfaatkan API Kalender Ekonomi bawaan MQL5 (`CalendarValueHistory`, `CalendarEventById`, `CalendarCountryById`) khusus filter **`CALENDAR_IMPORTANCE_HIGH`** yang relevan dengan mata uang simbol (untuk Gold/Index/Crypto otomatis memantau `USD`).
 - **Jendela Waktu Default:** `5 menit sebelum` (`InpNewsPreMinutes`) hingga `30 menit sesudah` (`InpNewsPostMinutes`) waktu rilis berita.
 - Di dalam jendela waktu News, pembukaan posisi tetap wajib terintegrasi penuh dengan **Shared Confirmation Layer** (+ HA jika COMBO), **Tick Flow/Burst**, **Spread Safety**, **Quiet Hours**, dan seluruh mekanisme EA lainnya.
-- **Cara Backtest Sinyal News di Strategy Tester:** Karena MT5 memblokir pemanggilan langsung fungsi Kalender di Strategy Tester (`Error 4014`), pasang `StopReverse_ExpV2` **1 kali saja** pada chart Live/Demo (dengan `InpNewsAutoCache = true`). EA otomatis menyimpan riwayat 1 tahun berita High Impact ke folder bersama (`FILE_COMMON\SREV2_NewsCache.bin`), yang kemudian otomatis dimuat saat Anda menjalankan backtest di Strategy Tester!
+- **Cara Backtest Sinyal News di Strategy Tester:** Karena MT5 memblokir pemanggilan langsung fungsi Kalender di Strategy Tester (`Error 4014`), pasang `StopReverse_ExpV2` **1 kali saja** pada chart Live/Demo (dengan `InpNewsAutoCache = true`). EA otomatis menyimpan riwayat 3 tahun berita High Impact (ditarik bertahap per 90 hari) ke folder bersama (`FILE_COMMON\SREV2_NewsCache.bin`), yang kemudian otomatis dimuat saat Anda menjalankan backtest di Strategy Tester!
 
 ### 6.4 Quality Scoring Sebelum Tie-Breaker
 Jika beberapa kandidat (berbagai POI SMC, BOS/CHoCH, dan NEWS) aktif bersamaan pada bar yang sama:
@@ -181,7 +181,8 @@ Di `ExpV2`, kedua mekanisme Trailing TP berjalan **berdampingan** dan masing-mas
 2. **Realtime Tick-Burst Trailing TP (`[RT TRAIL TP]` — Ambang Selaras V1):**
    - Pada saat entri awal dibuka, EA merekam 3 nilai metrik burst awal (`Imb`, `Vol`, `Spd`) — atau memakai threshold default rule (`1.30 / 1.50 / 1.50`) jika entri dibuka tanpa burst.
    - Agar posisi tidak ditarik ke BE maupun membatalkan Stop Order terlalu dini di area `+1 spread`, `[RT TRAIL TP]` **menyamakan ambang progres dengan `TRAIL TP` V1 (`>= 100% - TrailExtRemPct`, default `80%` jarak `TP1`)**.
-   - Setelah profit melewati `80%` jarak `TP1`, setiap kenaikan harga minimal `Max(1 pip, spread)` yang disertai 3 metrik burst `>=` burst awal langsung menggeser TP searah tick realtime — dan saat pertama kali terpicu pada **Primary**, SL dipindah ke **BE (`± Spread`)**, Pending Stop dihapus, serta runner `1/3` ditandai ke BE.
+   - Setelah profit melewati `80%` jarak `TP1`, setiap kenaikan harga minimal `Max(1 pip, spread)` yang disertai 3 metrik burst `>=` burst awal langsung menggeser TP searah tick realtime.
+   - **Pengaman Profit Wajib (`ApplyTrailTPExtension`):** Baik `[TRAIL TP]` maupun `[RT TRAIL TP]` **tidak diizinkan memperpanjang TP jika SL gagal pindah ke minimal BE**. Setiap kali TP diperpanjang, SL otomatis dikunci minimal di **+50% profit berjalan** (atau minimal `BE ± Spread` jika jarak broker belum cukup) agar lonjakan Equity tetap masuk ke Balance (`[PROFIT SL]`), serta menyinkronkan `trail_cycle` & `prev_tp_level` ke **Guaranteed Floor**, menghapus Pending Stop, dan menandai runner `1/3` ke BE.
 
 ---
 

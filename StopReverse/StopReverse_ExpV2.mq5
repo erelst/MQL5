@@ -528,6 +528,7 @@ STesterDiag          g_tdiag;
 // High-Impact Economic Calendar Cache (Live MQL5 Calendar + FILE_COMMON for Tester)
 SNewsCacheEntry      g_news_cache[];
 datetime             g_news_last_sync            = 0;
+datetime             g_news_retry_after          = 0;
 bool                 g_news_tester_warned        = false;
 
 // Global Interactive Push Notification Checkboxes (Point 9, default all ON)
@@ -625,6 +626,77 @@ void UpdatePreviewTerminalBox();
 void DestroyDashboardUI();
 void SaveStateToFile();
 void LoadStateFromFile();
+// Shared helper for STEP B2 [TRAIL TP] & STEP B3 [RT TRAIL TP]:
+// NEVER extends TP unless SL is confirmed >= BE (locks +50% of current gain, min BE+spread),
+// keeps prev_tp_level & trail_cycle synced for Guaranteed Floor, and prevents BE NEUTRAL mislabeling.
+bool ApplyTrailTPExtension(const int be_idx, const ulong tkt, const string sym, const ENUM_TIMEFRAMES t_tf,
+                           const ENUM_POSITION_TYPE ptype, const int digits, const double open_p,
+                           const double bid, const double ask, const double pt, const double eps,
+                           const double min_safe_dist, const double be_offset,
+                           double &cur_sl, double &cur_tp, const double new_tp, double &out_old_tp)
+{
+   out_old_tp = cur_tp;
+   bool tp_valid = (ptype == POSITION_TYPE_BUY) ? (new_tp > cur_tp + pt) : (new_tp < cur_tp - pt);
+   if(!tp_valid) return false;
+
+   double gain_now = (ptype == POSITION_TYPE_BUY) ? (bid - open_p) : (open_p - ask);
+   if(gain_now <= be_offset) return false;
+
+   double lock_dist = MathMax(be_offset, gain_now * 0.50);
+   double new_sl    = cur_sl;
+
+   if(ptype == POSITION_TYPE_BUY)
+   {
+      double cand_sl = NormalizeDouble(MathMin(open_p + lock_dist, bid - min_safe_dist), digits);
+      if(cand_sl > open_p + eps && (new_sl <= 0.0 || cand_sl > new_sl + eps))
+         new_sl = cand_sl;
+      if(new_sl <= open_p + eps) return false; // Refuse TP extension if SL cannot even move >= BE!
+   }
+   else
+   {
+      double cand_sl = NormalizeDouble(MathMax(open_p - lock_dist, ask + min_safe_dist), digits);
+      if(cand_sl < open_p - eps && (new_sl <= 0.0 || cand_sl < new_sl - eps))
+         new_sl = cand_sl;
+      if(new_sl <= 0.0 || new_sl >= open_p - eps) return false;
+   }
+
+   if(!m_trade.PositionModify(tkt, new_sl, new_tp)) return false;
+
+   cur_tp = new_tp;
+   cur_sl = new_sl;
+   g_be_list[be_idx].prev_tp_level = out_old_tp;
+   g_be_list[be_idx].trail_cycle++;
+   g_be_list[be_idx].be_applied    = true;
+   if(g_be_list[be_idx].be_bar_time == 0) g_be_list[be_idx].be_bar_time = iTime(sym, t_tf, 0);
+
+   if(MathAbs(cur_sl - open_p) > MathMax(be_offset * 1.5, pt * 3.0))
+   {
+      g_be_list[be_idx].locked_profit_floor = true;
+      g_be_list[be_idx].floor_ref_price     = cur_sl;
+   }
+
+   if(!g_be_list[be_idx].is_runner && !g_be_list[be_idx].cleared_stop_on_tr)
+   {
+      int r_idx = (g_be_list[be_idx].rule_id > 0) ? FindRuleIndexById(g_be_list[be_idx].rule_id)
+                                                  : g_be_list[be_idx].rule_idx;
+      if(r_idx >= 0 && r_idx < ArraySize(g_rules))
+      {
+         CancelCyclePendingOrders(r_idx);
+         g_rules[r_idx].wave_stop_placed = true;
+         for(int k = 0; k < g_rules[r_idx].wave_pos_cnt; k++)
+         {
+            ulong r_tk = g_rules[r_idx].wave_pos_tickets[k];
+            if(r_tk != tkt && g_rules[r_idx].wave_pos_is_runner[k] && PositionSelectByTicket(r_tk))
+               MarkRunnerForImmediateBE(r_tk);
+         }
+         m_position.SelectByTicket(tkt);
+         g_be_list[be_idx].cleared_stop_on_tr = true;
+         SyncRuleIdsAndSave();
+      }
+   }
+   return true;
+}
+
 void ProcessBEProtection();
 void SyncActiveCycles();
 void CancelCyclePendingOrders(const int r);
@@ -2000,44 +2072,75 @@ void SyncNewsCalendarCache(const bool force = false)
 
    datetime now_t = TimeTradeServer();
    if(now_t <= 0) now_t = TimeCurrent();
-   if(!force && g_news_last_sync > 0 && (now_t - g_news_last_sync) < 3600)
-      return;
-   g_news_last_sync = now_t;
-
-   datetime from_t = now_t - (365 * 86400);
-   datetime to_t   = now_t + (7 * 86400);
-   MqlCalendarValue vals[];
-   int total = CalendarValueHistory(vals, from_t, to_t);
-   if(total <= 0)
+   if(!force)
    {
-      if(ArraySize(g_news_cache) == 0) LoadNewsCacheFromCommon();
-      return;
+      if(g_news_last_sync > 0 && (now_t - g_news_last_sync) < 3600)
+         return;
+      if(g_news_last_sync == 0 && g_news_retry_after > 0 && now_t < g_news_retry_after)
+         return;
    }
 
-   ArrayResize(g_news_cache, 0, 2048);
+   // Tarik bertahap per 90 hari hingga 3 tahun ke belakang agar bebas timeout (5401) & mencakup backtest multi-tahun
+   datetime start_t = now_t - (1095 * 86400);
+   datetime end_t   = now_t + (14 * 86400);
+   const int chunk_sec = 90 * 86400;
+
+   SNewsCacheEntry tmp[];
+   ArrayResize(tmp, 0, 4096);
    int kept = 0;
-   for(int i = 0; i < total; i++)
+   int last_err = 0;
+
+   for(datetime c_from = start_t; c_from < end_t; c_from += chunk_sec)
    {
-      MqlCalendarEvent ev;
-      if(!CalendarEventById(vals[i].event_id, ev)) continue;
-      if(ev.importance != CALENDAR_IMPORTANCE_HIGH) continue;
+      datetime c_to = MathMin(end_t, c_from + chunk_sec);
+      MqlCalendarValue vals[];
+      ResetLastError();
+      int total = CalendarValueHistory(vals, c_from, c_to);
+      if(total < 0)
+      {
+         last_err = GetLastError();
+         continue;
+      }
+      for(int i = 0; i < total; i++)
+      {
+         MqlCalendarEvent ev;
+         if(!CalendarEventById(vals[i].event_id, ev)) continue;
+         if(ev.importance != CALENDAR_IMPORTANCE_HIGH) continue;
 
-      MqlCalendarCountry cntry;
-      if(!CalendarCountryById(ev.country_id, cntry)) continue;
-      string ccy = cntry.currency;
-      StringToUpper(ccy);
-      if(ccy == "") continue;
+         MqlCalendarCountry cntry;
+         if(!CalendarCountryById(ev.country_id, cntry)) continue;
+         string ccy = cntry.currency;
+         StringToUpper(ccy);
+         if(ccy == "") continue;
 
-      ArrayResize(g_news_cache, kept + 1, 2048);
-      g_news_cache[kept].event_time = vals[i].time;
-      g_news_cache[kept].currency   = ccy;
-      g_news_cache[kept].title      = ev.name;
-      kept++;
+         ArrayResize(tmp, kept + 1, 4096);
+         tmp[kept].event_time = vals[i].time;
+         tmp[kept].currency   = ccy;
+         tmp[kept].title      = ev.name;
+         kept++;
+      }
    }
 
-   if(InpNewsAutoCache && kept > 0)
+   if(kept <= 0)
+   {
+      // Jangan kunci g_news_last_sync 1 jam jika kalender belum siap/gagal; retry cepat 15 detik lagi
+      g_news_retry_after = now_t + 15;
+      if(ArraySize(g_news_cache) == 0) LoadNewsCacheFromCommon();
+      PrintFormat("[NEWS CALENDAR SYNC RETRY] 0 High-Impact events (err=%d) -> retry in 15s.", last_err);
+      return;
+   }
+
+   ArrayResize(g_news_cache, kept);
+   for(int i = 0; i < kept; i++)
+      g_news_cache[i] = tmp[i];
+
+   g_news_last_sync   = now_t;
+   g_news_retry_after = 0;
+   if(InpNewsAutoCache)
       SaveNewsCacheToCommon();
-   PrintFormat("[NEWS CALENDAR SYNC] %d High-Impact events synced (AutoCache=%s).", kept, (InpNewsAutoCache ? "ON" : "OFF"));
+   PrintFormat("[NEWS CALENDAR SYNC] %d High-Impact events synced [%s .. %s] (AutoCache=%s).",
+               kept, TimeToString(start_t, TIME_DATE), TimeToString(end_t, TIME_DATE),
+               (InpNewsAutoCache ? "ON" : "OFF"));
 }
 
 bool IsHighImpactNewsWindow(const string sym, const datetime now_server, string &out_title)
@@ -4385,6 +4488,77 @@ void SyncBEGuardConfigForRule(const int r)
 // 2. Runner mandatory BE (± Spread) on Primary TP hit (Point 2)
 // 3. Runner No-TP automatic BE to Entry #1 TP price at 2.5x TP1 profit (Point 3)
 // 4. Guaranteed Floor (post-BE/milestone) + Decaying Target (if TP > 0) + Rejection Kill-Switch (works w/ No TP)
+// Shared helper for STEP B2 [TRAIL TP] & STEP B3 [RT TRAIL TP]:
+// NEVER extends TP unless SL is confirmed >= BE (locks +50% of current gain, min BE+spread),
+// keeps prev_tp_level & trail_cycle synced for Guaranteed Floor, and prevents BE NEUTRAL mislabeling.
+bool ApplyTrailTPExtension(const int be_idx, const ulong tkt, const string sym, const ENUM_TIMEFRAMES t_tf,
+                           const ENUM_POSITION_TYPE ptype, const int digits, const double open_p,
+                           const double bid, const double ask, const double pt, const double eps,
+                           const double min_safe_dist, const double be_offset,
+                           double &cur_sl, double &cur_tp, const double new_tp, double &out_old_tp)
+{
+   out_old_tp = cur_tp;
+   bool tp_valid = (ptype == POSITION_TYPE_BUY) ? (new_tp > cur_tp + pt) : (new_tp < cur_tp - pt);
+   if(!tp_valid) return false;
+
+   double gain_now = (ptype == POSITION_TYPE_BUY) ? (bid - open_p) : (open_p - ask);
+   if(gain_now <= be_offset) return false;
+
+   double lock_dist = MathMax(be_offset, gain_now * 0.50);
+   double new_sl    = cur_sl;
+
+   if(ptype == POSITION_TYPE_BUY)
+   {
+      double cand_sl = NormalizeDouble(MathMin(open_p + lock_dist, bid - min_safe_dist), digits);
+      if(cand_sl > open_p + eps && (new_sl <= 0.0 || cand_sl > new_sl + eps))
+         new_sl = cand_sl;
+      if(new_sl <= open_p + eps) return false; // Refuse TP extension if SL cannot even move >= BE!
+   }
+   else
+   {
+      double cand_sl = NormalizeDouble(MathMax(open_p - lock_dist, ask + min_safe_dist), digits);
+      if(cand_sl < open_p - eps && (new_sl <= 0.0 || cand_sl < new_sl - eps))
+         new_sl = cand_sl;
+      if(new_sl <= 0.0 || new_sl >= open_p - eps) return false;
+   }
+
+   if(!m_trade.PositionModify(tkt, new_sl, new_tp)) return false;
+
+   cur_tp = new_tp;
+   cur_sl = new_sl;
+   g_be_list[be_idx].prev_tp_level = out_old_tp;
+   g_be_list[be_idx].trail_cycle++;
+   g_be_list[be_idx].be_applied    = true;
+   if(g_be_list[be_idx].be_bar_time == 0) g_be_list[be_idx].be_bar_time = iTime(sym, t_tf, 0);
+
+   if(MathAbs(cur_sl - open_p) > MathMax(be_offset * 1.5, pt * 3.0))
+   {
+      g_be_list[be_idx].locked_profit_floor = true;
+      g_be_list[be_idx].floor_ref_price     = cur_sl;
+   }
+
+   if(!g_be_list[be_idx].is_runner && !g_be_list[be_idx].cleared_stop_on_tr)
+   {
+      int r_idx = (g_be_list[be_idx].rule_id > 0) ? FindRuleIndexById(g_be_list[be_idx].rule_id)
+                                                  : g_be_list[be_idx].rule_idx;
+      if(r_idx >= 0 && r_idx < ArraySize(g_rules))
+      {
+         CancelCyclePendingOrders(r_idx);
+         g_rules[r_idx].wave_stop_placed = true;
+         for(int k = 0; k < g_rules[r_idx].wave_pos_cnt; k++)
+         {
+            ulong r_tk = g_rules[r_idx].wave_pos_tickets[k];
+            if(r_tk != tkt && g_rules[r_idx].wave_pos_is_runner[k] && PositionSelectByTicket(r_tk))
+               MarkRunnerForImmediateBE(r_tk);
+         }
+         m_position.SelectByTicket(tkt);
+         g_be_list[be_idx].cleared_stop_on_tr = true;
+         SyncRuleIdsAndSave();
+      }
+   }
+   return true;
+}
+
 void ProcessBEProtection()
 {
    int sz = ArraySize(g_be_list);
@@ -4561,53 +4735,16 @@ void ProcessBEProtection()
 
             double new_tp = (ptype == POSITION_TYPE_BUY) ? NormalizeDouble(cur_tp + ext_amt, digits)
                                                          : NormalizeDouble(cur_tp - ext_amt, digits);
-            double new_sl = cur_sl;
-
-            // Point 5: Primary (2/3 or W0) MUST move to BE (± Spread) when Trail TP fires; Runner (1/3) keeps existing BE rule!
-            bool do_primary_be = !g_be_list[i].is_runner;
-            if(do_primary_be)
+            double old_tp_log = cur_tp;
+            if(ApplyTrailTPExtension(i, tkt, sym, t_tf, ptype, digits, open_p, bid, ask, pt, eps,
+                                     min_safe_dist, be_offset, cur_sl, cur_tp, new_tp, old_tp_log))
             {
-               double be_sl = (ptype == POSITION_TYPE_BUY) ? NormalizeDouble(open_p + be_offset, digits)
-                                                           : NormalizeDouble(open_p - be_offset, digits);
-               if(ptype == POSITION_TYPE_BUY  && (bid - be_sl) >= min_safe_dist && be_sl > new_sl + eps) new_sl = be_sl;
-               if(ptype == POSITION_TYPE_SELL && (be_sl - ask) >= min_safe_dist && (new_sl == 0.0 || be_sl < new_sl - eps)) new_sl = be_sl;
-            }
-
-            bool tp_valid = (ptype == POSITION_TYPE_BUY) ? (new_tp > cur_tp + pt) : (new_tp < cur_tp - pt);
-            if(tp_valid && m_trade.PositionModify(tkt, new_sl, new_tp))
-            {
-               g_be_list[i].prev_tp_level = cur_tp;
-               g_be_list[i].trail_cycle++;
-               cur_tp = new_tp;
-               cur_sl = new_sl;
-
-               if(do_primary_be)
-               {
-                  g_be_list[i].be_applied      = true;
-                  g_be_list[i].floor_ref_price = g_be_list[i].prev_tp_level;
-                  if(g_be_list[i].be_bar_time == 0) g_be_list[i].be_bar_time = iTime(sym, t_tf, 0);
-                  // Opsi A: Delete all Pending Stop Orders AND also move surviving 1/3 Runner to BE (± Spread) so entire wave is 100% risk-free!
-                  int r_id = g_be_list[i].rule_idx;
-                  if(!g_be_list[i].cleared_stop_on_tr && r_id >= 0 && r_id < ArraySize(g_rules))
-                  {
-                     CancelCyclePendingOrders(r_id);
-                     g_rules[r_id].wave_stop_placed = true; // Prevent SyncActiveCycles from re-placing stops deleted by Trail TP
-                     for(int k = 0; k < g_rules[r_id].wave_pos_cnt; k++)
-                     {
-                        ulong r_tk = g_rules[r_id].wave_pos_tickets[k];
-                        if(r_tk != tkt && g_rules[r_id].wave_pos_is_runner[k] && PositionSelectByTicket(r_tk))
-                           MarkRunnerForImmediateBE(r_tk);
-                     }
-                     m_position.SelectByTicket(tkt); // Restore position cursor for Step C safeguards
-                     g_be_list[i].cleared_stop_on_tr = true;
-                     SyncRuleIdsAndSave();
-                  }
-               }
+               bool do_primary_be = !g_be_list[i].is_runner;
                PrintFormat("[TRAIL TP] %s #%I64u (%s %s) Cycle %d | RelVol=%.2fx | TP %.5f -> %.5f | SL=%.5f%s",
                            sym, tkt, (ptype == POSITION_TYPE_BUY ? "BUY" : "SELL"),
                            (g_be_list[i].is_runner ? "RUNNER" : "PRIMARY"), g_be_list[i].trail_cycle,
-                           rel_vol, g_be_list[i].prev_tp_level, cur_tp, cur_sl,
-                           (do_primary_be ? " | Stops Deleted + 1/3->BE" : ""));
+                           rel_vol, old_tp_log, cur_tp, cur_sl,
+                           (do_primary_be ? " | Stops Deleted + Profit/BE Lock" : " | Profit/BE Lock"));
             }
          }
       }
@@ -4660,48 +4797,12 @@ void ProcessBEProtection()
                   {
                      double new_tp = (ptype == POSITION_TYPE_BUY) ? NormalizeDouble(cur_tp + delta, digits)
                                                                   : NormalizeDouble(cur_tp - delta, digits);
-                     double new_sl = cur_sl;
-                     bool do_primary_be = !g_be_list[i].is_runner;
-                     if(do_primary_be)
+                     double old_tp_log = cur_tp;
+                     if(ApplyTrailTPExtension(i, tkt, sym, g_be_list[i].timeframe, ptype, digits, open_p,
+                                              bid, ask, pt, eps, min_safe_dist, be_offset,
+                                              cur_sl, cur_tp, new_tp, old_tp_log))
                      {
-                        double be_sl = (ptype == POSITION_TYPE_BUY) ? NormalizeDouble(open_p + be_offset, digits)
-                                                                    : NormalizeDouble(open_p - be_offset, digits);
-                        if(ptype == POSITION_TYPE_BUY  && (bid - be_sl) >= min_safe_dist && be_sl > new_sl + eps) new_sl = be_sl;
-                        if(ptype == POSITION_TYPE_SELL && (be_sl - ask) >= min_safe_dist && (new_sl == 0.0 || be_sl < new_sl - eps)) new_sl = be_sl;
-                     }
-
-                     bool tp_valid = (ptype == POSITION_TYPE_BUY) ? (new_tp > cur_tp + pt) : (new_tp < cur_tp - pt);
-                     if(tp_valid && m_trade.PositionModify(tkt, new_sl, new_tp))
-                     {
-                        if(g_be_list[i].prev_tp_level <= 0.0) g_be_list[i].prev_tp_level = cur_tp;
-                        double old_tp_log = cur_tp;
-                        cur_tp = new_tp;
-                        cur_sl = new_sl;
                         if(g_is_tester) g_tdiag.rt_trail_triggers++;
-
-                        if(do_primary_be)
-                        {
-                           bool sl_now_be = (ptype == POSITION_TYPE_BUY) ? (cur_sl > open_p + eps) : (cur_sl > 0.0 && cur_sl < open_p - eps);
-                           if(sl_now_be)
-                           {
-                              g_be_list[i].be_applied = true;
-                              if(g_be_list[i].be_bar_time == 0) g_be_list[i].be_bar_time = iTime(sym, g_be_list[i].timeframe, 0);
-                           }
-                           if(!g_be_list[i].cleared_stop_on_tr && r_idx_rt >= 0 && r_idx_rt < ArraySize(g_rules))
-                           {
-                              CancelCyclePendingOrders(r_idx_rt);
-                              g_rules[r_idx_rt].wave_stop_placed = true;
-                              for(int k = 0; k < g_rules[r_idx_rt].wave_pos_cnt; k++)
-                              {
-                                 ulong r_tk = g_rules[r_idx_rt].wave_pos_tickets[k];
-                                 if(r_tk != tkt && g_rules[r_idx_rt].wave_pos_is_runner[k] && PositionSelectByTicket(r_tk))
-                                    MarkRunnerForImmediateBE(r_tk);
-                              }
-                              m_position.SelectByTicket(tkt);
-                              g_be_list[i].cleared_stop_on_tr = true;
-                              SyncRuleIdsAndSave();
-                           }
-                        }
                         PrintFormat("[RT TRAIL TP] %s #%I64u (%s) Burst(%.2f/%.2f/%.2f >= %.2f/%.2f/%.2f) | TP %.5f -> %.5f | SL=%.5f",
                                     sym, tkt, (ptype == POSITION_TYPE_BUY ? "BUY" : "SELL"),
                                     rt_imb, rt_vol, rt_spd,
