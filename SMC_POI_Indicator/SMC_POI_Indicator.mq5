@@ -49,9 +49,10 @@ input bool                 InpRestoreChartOnRemove = true;       // Kembalikan T
 input group "=== 2. EXTERNAL SMC ENGINE (PARITY EXPV2) ==="
 input int                  InpATRPeriod          = 14;           // ATR Period (Wilder ATR untuk IDM & POI)
 input int                  InpSMCHistoryBars     = 1500;         // Max Lookback Struktur Eksternal (Bar)
-input double               InpSMCIdmAtrMult      = 0.50;         // Min Jarak IDM (x ATR, 0.0 = Off)
-input bool                 InpSMCIdmRequirePivot = false;        // Wajib Candle IDM Menonjol Kiri & Kanan
-input bool                 InpSMCIdmNoInsideBar  = false;        // Larang Inside Bar Sebagai Candle IDM
+input double               InpSMCIdmAtrMult      = 1.00;         // Min Jarak IDM (x ATR, 0.0 = Off)
+input bool                 InpSMCIdmRequirePivot = true;         // Wajib Candle IDM Menonjol Kiri & Kanan (Default ON)
+input bool                 InpSMCIdmNoInsideBar  = true;         // Larang Inside Bar Sebagai Candle IDM (Default ON)
+input double               InpSMCFibPct          = 55.0;         // Persentase Retrace Fibonacci (% Disc/Prem, Default 55%)
 
 input group "=== 3. INTERNAL SUB-STRUCTURE (IDM-COUPLED PARITY EXPV2) ==="
 input bool                 InpShowInternalSMC    = true;         // Aktifkan Struktur Internal (Ext IDM -> iIDM -> iBOS/iCHoCH/iPOI)
@@ -64,7 +65,7 @@ input bool                 InpShowCHoCH          = true;         // Tampilkan Ga
 input bool                 InpShowIDM            = true;         // Tampilkan Garis IDM & Titik IDM Sweep
 input bool                 InpShowWickSweeps     = true;         // Tampilkan Titik Wick Sweep (Target Shift)
 input bool                 InpShowActiveTargets  = true;         // Tampilkan Proyeksi Garis BOS & CHoCH Aktif
-input bool                 InpShowEquilibrium    = true;         // Tampilkan Garis 50% Equilibrium (Disc/Prem)
+input bool                 InpShowEquilibrium    = true;         // Tampilkan Garis Equilibrium Fibo (Disc/Prem)
 input bool                 InpShowOTE618         = true;         // Tampilkan Garis 61.8% Golden Zone (OTE)
 input int                  InpMaxHistoryStruct   = 60;           // Maks Riwayat Garis BOS/CHoCH/IDM
 
@@ -86,7 +87,7 @@ input color                InpClrBearStruct      = C'251,113,133'; // Bearish St
 input color                InpClrBullCHoCH       = C'45,212,191';  // CHoCH Bullish (Teal Bright)
 input color                InpClrBearCHoCH       = C'244,114,182'; // CHoCH Bearish (Pink Accent)
 input color                InpClrIDM             = C'251,191,36';  // IDM & IDM Sweep (Amber Gold)
-input color                InpClrEQ50            = C'148,163,184'; // Garis 50% Equilibrium (Slate)
+input color                InpClrEQ50            = C'148,163,184'; // Garis Fibonacci EQ (Slate)
 input color                InpClrOTE618          = C'217,119,6';   // Garis 61.8% OTE (Warm Gold)
 input color                InpClrBullOB          = C'20,59,77';    // Isi Bull OB (Deep Cyan)
 input color                InpClrBearOB          = C'74,29,40';    // Isi Bear OB (Deep Wine)
@@ -1533,6 +1534,15 @@ void DrawChartText(const string name, const datetime t, const double p, const st
    ObjectSetInteger(0, name, OBJPROP_HIDDEN, true);
 }
 
+double GetSMCFibThreshold(const double leg_hi, const double leg_lo, const int trend_dir)
+{
+   if(leg_hi <= leg_lo) return 0.0;
+   double frac = MathMax(0.10, MathMin(0.90, InpSMCFibPct / 100.0));
+   if(trend_dir == 1)  return leg_hi - (leg_hi - leg_lo) * frac;
+   if(trend_dir == -1) return leg_lo + (leg_hi - leg_lo) * frac;
+   return (leg_hi + leg_lo) * 0.5;
+}
+
 //+------------------------------------------------------------------+
 //| Professional HUD Card (OBJ_RECTANGLE_LABEL + 5 Baris Informasi)  |
 //+------------------------------------------------------------------+
@@ -1550,8 +1560,9 @@ void UpdateHUD(const double cur_high, const double cur_low, const double prev_hi
    string iidm_st = !g_int_active ? "-"
                     : (g_int_idm_taken ? "TAKEN" : (g_int_idm_valid ? ("@" + DoubleToString(g_int_idm_level, _Digits)) : "NONE"));
 
-   double eq50 = (g_last_leg_hi > g_last_leg_lo) ? (g_last_leg_hi + g_last_leg_lo) * 0.5 : 0.0;
-   string eq_pos = (eq50 > 0.0) ? ((cur_close <= eq50) ? "DISC" : "PREM") : "-";
+   double eq50 = GetSMCFibThreshold(g_last_leg_hi, g_last_leg_lo, g_last_trend);
+   string eq_pos = (eq50 > 0.0) ? ((g_last_trend == 1) ? ((cur_close <= eq50) ? "DISC" : "PREM")
+                                                       : ((cur_close >= eq50) ? "PREM" : "DISC")) : "-";
 
    int ext_ok = 0;
    string touch_hit = "";
@@ -1570,7 +1581,7 @@ void UpdateHUD(const double cur_high, const double cur_low, const double prev_hi
                      (prev_low <= g_active_zones[z].top && prev_high >= g_active_zones[z].bottom);
       string tag = "Ext " + (g_active_zones[z].is_bull ? "Bull " : "Bear ") + SMCPoiKindToStr(g_active_zones[z].poi_kind);
       if(touched && touch_hit == "")
-         touch_hit = tag + (fib_ok ? " [50% OK]" : " [WAIT EQ]");
+         touch_hit = tag + (fib_ok ? StringFormat(" [%.0f%% OK]", InpSMCFibPct) : " [WAIT EQ]");
 
       double d = MathAbs(zmid - cur_close);
       if(d < near_dist)
@@ -1609,13 +1620,13 @@ void UpdateHUD(const double cur_high, const double cur_low, const double prev_hi
                            (g_last_bos > 0.0 ? DoubleToString(g_last_bos, _Digits) : "-"),
                            (g_last_choch > 0.0 ? DoubleToString(g_last_choch, _Digits) : "-"),
                            idm_st);
-   lines[2] = StringFormat("INT iBOS:%s iCH:%s iIDM:%s | EQ:%s(%s)",
+   lines[2] = StringFormat("INT iBOS:%s iCH:%s iIDM:%s | F%.0f:%s(%s)",
                            (g_int_bos > 0.0 ? DoubleToString(g_int_bos, _Digits) : "-"),
                            (g_int_choch > 0.0 ? DoubleToString(g_int_choch, _Digits) : "-"),
-                           iidm_st,
+                           iidm_st, InpSMCFibPct,
                            (eq50 > 0.0 ? DoubleToString(eq50, _Digits) : "-"),
                            eq_pos);
-   lines[3] = StringFormat("Active POI: %d Ext (50%% OK:%d) | %d Int", g_last_active_cnt, ext_ok, g_int_active_cnt);
+   lines[3] = StringFormat("Active POI: %d Ext (F%.0f%% OK:%d) | %d Int", g_last_active_cnt, InpSMCFibPct, ext_ok, g_int_active_cnt);
    lines[4] = (touch_hit != "") ? ("TOUCHING: " + touch_hit) : ("NEAREST: " + near_str);
 
    bool is_light    = (InpChartTheme == THEME_LIGHT_PRO);
@@ -1791,17 +1802,21 @@ void RenderSMCVisuals(const datetime last_bar_t, const double cur_high, const do
       if(g_last_leg_hi > g_last_leg_lo)
       {
          datetime eq_t1 = (g_last_orig_time > 0) ? g_last_orig_time : last_bar_t;
-         double eq50 = (g_last_leg_hi + g_last_leg_lo) * 0.5;
+         double eq50 = GetSMCFibThreshold(g_last_leg_hi, g_last_leg_lo, g_last_trend);
          if(InpShowEquilibrium)
          {
-            DrawTrendLine(g_prefix + "S_ACT_EQ", eq_t1, eq50, proj_t, eq50, InpClrEQ50, STYLE_DASH, 1, "50% Equilibrium");
-            string eq_lbl = (g_last_trend == 1) ? "50% EQ (Below=Discount)" : "50% EQ (Above=Premium)";
+            DrawTrendLine(g_prefix + "S_ACT_EQ", eq_t1, eq50, proj_t, eq50, InpClrEQ50, STYLE_DASH, 1,
+                          StringFormat("%.0f%% Fibonacci EQ", InpSMCFibPct));
+            string eq_lbl = (g_last_trend == 1)
+                            ? StringFormat("%.0f%% EQ (Below=Discount)", InpSMCFibPct)
+                            : StringFormat("%.0f%% EQ (Above=Premium)", InpSMCFibPct);
             DrawChartText(g_prefix + "S_ACT_EQT", label_t, eq50, eq_lbl, InpClrEQ50, InpFontSize, ANCHOR_RIGHT_LOWER);
          }
          if(InpShowOTE618)
          {
-            double ote = (g_last_trend == 1) ? (g_last_leg_hi - (g_last_leg_hi - g_last_leg_lo) * 0.618)
-                                             : (g_last_leg_lo + (g_last_leg_hi - g_last_leg_lo) * 0.618);
+            double deep_f = MathMax(0.618, MathMax(0.10, MathMin(0.90, InpSMCFibPct / 100.0)));
+            double ote = (g_last_trend == 1) ? (g_last_leg_hi - (g_last_leg_hi - g_last_leg_lo) * deep_f)
+                                             : (g_last_leg_lo + (g_last_leg_hi - g_last_leg_lo) * deep_f);
             DrawTrendLine(g_prefix + "S_ACT_OTE", eq_t1, ote, proj_t, ote, InpClrOTE618, STYLE_DOT, 1, "61.8% OTE");
             DrawChartText(g_prefix + "S_ACT_OTET", label_t, ote, "61.8% OTE", InpClrOTE618, InpFontSize, ANCHOR_RIGHT_UPPER);
          }
@@ -1826,11 +1841,12 @@ void RenderSMCVisuals(const datetime last_bar_t, const double cur_high, const do
       }
    }
 
-   // 5. Zona POI External Aktif (Fresh) + Status 50% Fibo
-   double fib_mid  = (g_last_leg_hi > g_last_leg_lo) ? (g_last_leg_hi + g_last_leg_lo) * 0.5 : 0.0;
+   // 5. Zona POI External Aktif (Fresh) + Status Fibo (default 55%)
+   double fib_mid  = GetSMCFibThreshold(g_last_leg_hi, g_last_leg_lo, g_last_trend);
+   double deep_f2  = MathMax(0.618, MathMax(0.10, MathMin(0.90, InpSMCFibPct / 100.0)));
    double fib_deep = (g_last_leg_hi > g_last_leg_lo)
-                     ? ((g_last_trend == 1) ? (g_last_leg_hi - (g_last_leg_hi - g_last_leg_lo) * 0.618)
-                                            : (g_last_leg_lo + (g_last_leg_hi - g_last_leg_lo) * 0.618))
+                     ? ((g_last_trend == 1) ? (g_last_leg_hi - (g_last_leg_hi - g_last_leg_lo) * deep_f2)
+                                            : (g_last_leg_lo + (g_last_leg_hi - g_last_leg_lo) * deep_f2))
                      : 0.0;
 
    int drawn_act = 0;

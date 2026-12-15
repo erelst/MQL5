@@ -176,10 +176,12 @@ for shared_fn in [
     check(shared_fn in ea_code, f"EA missing SMC helper: {shared_fn}")
 
 for token in [
-    "InpSMCIdmAtrMult      = 0.50",
-    "InpSMCIdmRequirePivot = false",
-    "InpSMCIdmNoInsideBar  = false",
+    "InpSMCIdmAtrMult      = 1.00",
+    "InpSMCIdmRequirePivot = true",
+    "InpSMCIdmNoInsideBar  = true",
     "InpSMCHistoryBars     = 1500",
+    "InpSMCFibPct          = 55.0",
+    "GetSMCFibThreshold",
     "InpATRPeriod          = 14",
     "0.6 * atr_val",
     "0.55 * atr_val",

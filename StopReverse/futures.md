@@ -55,7 +55,7 @@ Setiap strategi baru di bawah cukup menghasilkan **Konteks Zona / Kejadian / Bia
 - **Dua Pola Inti:**
   - **Absorption:** Volume tick agresor (jual atau beli) melonjak sangat tinggi di level ekstrem, tetapi body/range candle sangat kecil atau terbentuk sumbu penolakan panjang (likuiditas institusi menyerap seluruh order agresor).
   - **CVD Divergence:** Harga mencetak High lebih tinggi (atau Low lebih rendah), namun *Cumulative Volume Delta* dari `CopyTicksRange` gagal mencetak puncak baru.
-- **Implementasi MQL5:** Memperluas modul `MeasureRealtimeOrderflow` yang sudah ada di `ExpV2` (yang kini memakai `TICK_FLAG_BUY/SELL` untuk instrumen bursa, opsi `InpTickUseDOM`, dan delta kuota MQL5 Book `(Ask+Bid)` per point untuk Forex/ECN OTC) guna mencatat CVD per bar & mendeteksi divergensi/absorpsi + Shared Confirmation.
+- **Implementasi MQL5:** Memperluas modul `MeasureRealtimeOrderflow` yang sudah ada di `ExpV2` (yang kini memisahkan & menggabungkan otomatis 3 sensor: `TICK_FLAG_BUY/SELL`, delta kuota MQL5 Book `(Ask+Bid)/Point`, serta Auto-DOM simbol bursa) guna mencatat CVD per bar & mendeteksi divergensi/absorpsi + Shared Confirmation.
 
 ### 6. Multi-Session Macro Liquidity Raid (PDH/PDL, PWH/PWL & Asian Range Judas Swing)
 - **Konsep Inti:** Berbeda dari struktur internal/IDM milik SMC, strategi ini menargetkan khusus **level likuiditas makro berbasis waktu**:

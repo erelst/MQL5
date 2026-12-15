@@ -389,10 +389,11 @@ input int                   InpNewsPreMinutes   = 5;                 // NEWS: Me
 input int                   InpNewsPostMinutes  = 30;                // NEWS: Menit Sesudah Rilis High Impact
 input bool                  InpNewsAutoCache    = true;              // NEWS: Auto-Export Cache Kalender ke FILE_COMMON (untuk Backtest)
 input ENUM_SMC_ENGINE_MODE  InpSMCEngineMode    = SMC_ENGINE_FULL;   // SMC: Mode Mesin Struktur (FULL = Default, INCREMENTAL)
-input double                InpSMCIdmAtrMult    = 0.50;              // SMC: Min Jarak IDM (x ATR Rule TF, 0.0 = Off)
-input bool                  InpSMCIdmRequirePivot = false;           // SMC: Wajib Candle IDM Menonjol Kiri & Kanan (Default OFF)
-input bool                  InpSMCIdmNoInsideBar  = false;           // SMC: Larang Inside Bar Sebagai Candle IDM (Default OFF)
+input double                InpSMCIdmAtrMult    = 1.00;              // SMC: Min Jarak IDM (x ATR Rule TF, 0.0 = Off)
+input bool                  InpSMCIdmRequirePivot = true;            // SMC: Wajib Candle IDM Menonjol Kiri & Kanan (Default ON)
+input bool                  InpSMCIdmNoInsideBar  = true;            // SMC: Larang Inside Bar Sebagai Candle IDM (Default ON)
 input int                   InpSMCHistoryBars   = 1500;              // SMC: Max Lookback Struktur (Bar)
+input double                InpSMCFibPct        = 55.0;              // SMC: Min Kedalaman Retrace Fibonacci (% Disc/Prem, Default 55%)
 input bool                  InpSMCDualLayer       = true;            // SMC: Dual-Layer (External IDM -> Internal Structure)
 input bool                  InpSMCAllowCounterInt = false;           // SMC: Izinkan Counter-Trend Internal (iBOS Lawan External)
 input bool                  InpSMCReqIdmForPoi    = true;            // SMC: Wajib External IDM Taken untuk Entry POI External
@@ -464,7 +465,6 @@ input double                InpTickImbRatio     = 1.30;              // Min Bid/
 input double                InpTickVolMult      = 1.50;              // Min Tick Volume Spike Multiplier
 input double                InpTickSpeedMult    = 1.50;              // Min Tick Speed Acceleration Multiplier
 input int                   InpTickMinBurst     = 5;                 // Min Ticks in Burst Window
-input bool                  InpTickUseDOM       = false;             // Prioritaskan DOM MarketBookGet (Default OFF -> Tick Bid+Ask)
 
 input group "=== ANTI-PINGPONG, SPREAD SAFETY & PROFIT RE-ENTRY ==="
 input double                InpMinSLSpreadMult  = 2.0;               // Min SL Distance vs Spread (Default 2.0, 0 = Off)
@@ -1700,6 +1700,20 @@ bool IsStochReady(const string sym, const ENUM_TIMEFRAMES tf, const int shift)
    return true;
 }
 
+bool ShouldUseDOMForSymbol(const string sym)
+{
+   long cmode = SymbolInfoInteger(sym, SYMBOL_CHART_MODE);
+   if(cmode == SYMBOL_CHART_MODE_LAST) return true;
+   long calc = SymbolInfoInteger(sym, SYMBOL_TRADE_CALC_MODE);
+   return (calc == SYMBOL_CALC_MODE_EXCH_STOCKS ||
+           calc == SYMBOL_CALC_MODE_EXCH_STOCKS_MOEX ||
+           calc == SYMBOL_CALC_MODE_FUTURES ||
+           calc == SYMBOL_CALC_MODE_EXCH_FUTURES ||
+           calc == SYMBOL_CALC_MODE_EXCH_FUTURES_FORTS ||
+           calc == SYMBOL_CALC_MODE_EXCH_BONDS ||
+           calc == SYMBOL_CALC_MODE_EXCH_BONDS_MOEX);
+}
+
 void PrewarmStochAndBooks()
 {
    for(int r = 0; r < ArraySize(g_rules); r++)
@@ -1710,7 +1724,7 @@ void PrewarmStochAndBooks()
          GetStochHandle(sym, PERIOD_M1);
       if(g_rules[r].use_anti_chop) GetAdxHandle(sym, g_rules[r].timeframe);
       GetEmaHandle(sym, g_rules[r].timeframe);
-      if(InpTickUseDOM && (g_rules[r].enable_tick_filter || g_rules[r].enable_rt_trail_tp))
+      if(ShouldUseDOMForSymbol(sym) && (g_rules[r].enable_tick_filter || g_rules[r].enable_rt_trail_tp))
       {
          bool exists = false;
          for(int b = 0; b < ArraySize(g_book_subs); b++)
@@ -3160,6 +3174,13 @@ int SMCPoiKindTiePriority(const int kind)
    return 10;
 }
 
+double GetSMCFibThreshold(const double leg_hi, const double leg_lo, const bool is_bull)
+{
+   if(leg_hi <= leg_lo) return 0.0;
+   double frac = MathMax(0.10, MathMin(0.90, InpSMCFibPct / 100.0));
+   return is_bull ? (leg_hi - (leg_hi - leg_lo) * frac) : (leg_lo + (leg_hi - leg_lo) * frac);
+}
+
 bool IsSMCPoiWidthSane(const double ztop, const double zbot, const double spread, const double atr_val)
 {
    double zw = ztop - zbot;
@@ -3291,9 +3312,10 @@ bool EvaluateBestSignalCandidate(const int r, const bool check_buy, const int sh
          bool   dir_matches  = (check_buy && trend == 1) || (!check_buy && trend == -1);
          bool   strong_disp  = HasStrongSMCDisplacement(o, h, l, c, atr_val, check_buy);
          bool   brk_conf_ok  = (!InpSMCBreakoutNeedConf || has_shared_conf || strong_disp);
-         double fib_mid      = (leg_high > leg_low) ? ((leg_high + leg_low) * 0.5) : 0.0;
+         double fib_mid      = GetSMCFibThreshold(leg_high, leg_low, check_buy);
+         double deep_frac    = MathMax(0.618, MathMax(0.10, MathMin(0.90, InpSMCFibPct / 100.0)));
          double fib_deep     = (leg_high > leg_low)
-                               ? (check_buy ? (leg_high - (leg_high - leg_low) * 0.618) : (leg_low + (leg_high - leg_low) * 0.618))
+                               ? (check_buy ? (leg_high - (leg_high - leg_low) * deep_frac) : (leg_low + (leg_high - leg_low) * deep_frac))
                                : 0.0;
          bool   int_aligned  = (InpSMCDualLayer && g_smc_cache[cidx].int_active && g_smc_cache[cidx].int_trend == trend);
 
@@ -3376,7 +3398,7 @@ bool EvaluateBestSignalCandidate(const int r, const bool check_buy, const int sh
             int itrend        = g_smc_cache[cidx].int_trend;
             double il_hi      = g_smc_cache[cidx].int_leg_high;
             double il_lo      = g_smc_cache[cidx].int_leg_low;
-            double il_mid     = (il_hi > il_lo) ? ((il_hi + il_lo) * 0.5) : 0.0;
+            double il_mid     = GetSMCFibThreshold(il_hi, il_lo, check_buy);
             bool i_choch_live = dir_matches && (itrend != trend) &&
                                 ((check_buy && c > g_smc_cache[cidx].int_choch_target) ||
                                  (!check_buy && c < g_smc_cache[cidx].int_choch_target));
@@ -3621,11 +3643,21 @@ bool EvaluateBestSignalCandidate(const int r, const bool check_buy, const int sh
 
 //+------------------------------------------------------------------+
 //| REALTIME TICK ORDERFLOW FILTER & BURST METRICS SNAPSHOT          |
-//| 1. Bid/Ask Imbalance (Trade Flags / Opt DOM / MQL5 Bid+Ask Delta)|
-//| 2. Tick Volume Spike vs baseline windows                         |
+//| REALTIME TICK ORDERFLOW FILTER (3-SENSOR AUTOMATIC FUSION)       |
+//| 1. Bid/Ask Imbalance (Hanya sensor aktif yg digabung via geomean:|
+//|    Trade Flag Delta, Quote Δ(Ask+Bid) MQL5 Book, Auto-DOM Bursa) |
+//| 2. Tick Volume Spike vs baseline windows (Auto real/tick vol)    |
 //| 3. Tick Speed Acceleration (ticks/sec burst vs baseline)         |
 //| Default Mode: TICK_FLOW_ALL (BST ALL: Imb + Vol + Speed)         |
 //+------------------------------------------------------------------+
+double ComputeDirectionalRatio(const bool is_buy, const double buy_val, const double sell_val)
+{
+   double lhs = is_buy ? buy_val  : sell_val;
+   double rhs = is_buy ? sell_val : buy_val;
+   double r   = (rhs > 0.0) ? (lhs / rhs) : (lhs > 0.0 ? 9.99 : 0.0);
+   return MathMax(0.05, MathMin(9.99, r));
+}
+
 bool MeasureRealtimeOrderflow(const string sym, const bool is_buy,
                               const int window_sec, const int min_burst_ticks,
                               double &out_imb, double &out_vol_x, double &out_spd_x,
@@ -3676,7 +3708,9 @@ bool MeasureRealtimeOrderflow(const string sym, const bool is_buy,
 
    double base_vol = 0.0, burst_vol = 0.0;
    int    base_ticks = 0, burst_ticks = 0, fast_ticks = 0;
-   double buy_press = 0.0, sell_press = 0.0;
+   double tr_buy = 0.0, tr_sell = 0.0;
+   int    tr_ticks = 0;
+   double qt_buy = 0.0, qt_sell = 0.0;
 
    for(int i = 0; i < cnt; i++)
    {
@@ -3695,31 +3729,40 @@ bool MeasureRealtimeOrderflow(const string sym, const bool is_buy,
          burst_ticks++;
          if(tms >= fast_ms) fast_ticks++;
 
+         // Sensor 1: Trade Flags Delta (terpisah satuan volume agar tidak tercampur dengan point)
          bool is_buy_tick  = ((ticks[i].flags & TICK_FLAG_BUY)  != 0);
          bool is_sell_tick = ((ticks[i].flags & TICK_FLAG_SELL) != 0);
          if(is_buy_tick && !is_sell_tick)
-            buy_press += tv;
-         else if(is_sell_tick && !is_buy_tick)
-            sell_press += tv;
-         else if(i > 0 && ((ticks[i].flags & (TICK_FLAG_ASK | TICK_FLAG_BID)) != 0 ||
-                           ticks[i].bid != ticks[i - 1].bid || ticks[i].ask != ticks[i - 1].ask))
          {
-            // MQL5 Book best practice untuk Forex/ECN/Zero-Spread/Standard (INFO_TICKS):
-            // Akumulasi delta (ask + bid) dalam satuan point (anti bias pelebaran spread & presisi di 0-spread).
+            tr_buy += tv;
+            tr_ticks++;
+         }
+         else if(is_sell_tick && !is_buy_tick)
+         {
+            tr_sell += tv;
+            tr_ticks++;
+         }
+
+         // Sensor 2: Quote Bid+Ask Delta MQL5 Book (Forex/ECN/Zero-Spread/Standard & Bursa)
+         if(i > 0 && ((ticks[i].flags & (TICK_FLAG_ASK | TICK_FLAG_BID)) != 0 ||
+                      ticks[i].bid != ticks[i - 1].bid || ticks[i].ask != ticks[i - 1].ask))
+         {
             double s_cur  = (ticks[i].ask > 0.0)     ? (ticks[i].ask + ticks[i].bid)         : (ticks[i].bid * 2.0);
             double s_prev = (ticks[i - 1].ask > 0.0) ? (ticks[i - 1].ask + ticks[i - 1].bid) : (ticks[i - 1].bid * 2.0);
             double d_pts  = MathRound((s_cur - s_prev) / pt_t);
-            if(d_pts > 0.0)      buy_press  += d_pts;
-            else if(d_pts < 0.0) sell_press += (-d_pts);
+            if(d_pts > 0.0)      qt_buy  += d_pts;
+            else if(d_pts < 0.0) qt_sell += (-d_pts);
          }
       }
    }
 
+   // Sensor 3: Auto-DOM hanya untuk instrumen bursa asli (Last/Exchange) yang DOM-nya multi-level & tidak dummy
    double dom_bid_vol = 0.0, dom_ask_vol = 0.0;
-   if(InpTickUseDOM)
+   bool   has_dom = false;
+   if(ShouldUseDOMForSymbol(sym))
    {
       MqlBookInfo book[];
-      if(MarketBookGet(sym, book))
+      if(MarketBookGet(sym, book) && ArraySize(book) > 2)
       {
          for(int b = 0; b < ArraySize(book); b++)
          {
@@ -3727,13 +3770,22 @@ bool MeasureRealtimeOrderflow(const string sym, const bool is_buy,
             if(book[b].type == BOOK_TYPE_BUY  || book[b].type == BOOK_TYPE_BUY_MARKET)  dom_bid_vol += bv;
             if(book[b].type == BOOK_TYPE_SELL || book[b].type == BOOK_TYPE_SELL_MARKET) dom_ask_vol += bv;
          }
+         if(dom_bid_vol > 0.0 && dom_ask_vol > 0.0 && MathAbs(dom_bid_vol - dom_ask_vol) > 1e-6)
+            has_dom = true;
       }
    }
 
-   out_use_dom    = (InpTickUseDOM && dom_bid_vol > 0.0 && dom_ask_vol > 0.0);
-   double lhs_vol = out_use_dom ? (is_buy ? dom_bid_vol : dom_ask_vol) : (is_buy ? buy_press  : sell_press);
-   double rhs_vol = out_use_dom ? (is_buy ? dom_ask_vol : dom_bid_vol) : (is_buy ? sell_press : buy_press);
-   out_imb        = (rhs_vol > 0.0) ? (lhs_vol / rhs_vol) : (lhs_vol > 0.0 ? 9.99 : 0.0);
+   bool has_trade = (tr_ticks >= 3 && (tr_buy + tr_sell) > 0.0);
+   bool has_quote = ((qt_buy + qt_sell) > 0.0);
+
+   double prod = 1.0;
+   int    active_cnt = 0;
+   if(has_trade) { prod *= ComputeDirectionalRatio(is_buy, tr_buy, tr_sell);           active_cnt++; }
+   if(has_quote) { prod *= ComputeDirectionalRatio(is_buy, qt_buy, qt_sell);           active_cnt++; }
+   if(has_dom)   { prod *= ComputeDirectionalRatio(is_buy, dom_bid_vol, dom_ask_vol);  active_cnt++; }
+
+   out_use_dom = has_dom;
+   out_imb     = (active_cnt > 0) ? MathPow(prod, 1.0 / (double)active_cnt) : 0.0;
 
    double avg_base_vol = (base_vol > 0.0) ? (base_vol / (double)base_windows) : 1.0;
    out_vol_x           = burst_vol / avg_base_vol;

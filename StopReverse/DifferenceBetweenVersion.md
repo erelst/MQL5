@@ -28,7 +28,7 @@ Dokumen ini disusun bergaya panduan pengguna (*user manual*) untuk menjelaskan s
 | **Failsafe Reverse Saat SL Kena** | Tidak ada (tunggu pending saja) | Tidak ada (bisa reset/gantung bila pending batal) | **Unconditional Failsafe Market Reverse** bila SL kena tapi pending gagal/terlewat (`< Max Loss`) |
 | **Jam Sepi (Quiet Hours)** | Tidak ada | Tidak ada | **Larangan Penuh Entri Baru & Re-Entry** — dipisah **Non-Crypto** (ON `21:00–00:00 UTC`) vs **Crypto** (OFF default, dapat diatur) |
 | **Kategori BE Exit** | Tidak dipisah | Rawan terhitung Loss (bila minus komisi) atau Win | **Kategori BE Netral Terpisah** (tidak dihitung SL maupun TP; Profit Floor tinggi tetap Win) |
-| **Tick Flow Default** | `BST ALL` (Imb + Vol + Spd) | `BST ALL` (pilihan: ALL, ANY, CLM ALL, CLM ANY) | **`BST ALL` (Default: Imb + Vol + Spd)** *(MQL5 Book `Δ(Ask+Bid)` Imbalance, `InpTickUseDOM=false`)* + opsi `BST2`/ANY/CALM |
+| **Tick Flow Default** | `BST ALL` (Imb + Vol + Spd) | `BST ALL` (pilihan: ALL, ANY, CLM ALL, CLM ANY) | **`BST ALL` (Default: 3-Sensor Auto-Fusion)** *(Trade + MQL5 `Δ(Ask+Bid)` + Auto-DOM Bursa)* + `BST2`/ANY/CALM |
 | **Profit Re-Entry Setelah TP** | Tidak ada | Smart Re-Entry Guard (EMA20, ADX, MaxExt, RunnerClr, Anti-Chop, Delay, Full Burst) | **Unlimited (Paritas V1):** Smart Re-Entry Guard (`SMART: ON/OFF`), Anti-Chop, Delay Bar & Tick Flow Rule (`RE-ENTRY(WIN)`) |
 | **Trailing TP** | Tidak ada | RelVol Trailing TP (`[TRAIL TP]`, ambang 80% TP1) | **Dual Trailing TP:** RelVol (`[TRAIL TP]`) **+** **Realtime Tick-Burst Trail TP (`[RT TRAIL TP]` dengan ambang selaras 80% TP1)** |
 
@@ -58,6 +58,7 @@ Dokumen ini disusun bergaya panduan pengguna (*user manual*) untuk menjelaskan s
 ### 2.4 Upgrade Mesin SMC Dual-Layer (IDM-Coupled) & Sistem Scoring Kualitas
 - **Temuan Bug di V1 & Masalah Awal ExpV2:** Di V1, *single-touch* langsung menghapus zona saat candle pullback pertama masuk. Saat diperbaiki menjadi *Body-Close Invalidation* di awal ExpV2, zona menjadi terlalu banyak hidup tanpa saringan `IDM Taken`, `BOS`/`CHoCH` bisa terbuka tanpa konfirmasi candle, dan belum ada Layer Internal untuk menangkap pullback valid di leg besar.
 - **Perbaikan Final di ExpV2:**
+  - **Kalibrasi IDM & Fibo `55%`:** Default `InpSMCIdmAtrMult = 1.00`, `InpSMCIdmRequirePivot = true`, `InpSMCIdmNoInsideBar = true` (agar IDM terpisah dari zona POI asal), serta parameter `InpSMCFibPct = 55.0` berlaku seragam di External & Internal.
   - **Dual-Layer SMC Berbasis Inducement:** Struktur Internal **hanya aktif setelah External IDM terambil** (`eLL`/`eHH` valid), langsung dimulai sebagai **reversal dari tren External**, lalu wajib mengambil **Internal IDM (`iIDM`)** memakai parameter IDM yang sama dengan External sebelum mencetak `iBOS`/`iCHoCH` & `iPOI`. Entry *Counter-Trend* Internal (`iBOS` lawan External) default OFF.
   - **Pengaman Anti-Chop SMC:** Retracement POI External mewajibkan `ext_idm_taken` (`InpSMCReqIdmForPoi`), breakout `BOS`/`CHoCH`/`iCHoCH` wajib memiliki Shared Confirmation atau Strong Displacement (`InpSMCBreakoutNeedConf`), plus **Opposing POI Clearance** (`>= 1.0x SL`) dan sanity check ukuran zona (`1.5x spread .. 2.5x ATR`).
   - **Quality Scoring:** Seluruh kandidat (POI External, `iPOI` / `iCHoCH` Internal, Breakout, dan NEWS) diberi skor kualitas terlebih dahulu sebelum tie-breaker.
@@ -68,7 +69,7 @@ Dokumen ini disusun bergaya panduan pengguna (*user manual*) untuk menjelaskan s
   - Sinyal pola tunggal dihapus dari sinyal mandiri dan dipindahkan menjadi **Shared Confirmation Layer** untuk SMC, NEWS, dan strategi masa depan (`futures.md`).
   - Ditambahkan sinyal **NEWS High Impact Only** (MQL5 Economic Calendar + auto-cache `FILE_COMMON\SREV2_NewsCache.bin` untuk Strategy Tester).
   - Tetap menyediakan opsi `TICK_FLOW_BURST2` (`BST2`), namun **default dikembalikan ke `TICK_FLOW_ALL` (`BST ALL`: Imbalance + Volume + Speed)** karena terbukti memberi kurva lebih selektif dan mulus.
-  - Pengukuran Imbalance untuk Forex/XAUUSD/CFD (baik **Akun Biasa, ECN, Raw, maupun Zero-Spread**) disempurnakan mengikuti best practice resmi **MQL5 Book (`Δ(Ask + Bid)` dalam point)** dengan `InpTickUseDOM = false` by default agar kebal *spread jitter*, akurat di spread 0, dan konsisten antara live vs backtest.
+  - **3-Sensor Otomatis tanpa campur skala:** Memisahkan `Trade Delta`, `Quote Bid+Ask (Δ(Ask+Bid)/Point MQL5 Book)`, dan **Auto-DOM (`MarketBookGet` otomatis hanya untuk simbol bursa `Last/Exch` multi-level)**. Sensor yang kosong/dummy otomatis diabaikan, dan yang aktif digabung via rata-rata geometrik — bekerja optimal di Akun Biasa, ECN, Raw, Zero-Spread, Bursa, & Tester.
 
 ### 2.6 Profit Re-Entry Tanpa Batas dengan Paritas Filter V1
 - **Di V1:** Re-Entry pasca-TP dijaga oleh **Smart Re-Entry Guard** (EMA20 alignment, `ADX >= MinADX`, `MaxExt ATR`, `Runner Clearance`), **Anti-Chop**, **Delay Bar**, dan **Tick Flow Rule**.

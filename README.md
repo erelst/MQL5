@@ -42,7 +42,7 @@ Dashboard manajemen posisi terbuka dan pemantau multi-symbol real-time.
 
 - **`StopReverse_base.mq5`**: Versi dasar Stop-Reverse (Martingale, Split Primary/Runner, `BST ALL`).
 - **`StopReverse_v1.mq5`**: Penyatuan Exp/ExpP (Multi-Rule, `TRAIL TP` RelVol 80%, Smart Re-Entry V1, per-signal pause).
-- **`StopReverse_ExpV2.mq5`**: Versi terbaru — Multi-Rule independen di simbol sama, Dual-Layer SMC+POI (IDM-Coupled + Anti-Chop Guards), sinyal High-Impact News (MQL5 Calendar), `BST ALL` default dengan Bid+Ask Imbalance standar MQL5 Book (`Δ(Ask+Bid)` kompatibel akun Standard, ECN, Raw & Zero-Spread), Dynamic Post-Fill Stop SL/TP, BE Netral terpisah, & Realtime Trail TP (gate 80%).
+- **`StopReverse_ExpV2.mq5`**: Versi terbaru — Multi-Rule independen di simbol sama, Dual-Layer SMC+POI (`IDM 1.0x ATR + Pivot + NoInsideBar`, `55%` Fibo Disc/Prem, & Anti-Chop Guards), sinyal High-Impact News (MQL5 Calendar), `BST ALL` default dengan **3-Sensor Otomatis** (`Trade Delta`, `Δ(Ask+Bid)` MQL5 Book, Auto-DOM Bursa), Dynamic Post-Fill Stop SL/TP, BE Netral terpisah, & Realtime Trail TP (gate 80%).
 - Panduan perbedaan lengkap: [`StopReverse/DifferenceBetweenVersion.md`](StopReverse/DifferenceBetweenVersion.md).
 
 ---

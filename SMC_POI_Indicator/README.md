@@ -15,7 +15,7 @@ Indikator visual **Dual-Layer Smart Money Concept (SMC) & Point of Interest (POI
 ## Arsitektur Dual-Layer (Kenapa Selalu Terlihat di Layar)
 
 1. **Layer 1 — External / Major SMC + POI (100% Parity `StopReverse_ExpV2`):**
-   - Memindai hingga `InpSMCHistoryBars` (default `1500` bar) menggunakan aturan penuh `StopReverse_ExpV2.mq5` (`IDM`, *Body-Close* `BOS`/`CHoCH`, *Wick Sweep*, `50% EQ`, `61.8% OTE`, dan 8 jenis POI).
+   - Memindai hingga `InpSMCHistoryBars` (default `1500` bar) menggunakan aturan penuh `StopReverse_ExpV2.mq5` (`IDM 1.0x ATR + Pivot + NoInsideBar`, *Body-Close* `BOS`/`CHoCH`, *Wick Sweep*, **`55%` Fibo Disc/Prem** lewat `InpSMCFibPct`, `61.8% OTE`, dan 8 jenis POI).
    - Digambar dengan garis tebal/solid (`BOS`, `CHoCH`, `HH/HL/LH/LL`) dan kotak POI besar berlabel `[DISC OK]`, `[PREM OK]`, `[61.8%*]`, `[WAIT EQ]`, `[CT]`, serta `*TOUCH*`.
 2. **Layer 2 — Internal Sub-Structure (`InpShowInternalSMC = true`, IDM-Coupled Parity `ExpV2`):**
    - Menggunakan aturan **External -> Inducement -> Internal** yang **100% identik** dengan `StopReverse_ExpV2.mq5` (memakai parameter IDM yang sama persis dengan External tanpa pivot acak):

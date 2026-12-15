@@ -94,10 +94,12 @@ Detektor **Engulfing**, **Hammer / Shooting Star**, dan **Stochastic** dipakai s
 
 ### 6.2 Arsitektur SMC + POI Dual-Layer (IDM-Coupled) & Pengaman Kualitas
 - **Body-Close Invalidation:** Zona Demand (BUY) baru hangus jika **body close menembus di bawah batas bawah zona (`Close < Bottom`)**, dan zona Supply (SELL) baru hangus jika **`Close > Top`** (berlaku untuk External maupun Internal POI).
-- **Dual-Layer IDM-Coupled (`InpSMCDualLayer = true`):**
-  1. **External -> Inducement -> Valid Extreme:** Saat pasar tren turun (Bearish), titik terendah berjalan **belum valid** sampai External menyapu **External Inducement (`ext_idm`)**.
-  2. **Inisialisasi Internal sebagai Reversal:** Begitu External IDM tersapu (`eLL` valid), Struktur Internal otomatis aktif sebagai **Uptrend (reversal dari tren External)** guna mengawal fase pullback, lalu mencari **Internal Uptrend IDM (`iIDM`)** (memakai parameter IDM yang sama persis dengan External: `InpSMCIdmAtrMult`, `InpSMCIdmRequirePivot`, `InpSMCIdmNoInsideBar`) untuk memvalidkan `iHH` & `iHL`. (Berlaku simetris untuk External Uptrend).
-  3. **Internal Alignment (`iCHoCH` & `iPOI`):** Saat harga masuk area External Discount/Premium lalu mematahkan struktur internal kembali searah External (`iCHoCH`), tercipta **Alignment (`Ext == Int`)** yang memetakan `iPOI` presisi. Entry *Counter-Trend* Internal (`iBOS` melawan External) dibuat **OFF by default** (`InpSMCAllowCounterInt = false`).
+- **Dual-Layer IDM-Coupled (`InpSMCDualLayer = true`) & Kalibrasi IDM/Fibonacci:**
+  1. **Syarat IDM Ketat (`InpSMCIdmAtrMult = 1.00`, `InpSMCIdmRequirePivot = true`, `InpSMCIdmNoInsideBar = true`):** Calon IDM wajib berjarak minimal `1.0x ATR`, menonjol kiri & kanan, serta bukan inside bar agar IDM berada di luar zona Supply/Demand calon High/Low yang sama.
+  2. **External -> Inducement -> Valid Extreme:** Saat pasar tren turun (Bearish), titik terendah berjalan **belum valid** sampai External menyapu **External Inducement (`ext_idm`)**.
+  3. **Inisialisasi Internal sebagai Reversal:** Begitu External IDM tersapu (`eLL` valid), Struktur Internal otomatis aktif sebagai **Uptrend (reversal dari tren External)** guna mengawal fase pullback, lalu mencari **Internal Uptrend IDM (`iIDM`)** (memakai parameter IDM yang sama persis dengan External) untuk memvalidkan `iHH` & `iHL`. (Berlaku simetris untuk External Uptrend).
+  4. **Fibonacci Retracement (`InpSMCFibPct = 55.0`):** Berlaku seragam di **External dan Internal** — BUY hanya pada zona retracement minimal `55%` ke bawah dari puncak (`Discount`), SELL minimal `55%` ke atas dari dasar (`Premium`), dapat disesuaikan lewat parameter.
+  5. **Internal Alignment (`iCHoCH` & `iPOI`):** Saat harga masuk area External Discount/Premium lalu mematahkan struktur internal kembali searah External (`iCHoCH`), tercipta **Alignment (`Ext == Int`)** yang memetakan `iPOI` presisi. Entry *Counter-Trend* Internal (`iBOS` melawan External) dibuat **OFF by default** (`InpSMCAllowCounterInt = false`).
 - **4 Pengaman Anti-Chop SMC:**
   - `InpSMCReqIdmForPoi` *(Default `true`)*: POI Retracement External hanya boleh di-entry sesudah External IDM tersapu (mencegah *early entry* sebelum likuiditas diambil).
   - `InpSMCBreakoutNeedConf` *(Default `true`)*: Breakout `BOS`/`CHoCH`/`iCHoCH` wajib memiliki minimal 1 **Shared Confirmation** *atau* **Strong Displacement** (`body >= 1.0x ATR` dengan sumbu ekstrem `<= 35%`).
@@ -132,14 +134,12 @@ Jika beberapa kandidat (berbagai POI SMC, BOS/CHoCH, dan NEWS) aktif bersamaan p
 | **`TICK_FLOW_CALM_ALL` (`CLM ALL`)** | Ketiganya di bawah threshold (fase tenang). |
 | **`TICK_FLOW_CALM_ANY` (`CLM ANY`)** | Salah satu di bawah threshold. |
 
-### Cara EA Mengukur Bid/Ask Imbalance (Akun Biasa, ECN, Raw & Zero-Spread)
-Sesuai praktik terbaik resmi dokumentasi MQL5 Book (`CopyTicksRange` / `MqlTick`):
-1. **Instrumen Bursa Asli (`TICK_FLAG_BUY` / `TICK_FLAG_SELL`):** Jika tick membawa flag transaksi dan volume asli (mis. Saham, Futures, Crypto tertentu), EA langsung memakai volume beli/jual aktual tersebut.
-2. **DOM Broker Opsional (`InpTickUseDOM`, Default `false`):** Jika diaktifkan manual, `MarketBookGet()` dipakai bila broker menyediakan Depth of Market. Nilai default-nya `false` agar perilaku akun ECN live dan Strategy Tester tetap **100% identik** (DOM broker OTC umumnya berupa kuota pasif LP, bukan agresor pasar).
-3. **Forex / Gold / CFD OTC — Akun Biasa (Standard), ECN, Raw, maupun Zero-Spread (`Default`):** Memakai rumus resmi MQL5 Book `Δ(ask + bid)` dalam satuan point (`MathRound(((ask + bid) - (prev_ask + prev_bid)) / Point)`):
-   - **Tahan *Spread Jitter* ECN:** Pelebaran spread simetris saling meniadakan sehingga tidak memicu tekanan palsu.
-   - **Presisi di Akun Zero-Spread:** Saat `Ask == Bid`, `(ask + bid) = 2 × price` sehingga perhitungan tetap akurat tanpa pembagian nol maupun kehilangan bobot ukuran lonjakan harga (*magnitude*).
-   - **Berfungsi penuh di Akun Biasa:** Tetap menghitung tekanan Bid & Ask di setiap tick yang menggerakkan harga.
+### Deteksi Otomatis 3-Sensor Gabungan (*Working-Sensor Fusion*)
+EA otomatis hanya mengaktifkan sensor Imbalance yang benar-benar bekerja pada akun/simbol tersebut (yang kosong/dummy diabaikan otomatis tanpa perlu saklar manual):
+1. **Sensor 1 — `Trade Delta` (`TICK_FLAG_BUY` / `TICK_FLAG_SELL`):** Aktif otomatis bila ditemukan minimal `>= 3` tick trade ber-volume di jendela burst (bursa saham/futures/crypto); otomatis diabaikan di Forex/Gold/CFD OTC.
+2. **Sensor 2 — `Quote Bid+Ask` (`Δ(ask + bid) / Point`, Standar MQL5 Book):** Aktif otomatis di **akun Biasa (Standard), ECN, Raw, Zero-Spread, & Backtest**. Mengakumulasi bobot perpindahan `(ask + bid)` dalam point sehingga tahan *spread jitter* ECN & akurat di spread `0`.
+3. **Sensor 3 — `DOM Pressure` (`MarketBookGet`):** **Aktif otomatis** hanya pada aset bursa terpusat asli (`SYMBOL_CHART_MODE_LAST` atau `SYMBOL_CALC_MODE_EXCH_*`/`FUTURES`) dengan kedalaman book `> 2` baris non-dummy; otomatis mati di Forex/Gold/ECN OTC dan Strategy Tester agar live & backtest konsisten.
+- Sensor yang aktif masing-masing dihitung rasionya secara terpisah (bebas campur satuan lot vs point) lalu digabung via rata-rata geometrik, sementara **Volume Spike** (real volume / tick count) dan **Tick Speed** berjalan otomatis di semua akun.
 
 ---
 
