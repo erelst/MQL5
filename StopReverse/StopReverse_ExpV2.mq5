@@ -4785,18 +4785,25 @@ void ProcessBEProtection()
                      {
                         if(InpExpDelayedCandleBE && !g_be_list[i].be_applied && g_be_list[i].rt_be_pending_time == 0)
                            g_be_list[i].rt_be_pending_time = TimeCurrent();
-                        if(InpExpRealtimeTrailSL && g_be_list[i].tp1_be_locked && g_be_list[i].floor_stage >= 2)
+                        if(InpExpRealtimeTrailSL)
                         {
-                           double rt_sl = (ptype == POSITION_TYPE_BUY) ? NormalizeDouble(cur_sl + delta, digits)
-                                                                       : NormalizeDouble(cur_sl - delta, digits);
-                           if(ptype == POSITION_TYPE_BUY  && (bid - rt_sl) < min_safe_dist) rt_sl = NormalizeDouble(bid - min_safe_dist, digits);
-                           if(ptype == POSITION_TYPE_SELL && (rt_sl - ask) < min_safe_dist) rt_sl = NormalizeDouble(ask + min_safe_dist, digits);
-                           bool sl_imp = (ptype == POSITION_TYPE_BUY) ? (rt_sl > cur_sl + eps) : (cur_sl == 0.0 || rt_sl < cur_sl - eps);
-                           if(sl_imp && m_trade.PositionModify(tkt, rt_sl, cur_tp))
+                           bool step_lock_on = (InpExpPrimaryStepLock || (g_be_list[i].is_runner && (g_be_list[i].is_no_tp || cur_tp <= 0.0))) &&
+                                               (g_be_list[i].tp1_dist > 0.0 && g_be_list[i].tp1_ref_price > 0.0) &&
+                                               (((g_be_list[i].runner_lock2_trig > 0.0) ? g_be_list[i].runner_lock2_trig : InpRunnerLock2Trig) > 0.0);
+                           bool rt_sl_allowed = (!step_lock_on) || (g_be_list[i].tp1_be_locked && g_be_list[i].floor_stage >= 2);
+                           if(rt_sl_allowed)
                            {
-                              cur_sl = rt_sl;
-                              PrintFormat("[EXP RT TRAIL SL] %s #%I64u (%s) SL trailed by %.5f -> %.5f",
-                                          sym, tkt, (ptype == POSITION_TYPE_BUY ? "BUY" : "SELL"), delta, cur_sl);
+                              double rt_sl = (ptype == POSITION_TYPE_BUY) ? NormalizeDouble(cur_sl + delta, digits)
+                                                                          : NormalizeDouble(cur_sl - delta, digits);
+                              if(ptype == POSITION_TYPE_BUY  && (bid - rt_sl) < min_safe_dist) rt_sl = NormalizeDouble(bid - min_safe_dist, digits);
+                              if(ptype == POSITION_TYPE_SELL && (rt_sl - ask) < min_safe_dist) rt_sl = NormalizeDouble(ask + min_safe_dist, digits);
+                              bool sl_imp = (ptype == POSITION_TYPE_BUY) ? (rt_sl > cur_sl + eps) : (cur_sl == 0.0 || rt_sl < cur_sl - eps);
+                              if(sl_imp && m_trade.PositionModify(tkt, rt_sl, cur_tp))
+                              {
+                                 cur_sl = rt_sl;
+                                 PrintFormat("[EXP RT TRAIL SL] %s #%I64u (%s) SL trailed by %.5f -> %.5f",
+                                             sym, tkt, (ptype == POSITION_TYPE_BUY ? "BUY" : "SELL"), delta, cur_sl);
+                              }
                            }
                         }
                         if(g_is_tester) g_tdiag.rt_trail_triggers++;

@@ -224,4 +224,4 @@ Kategori input `=== 9. EXPERIMENTAL: TRAIL TP & BE TIMING ===` menyediakan 3 par
 3. **`InpExpPrimaryStepLock`**:
    - Mekanisme `STEP B` (Stage 1 `1.5x TP1 -> +0.5x TP1` dan Stage 2 `2.5x TP1 -> +1.0x TP1`) yang sebelumnya hanya untuk Runner, kini bekerja juga pada posisi **Primary**.
 4. **`InpExpRealtimeTrailSL`**:
-   - Setelah Stepped Lock (`STEP B`) mencapai batas tertingginya (**Stage 2** / `tp1_be_locked`), setiap kali **Realtime Trail TP (`STEP B3`)** terpicu, **SL ikut digeser maju secara realtime** sebesar `delta` yang sama (mematuhi `min_safe_dist` dan tidak pernah mundur).
+   - Jika Stepped Lock (`STEP B`) aktif pada posisi tersebut, Realtime Trail SL menunggu hingga Stepped Lock mencapai batas tertingginya (**Stage 2** / `tp1_be_locked`). Jika Stepped Lock mati, Realtime Trail SL langsung aktif tanpa menunggu Stage 2. Setiap kali **Realtime Trail TP (`STEP B3`)** terpicu, **SL ikut digeser maju secara realtime** sebesar `delta` yang sama (mematuhi `min_safe_dist` dan tidak pernah mundur).
