@@ -495,6 +495,7 @@ input group "=== 9. EXPERIMENTAL: TRAIL TP & BE TIMING ==="
 input bool                  InpExpB2NoBE        = false;             // Experimental: B2 Trail TP Primary No BE (Only RT Trail TP Triggers BE)
 input bool                  InpExpDelayedCandleBE=false;             // Experimental: Delayed BE (0.5x TF) + Bar-0 Candle Color Check
 input bool                  InpExpPrimaryStepLock=false;             // Experimental: Apply Runner Stepped Lock (1.5x/2.5x TP1) to Primary
+input bool                  InpExpRealtimeTrailSL=false;             // Experimental: Realtime Trail SL after Stepped Lock Max (Stage 2)
 
 // UI Colors (Dark Neon Palette matching Multirule)
 #define CLR_CANVAS_BG       C'0,0,0'
@@ -4784,6 +4785,20 @@ void ProcessBEProtection()
                      {
                         if(InpExpDelayedCandleBE && !g_be_list[i].be_applied && g_be_list[i].rt_be_pending_time == 0)
                            g_be_list[i].rt_be_pending_time = TimeCurrent();
+                        if(InpExpRealtimeTrailSL && g_be_list[i].tp1_be_locked && g_be_list[i].floor_stage >= 2)
+                        {
+                           double rt_sl = (ptype == POSITION_TYPE_BUY) ? NormalizeDouble(cur_sl + delta, digits)
+                                                                       : NormalizeDouble(cur_sl - delta, digits);
+                           if(ptype == POSITION_TYPE_BUY  && (bid - rt_sl) < min_safe_dist) rt_sl = NormalizeDouble(bid - min_safe_dist, digits);
+                           if(ptype == POSITION_TYPE_SELL && (rt_sl - ask) < min_safe_dist) rt_sl = NormalizeDouble(ask + min_safe_dist, digits);
+                           bool sl_imp = (ptype == POSITION_TYPE_BUY) ? (rt_sl > cur_sl + eps) : (cur_sl == 0.0 || rt_sl < cur_sl - eps);
+                           if(sl_imp && m_trade.PositionModify(tkt, rt_sl, cur_tp))
+                           {
+                              cur_sl = rt_sl;
+                              PrintFormat("[EXP RT TRAIL SL] %s #%I64u (%s) SL trailed by %.5f -> %.5f",
+                                          sym, tkt, (ptype == POSITION_TYPE_BUY ? "BUY" : "SELL"), delta, cur_sl);
+                           }
+                        }
                         if(g_is_tester) g_tdiag.rt_trail_triggers++;
                         PrintFormat("[RT TRAIL TP] %s #%I64u (%s) Burst(%.2f/%.2f/%.2f >= %.2f/%.2f/%.2f) | TP %.5f -> %.5f | SL=%.5f",
                                     sym, tkt, (ptype == POSITION_TYPE_BUY ? "BUY" : "SELL"),

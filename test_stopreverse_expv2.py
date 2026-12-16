@@ -283,6 +283,7 @@ check(len(used_g - decl_g) == 0, f"Undeclared g_*: {used_g - decl_g}")
 check("InpExpB2NoBE" in clean, "Missing InpExpB2NoBE input")
 check("InpExpDelayedCandleBE" in clean, "Missing InpExpDelayedCandleBE input")
 check("InpExpPrimaryStepLock" in clean, "Missing InpExpPrimaryStepLock input")
+check("InpExpRealtimeTrailSL" in clean, "Missing InpExpRealtimeTrailSL input")
 check("rt_be_pending_time" in clean, "Missing rt_be_pending_time in SBETracking")
 check("allow_be" in clean, "Missing allow_be parameter in ApplyTrailTPExtension")
 
