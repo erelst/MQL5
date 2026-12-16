@@ -225,3 +225,7 @@ Kategori input `=== 9. EXPERIMENTAL: TRAIL TP & BE TIMING ===` menyediakan 3 par
    - Mekanisme `STEP B` (Stage 1 `1.5x TP1 -> +0.5x TP1` dan Stage 2 `2.5x TP1 -> +1.0x TP1`) yang sebelumnya hanya untuk Runner, kini bekerja juga pada posisi **Primary**.
 4. **`InpExpRealtimeTrailSL`**:
    - Jika Stepped Lock (`STEP B`) aktif pada posisi tersebut, Realtime Trail SL menunggu hingga Stepped Lock mencapai batas tertingginya (**Stage 2** / `tp1_be_locked`). Jika Stepped Lock mati, Realtime Trail SL langsung aktif tanpa menunggu Stage 2. Setiap kali **Realtime Trail TP (`STEP B3`)** terpicu, **SL ikut digeser maju secara realtime** sebesar `delta` yang sama (mematuhi `min_safe_dist` dan tidak pernah mundur).
+5. **`InpExpPeakFloor`**:
+   - Menambahkan **Profit-Peak Floor** pada Pillar 1: setelah profit mencapai `>= TP1` (atau `trail_cycle >= 1`), SL dikunci minimal di **60% dari puncak profit (`peak_gain`)** yang sudah tercapai.
+6. **`InpExpIntrabarKill`**:
+   - Menambahkan **Intrabar Peak-Drawback Kill-Switch** pada Pillar 3: jika profit pernah mencapai `>= 0.8x TP1` lalu berbalik turun sebesar **45% dari puncak (`cur_gain <= 55% peak_gain`)** saat masih di atas `BE ± spread`, posisi langsung ditutup tanpa menunggu candle Bar 0 tutup.

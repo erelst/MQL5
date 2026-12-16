@@ -237,6 +237,7 @@ struct SBETracking
    datetime           last_killswitch_bar_time;
    datetime           manual_disarm_time;// 15s cooldown if trader manually drags SL to loss zone
    datetime           rt_be_pending_time; // Exp: time RT Trail TP triggered, waiting 0.5x TF for candle-checked BE
+   double             peak_price;         // Highest/lowest favorable price reached for Peak Floor & Intrabar Kill
    bool               active;
 };
 
@@ -496,6 +497,8 @@ input bool                  InpExpB2NoBE        = false;             // Experime
 input bool                  InpExpDelayedCandleBE=false;             // Experimental: Delayed BE (0.5x TF) + Bar-0 Candle Color Check
 input bool                  InpExpPrimaryStepLock=false;             // Experimental: Apply Runner Stepped Lock (1.5x/2.5x TP1) to Primary
 input bool                  InpExpRealtimeTrailSL=false;             // Experimental: Realtime Trail SL after Stepped Lock Max (Stage 2)
+input bool                  InpExpPeakFloor      =false;             // Experimental: Pillar 1 Profit-Peak Floor (Lock 60% Peak Gain)
+input bool                  InpExpIntrabarKill   =false;             // Experimental: Pillar 3 Intrabar Bar-0 Peak-Drawback Kill-Switch
 
 // UI Colors (Dark Neon Palette matching Multirule)
 #define CLR_CANVAS_BG       C'0,0,0'
@@ -4411,6 +4414,7 @@ void RegisterBETracking(const ulong ticket, const int rule_idx, const string sym
    g_be_list[sz].last_killswitch_bar_time = 0;
    g_be_list[sz].manual_disarm_time       = 0;
    g_be_list[sz].rt_be_pending_time       = 0;
+   g_be_list[sz].peak_price               = open_p;
    g_be_list[sz].active                   = true;
 }
 
@@ -4566,6 +4570,10 @@ void ProcessBEProtection()
       long   stops_l = SymbolInfoInteger(sym, SYMBOL_TRADE_STOPS_LEVEL);
       double min_safe_dist = MathMax(stops_l * pt, spread * 1.5) + pt;
       double be_offset     = MathMax(spread, pt); // Guarantee SL strictly in profit even on 0-spread accounts
+
+      if(g_be_list[i].peak_price <= 0.0) g_be_list[i].peak_price = open_p;
+      if(ptype == POSITION_TYPE_BUY  && bid > g_be_list[i].peak_price) g_be_list[i].peak_price = bid;
+      if(ptype == POSITION_TYPE_SELL && ask < g_be_list[i].peak_price) g_be_list[i].peak_price = ask;
 
       m_trade.SetExpertMagicNumber(m_position.Magic());
 
@@ -4924,6 +4932,21 @@ void ProcessBEProtection()
             }
          }
 
+         if(InpExpPeakFloor && g_be_list[i].tp1_dist > 0.0)
+         {
+            double pk_gain = (ptype == POSITION_TYPE_BUY) ? (g_be_list[i].peak_price - open_p) : (open_p - g_be_list[i].peak_price);
+            if(pk_gain >= g_be_list[i].tp1_dist || g_be_list[i].trail_cycle >= 1)
+            {
+               double pk_floor = (ptype == POSITION_TYPE_BUY)
+                                 ? NormalizeDouble(open_p + pk_gain * 0.60, digits)
+                                 : NormalizeDouble(open_p - pk_gain * 0.60, digits);
+               if(target_floor <= 0.0 ||
+                  (ptype == POSITION_TYPE_BUY  && pk_floor > target_floor + eps) ||
+                  (ptype == POSITION_TYPE_SELL && pk_floor < target_floor - eps))
+                  target_floor = pk_floor;
+            }
+         }
+
          if(target_floor > 0.0)
          {
             if(ptype == POSITION_TYPE_BUY)
@@ -4997,6 +5020,21 @@ void ProcessBEProtection()
       }
 
       // --- PILLAR 3: REJECTION KILL-SWITCH (Bar 1 Close Reversal Exit — WORKS 100% WITH NO TP!) ---
+      if(InpExpIntrabarKill && g_be_list[i].be_kill_switch && g_be_list[i].tp1_dist > 0.0)
+      {
+         double pk_gain_k = (ptype == POSITION_TYPE_BUY) ? (g_be_list[i].peak_price - open_p) : (open_p - g_be_list[i].peak_price);
+         double cur_gain_k = (ptype == POSITION_TYPE_BUY) ? (bid - open_p) : (open_p - ask);
+         if(pk_gain_k >= g_be_list[i].tp1_dist * 0.80 && cur_gain_k > be_offset && cur_gain_k <= pk_gain_k * 0.55)
+         {
+            if(m_trade.PositionClose(tkt))
+            {
+               PrintFormat("[EXP INTRABAR KILL] %s #%I64u (%s) closed on 45%% peak drawback at %.5f (PeakGain=%.5f)",
+                           sym, tkt, (ptype == POSITION_TYPE_BUY ? "BUY" : "SELL"), (ptype == POSITION_TYPE_BUY ? bid : ask), pk_gain_k);
+               g_be_list[i].active = false;
+               continue;
+            }
+         }
+      }
       if(g_be_list[i].be_kill_switch && g_be_list[i].last_killswitch_bar_time != cur_bar_0)
       {
          double b1_open  = iOpen(sym, tf, 1);
