@@ -178,14 +178,14 @@ EA mendeteksi simbol **Crypto** (BTC, ETH, SOL, XRP, dll.) secara otomatis dan m
 
 ## 10. Dual Trailing TP: RelVol Extension + Realtime Tick-Burst Trail TP
 
-Di `ExpV2`, kedua mekanisme Trailing TP berjalan **berdampingan** dan masing-masing dapat diaktifkan/dinonaktifkan di Inputs maupun UI Tab 2 (`TRAIL TP` & `RT`):
-1. **Multirule RelVol Trailing TP (`[TRAIL TP]`):** Memperpanjang TP ketika harga mendekati sisa jarak `EXT%` (default 20%) disertai `RelVol >= 1.25x`.
-2. **Realtime Tick-Burst Trailing TP (`[RT TRAIL TP]` — Ambang Selaras V1):**
+Di `ExpV2`, kedua mekanisme Trailing TP berjalan **berdampingan** dan masing-masing dapat diaktifkan/dinonaktifkan di Inputs (`InpEnableTrailTP = true`, `InpEnableRTTrailTP = true`) maupun UI Tab 2 (`TRAIL TP` & `RT`):
+1. **Multirule RelVol Trailing TP (`[TRAIL TP]` — `STEP B2`):** Memperpanjang TP ketika harga mendekati sisa jarak `EXT%` (default 20%) disertai `RelVol >= 1.25x`.
+2. **Realtime Tick-Burst Trailing TP (`[RT TRAIL TP]` — `STEP B3`):**
    - Pada saat entri awal dibuka, EA merekam 3 nilai metrik burst awal (`Imb`, `Vol`, `Spd`) — atau memakai threshold default rule (`1.30 / 1.50 / 1.50`) jika entri dibuka tanpa burst.
-   - Agar posisi tidak ditarik ke BE maupun membatalkan Stop Order terlalu dini di area `+1 spread`, `[RT TRAIL TP]` **menyamakan ambang progres dengan `TRAIL TP` V1 (`>= 100% - TrailExtRemPct`, default `80%` jarak `TP1`)**.
-   - Setelah profit melewati `80%` jarak `TP1`, setiap kenaikan harga minimal `Max(1 pip, spread)` yang disertai 3 metrik burst `>=` burst awal langsung menggeser TP searah tick realtime.
-   - **Pengaman Profit (`ApplyTrailTPExtension` — Paritas V1):**
-     - Baik `[TRAIL TP]` maupun `[RT TRAIL TP]` **dilarang memperpanjang TP jika SL gagal pindah minimal ke `BE ± Spread`** (mencegah TP didorong menjauh saat SL masih minus), lalu menempatkan SL di **`BE ± Spread`** (tanpa memotong `TP1` terlalu dini di noise M1) serta menyinkronkan `trail_cycle` & `prev_tp_level` agar **Guaranteed Floor** mengunci profit penuh saat target sebelumnya ditembus.
+   - `STEP B3` **hanya aktif setelah `STEP B2` terpicu minimal 1 kali** (`b2_trail_triggered`), sekaligus menjaga progres minimal `>= 100% - TrailExtRemPct` (default `80%` jarak `TP1`) agar `TP1` tidak terpotong prematur di noise awal.
+   - Setelah `STEP B2` aktif dan profit melewati zona `80%`, setiap kenaikan harga minimal `Max(1 pip, spread)` yang disertai 3 metrik burst `>=` burst awal menggeser TP searah tick realtime.
+   - **Pengaman Profit (`ApplyTrailTPExtension`):**
+     - Baik `[TRAIL TP]` maupun `[RT TRAIL TP]` **dilarang memperpanjang TP jika SL gagal pindah minimal ke `BE ± Spread`** (mencegah TP didorong menjauh saat SL masih minus), lalu menempatkan SL di **`BE ± Spread`** serta menyinkronkan `trail_cycle` & `prev_tp_level` agar **Guaranteed Floor** mengunci profit penuh saat target sebelumnya ditembus.
      - **Kalibrasi Dynamic SL/TP Pasca-Fill (`ApplyDynamicPostFillSLTP`) & Simetri Spread:** Pada `W1+` Stop Order yang baru tereksekusi, `dyn_sl` memakai jarak ATR/TR terbaru namun dibatasi agar tidak melampaui budget risiko lot terpasang, menegakkan lantai minimal `min_sl_spread_mult × Spread`, simetris memperhitungkan spread untuk `BUY` maupun `SELL`, divalidasi terhadap `Bid`/`Ask` ± `STOPS_LEVEL`/`FREEZE_LEVEL` (anti-error `10016` tanpa menghapus TP yang sudah terpasang), dan otomatis di-retry di `SyncActiveCycles()` bila TP/SL masih kosong.
 
 ---

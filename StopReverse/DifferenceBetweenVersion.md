@@ -30,7 +30,7 @@ Dokumen ini disusun bergaya panduan pengguna (*user manual*) untuk menjelaskan s
 | **Kategori BE Exit** | Tidak dipisah | Rawan terhitung Loss (bila minus komisi) atau Win | **Kategori BE Netral Terpisah** (tidak dihitung SL maupun TP; Profit Floor tinggi tetap Win) |
 | **Tick Flow Default** | `BST ALL` (Imb + Vol + Spd) | `BST ALL` (pilihan: ALL, ANY, CLM ALL, CLM ANY) | **`BST ALL` (Default: 3-Sensor Auto-Fusion)** *(Trade + MQL5 `Δ(Ask+Bid)` + Auto-DOM Bursa)* + `BST2`/ANY/CALM |
 | **Profit Re-Entry Setelah TP** | Tidak ada | Smart Re-Entry Guard (EMA20, ADX, MaxExt, RunnerClr, Anti-Chop, Delay, Full Burst) | **Unlimited (Paritas V1):** Smart Re-Entry Guard (`SMART: ON/OFF`), Anti-Chop, Delay Bar & Tick Flow Rule (`RE-ENTRY(WIN)`) |
-| **Trailing TP** | Tidak ada | RelVol Trailing TP (`[TRAIL TP]`, ambang 80% TP1) | **Dual Trailing TP:** RelVol (`[TRAIL TP]`) **+** **Realtime Tick-Burst Trail TP (`[RT TRAIL TP]` dengan ambang selaras 80% TP1)** |
+| **Trailing TP** | Tidak ada | RelVol Trailing TP (`[TRAIL TP]`, ambang 80% TP1) | **Dual Trailing TP:** RelVol (`[TRAIL TP]` B2) **+** **Realtime Tick-Burst Trail TP (`[RT TRAIL TP]` B3, aktif setelah B2 terpicu)** |
 
 ---
 
@@ -60,11 +60,12 @@ Dokumen ini disusun bergaya panduan pengguna (*user manual*) untuk menjelaskan s
 - **Perbaikan Final di ExpV2:**
   - **Kalibrasi IDM & Fibo `55%`:** Default `InpSMCIdmAtrMult = 1.00`, `InpSMCIdmRequirePivot = true`, `InpSMCIdmNoInsideBar = true` (agar IDM terpisah dari zona POI asal), serta parameter `InpSMCFibPct = 55.0` berlaku seragam di External & Internal.
   - **Dual-Layer SMC sebagai Bonus Konfirmasi (`InpSMCDualLayer = false` Default):** Struktur Internal (aktif setelah External IDM terambil -> reversal -> `iIDM`) tidak membuka posisi mandiri di tengah leg, melainkan hanya menambah **bonus `+15` skor** pada External POI saat `int_trend == ext_trend`.
-  - **Pengaman Anti-Chop SMC (Opsional — Default OFF Paritas V1):** Tersedia parameter `InpSMCReqIdmForPoi` (`false`), `InpSMCBreakoutNeedConf` (`false`), & `InpSMCOppPoiClearMult` (`0.0`), plus sanity check ukuran zona (`1.5x spread .. 2.5x ATR`). Default disetel **OFF** agar frekuensi & keluwesan sinyal tetap seimbang seperti `V1`, namun siap diaktifkan bila ingin penyaringan ketat.
+  - **Pengaman Anti-Chop SMC:** Retracement POI External mewajibkan `ext_idm_taken` (`InpSMCReqIdmForPoi = true`), breakout `BOS`/`CHoCH`/`iCHoCH` wajib memiliki Shared Confirmation atau Strong Displacement (`InpSMCBreakoutNeedConf = true`), plus **Opposing POI Clearance** (`InpSMCOppPoiClearMult = 1.0x SL`) dan sanity check ukuran zona (`1.5x spread .. 2.5x ATR`).
   - **Quality Scoring:** Seluruh kandidat (POI External, `iPOI` / `iCHoCH` Internal, Breakout, dan NEWS) diberi skor kualitas terlebih dahulu sebelum tie-breaker.
 
 ### 2.5 Penyederhanaan Sinyal ke Strategi Utuh + News Calendar + Burst 2 + Independen
 - **Kategorisasi Inputs & `InpIndependentSignals = false`:** Inputs dirapikan menjadi 8 grup berurutan, dan ditambahkan opsi `InpIndependentSignals` agar jika `true`, sinyal `SMC+POI` dan `NEWS` berjalan sebagai rule independen (tidak saling memblokir saat salah satu sedang memiliki posisi aktif).
+- **Aturan Baru `STEP B3` (`RT Trail TP`):** `STEP B3` hanya aktif setelah `STEP B2` (RelVol Trail TP) terpicu minimal 1 kali (`b2_trail_triggered`).
 - **Di V1:** Memiliki sinyal pola tunggal (ENG, HMR/SS, STOCH, HL-BRK + EMA200 Counter Trend) dan default Tick Flow `BST ALL` (mewajibkan Bid/Ask Imbalance).
 - **Di ExpV2:**
   - Sinyal pola tunggal dihapus dari sinyal mandiri dan dipindahkan menjadi **Shared Confirmation Layer** untuk SMC, NEWS, dan strategi masa depan (`futures.md`).

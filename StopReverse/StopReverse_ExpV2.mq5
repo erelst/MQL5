@@ -219,6 +219,7 @@ struct SBETracking
    double             initial_tp_dist;
    double             prev_tp_level;
    int                trail_cycle;
+   bool               b2_trail_triggered; // True once STEP B2 (RelVol Trail TP) triggered at least once
    bool               is_runner;
    bool               is_no_tp;
    bool               need_be_after_tp1; // Set true once primary hits TP so runner MUST move to BE ± Spread
@@ -399,9 +400,9 @@ input int                   InpSMCHistoryBars   = 1500;              // SMC: Max
 input double                InpSMCFibPct        = 55.0;              // SMC: Min Kedalaman Retrace Fibonacci (% Disc/Prem, Default 55%)
 input bool                  InpSMCDualLayer       = false;           // SMC: Dual-Layer Confirmation Bonus (+15 Skor Ext POI, Default OFF)
 input bool                  InpSMCAllowCounterInt = false;           // SMC: Izinkan Counter-Trend Internal (iBOS Lawan External)
-input bool                  InpSMCReqIdmForPoi    = false;           // SMC: Wajib External IDM Taken untuk Entry POI External (Default OFF = Paritas V1)
-input bool                  InpSMCBreakoutNeedConf= false;           // SMC: Breakout BOS/CHoCH Wajib Shared Conf / Strong Impulse (Default OFF = Paritas V1)
-input double                InpSMCOppPoiClearMult = 0.0;             // SMC: Min Jarak Bersih ke Opposing POI (x SL, 0.0 = Off / Paritas V1)
+input bool                  InpSMCReqIdmForPoi    = true;            // SMC: Wajib External IDM Taken untuk Entry POI External
+input bool                  InpSMCBreakoutNeedConf= true;            // SMC: Breakout BOS/CHoCH Wajib Shared Conf / Strong Impulse
+input double                InpSMCOppPoiClearMult = 1.0;             // SMC: Min Jarak Bersih ke Opposing POI (x SL, 0.0 = Off)
 input int                   InpATRPeriod        = 14;                // ATR Period (Rule TF strictly, M1=M1)
 input double                InpBodyRatioMult    = 1.0;               // Shared Confirm: Min Engulfing Body Ratio vs Prev Bar
 input int                   InpStochLength      = 14;                // Shared Confirm: Stochastic Length
@@ -4354,6 +4355,7 @@ void RegisterBETracking(const ulong ticket, const int rule_idx, const string sym
    g_be_list[sz].initial_tp_dist          = init_tp_d;
    g_be_list[sz].prev_tp_level            = 0.0;
    g_be_list[sz].trail_cycle              = 0;
+   g_be_list[sz].b2_trail_triggered       = false;
    g_be_list[sz].is_runner                = is_runner;
    g_be_list[sz].is_no_tp                 = is_no_tp;
    g_be_list[sz].need_be_after_tp1        = false;
@@ -4666,6 +4668,7 @@ void ProcessBEProtection()
             if(ApplyTrailTPExtension(i, tkt, sym, t_tf, ptype, digits, open_p, bid, ask, pt, eps,
                                      min_safe_dist, be_offset, cur_sl, cur_tp, new_tp, old_tp_log))
             {
+               g_be_list[i].b2_trail_triggered = true;
                bool do_primary_be = !g_be_list[i].is_runner;
                PrintFormat("[TRAIL TP] %s #%I64u (%s %s) Cycle %d | RelVol=%.2fx | TP %.5f -> %.5f | SL=%.5f%s",
                            sym, tkt, (ptype == POSITION_TYPE_BUY ? "BUY" : "SELL"),
@@ -4678,7 +4681,7 @@ void ProcessBEProtection()
 
       // STEP B3 (ExpV2 Additive): Dynamic Realtime Tick-Burst Trailing TP
       // Disamakan dengan ambang progres Trail TP V1 (default >= 80% jarak TP1 via TrailExtRemPct = 20%)
-      // agar posisi tidak prematur ditarik ke BE maupun membatalkan Stop Order sejak +1 spread!
+      // serta opsi wajib menunggu STEP B2 (RelVol) terpicu lebih dulu agar TP1 tidak terpotong prematur!
       if(g_be_list[i].enable_rt_trail_tp && cur_tp > 0.0)
       {
          double live_p = (ptype == POSITION_TYPE_BUY) ? bid : ask;
@@ -4687,11 +4690,12 @@ void ProcessBEProtection()
          double ext_rem_rt   = (ptype == POSITION_TYPE_BUY) ? (cur_tp - bid) : (ask - cur_tp);
          double ext_gain_rt  = (ptype == POSITION_TYPE_BUY) ? (bid - open_p) : (open_p - ask);
          bool   rt_prog_ok   = (base_tp_d_rt > 0.0) && (ext_rem_rt <= base_tp_d_rt * ext_pct_rt) && (ext_gain_rt >= base_tp_d_rt * (1.0 - ext_pct_rt));
+         bool   b2_gate_ok   = g_be_list[i].b2_trail_triggered;
 
-         if(!rt_prog_ok)
+         if(!b2_gate_ok || !rt_prog_ok)
          {
-            // Belum mencapai zona ambang TP (80% TP1) -> geser watermark secara halus tanpa memanggil CopyTicksRange!
-            if(g_be_list[i].rt_last_ref_price <= 0.0) g_be_list[i].rt_last_ref_price = live_p;
+            // Belum memenuhi syarat (tunggu B2 terpicu dan/atau zona 80% TP1) -> geser watermark halus tanpa CopyTicksRange!
+            if(!b2_gate_ok || g_be_list[i].rt_last_ref_price <= 0.0) g_be_list[i].rt_last_ref_price = live_p;
             else if(ptype == POSITION_TYPE_BUY  && live_p > g_be_list[i].rt_last_ref_price) g_be_list[i].rt_last_ref_price = live_p;
             else if(ptype == POSITION_TYPE_SELL && live_p < g_be_list[i].rt_last_ref_price) g_be_list[i].rt_last_ref_price = live_p;
          }
