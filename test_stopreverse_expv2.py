@@ -279,4 +279,11 @@ decl_g = set(re.findall(r"^[A-Za-z0-9_]+\s+(g_[A-Za-z0-9_]+)", clean, re.M))
 used_g = set(re.findall(r"\b(g_[A-Za-z0-9_]+)\b", clean))
 check(len(used_g - decl_g) == 0, f"Undeclared g_*: {used_g - decl_g}")
 
+# 15. Experimental Trail TP & BE Timing (Split Inputs)
+check("InpExpB2NoBE" in clean, "Missing InpExpB2NoBE input")
+check("InpExpDelayedCandleBE" in clean, "Missing InpExpDelayedCandleBE input")
+check("InpExpPrimaryStepLock" in clean, "Missing InpExpPrimaryStepLock input")
+check("rt_be_pending_time" in clean, "Missing rt_be_pending_time in SBETracking")
+check("allow_be" in clean, "Missing allow_be parameter in ApplyTrailTPExtension")
+
 print(f"ALL EXPV2 CHECKS PASSED ({len(lines)} lines, {len(save_ops)} persistence ops, {len(decl_inp)} inputs verified in StopReverse_ExpV2.mq5)")

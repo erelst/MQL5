@@ -210,3 +210,16 @@ Format komentar 5 segmen di `ExpV2`:
 - **Push Alert DD >= 20% (`[x] DD 20%` / `InpNotifDD`):** Jika Equity turun `>= 20%` dari Balance siklus profit terakhir, EA mengirim Push Notification & Alert berisi saran penarikan **90% Balance** lengkap dengan mata uang dan pemisah ribuan titik. Kini tersedia tombol **`[x] DD 20%`** tepat di samping **`[x] TP (MONEY)`** pada bilah atas dasbor (dan parameter `InpNotifDD` di Grup 8 Inputs, default `true`) agar notifikasi drawdown dapat dimatikan atau dinyalakan kapan saja.
 - **Keandalan 4 Push Notifikasi (`OPEN`, `SL (MAX)`, `TP (MONEY)`, `DD 20%`):** Mematikan salah satu tombol di bilah atas otomatis menonaktifkan Push Mobile maupun Terminal Alert Popup khusus kategori tersebut (log jurnal tetap tercatat untuk audit), pesan otomatis dipotong aman pada batas 255 karakter `SendNotification()` MQL5, notifikasi profit di-deduplikasi agar tidak pernah terkirim ganda (`[TP HIT]` + `[PROFIT SL]`) maupun salah kirim saat `[BE NEUTRAL]`, dan `[MAX LOSS]` selalu menjumlahkan total kerugian seluruh gelombang (`W0 + W1 + W2`) secara akurat termasuk `DEAL_FEE`.
 - **Laporan Bulanan `.txt` (`MQL5\Files\SREV2_Report_YYYY-MM.txt`):** Diperbarui realtime dengan Net Profit, Return %, Max Equity DD, Profit Factor, Winrate Trade, Winrate Siklus, **BE Neutral Cycles**, dan rincian per Simbol & Timeframe.
+
+---
+
+## 13. Experimental: Trail TP & BE Timing
+
+Kategori input `=== 9. EXPERIMENTAL: TRAIL TP & BE TIMING ===` menyediakan 3 parameter terpisah (semua default `false`):
+1. **`InpExpB2NoBE`**:
+   - `STEP B2` (RelVol Trail TP) pada posisi Primary hanya memperpanjang TP, tanpa menggeser SL ke BE (`± spread`) dan tanpa menghapus pending stop kebalikan. BE hanya dipicu oleh Realtime Trail TP (`STEP B3`).
+2. **`InpExpDelayedCandleBE`**:
+   - Sejak Realtime Trail TP (`STEP B3`) terpicu, EA menunggu **setengah TF Rule** (`PeriodSeconds(tf) / 2`, misal `30 detik` pada M1) sebelum menggeser SL ke BE.
+   - Setelah jeda habis, EA memeriksa warna candle berjalan (`Bar 0` TF Rule): **BUY** harus masih hijau (`Close > Open`), **SELL** harus masih merah (`Close < Open`). Jika sesuai, Trail BE dieksekusi; jika berlawanan, rencana BE **dibatalkan** dan menunggu trigger Realtime Trail TP berikutnya.
+3. **`InpExpPrimaryStepLock`**:
+   - Mekanisme `STEP B` (Stage 1 `1.5x TP1 -> +0.5x TP1` dan Stage 2 `2.5x TP1 -> +1.0x TP1`) yang sebelumnya hanya untuk Runner, kini bekerja juga pada posisi **Primary**.

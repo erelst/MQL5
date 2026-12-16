@@ -236,6 +236,7 @@ struct SBETracking
    datetime           last_decay_bar_time;
    datetime           last_killswitch_bar_time;
    datetime           manual_disarm_time;// 15s cooldown if trader manually drags SL to loss zone
+   datetime           rt_be_pending_time; // Exp: time RT Trail TP triggered, waiting 0.5x TF for candle-checked BE
    bool               active;
 };
 
@@ -489,6 +490,11 @@ input bool                  InpNotifSL          = true;              // Default 
 input bool                  InpNotifTP          = true;              // Default Push Notif: TP (with Profit Money)
 input bool                  InpNotifDD          = true;              // Default Push Notif: Drawdown >= 20% Alert
 input bool                  InpEnableSoundAlerts= true;              // Enable Terminal Alert Popup
+
+input group "=== 9. EXPERIMENTAL: TRAIL TP & BE TIMING ==="
+input bool                  InpExpB2NoBE        = false;             // Experimental: B2 Trail TP Primary No BE (Only RT Trail TP Triggers BE)
+input bool                  InpExpDelayedCandleBE=false;             // Experimental: Delayed BE (0.5x TF) + Bar-0 Candle Color Check
+input bool                  InpExpPrimaryStepLock=false;             // Experimental: Apply Runner Stepped Lock (1.5x/2.5x TP1) to Primary
 
 // UI Colors (Dark Neon Palette matching Multirule)
 #define CLR_CANVAS_BG       C'0,0,0'
@@ -4403,6 +4409,7 @@ void RegisterBETracking(const ulong ticket, const int rule_idx, const string sym
    g_be_list[sz].last_decay_bar_time      = 0;
    g_be_list[sz].last_killswitch_bar_time = 0;
    g_be_list[sz].manual_disarm_time       = 0;
+   g_be_list[sz].rt_be_pending_time       = 0;
    g_be_list[sz].active                   = true;
 }
 
@@ -4465,27 +4472,30 @@ bool ApplyTrailTPExtension(const int be_idx, const ulong tkt, const string sym, 
                            const ENUM_POSITION_TYPE ptype, const int digits, const double open_p,
                            const double bid, const double ask, const double pt, const double eps,
                            const double min_safe_dist, const double be_offset,
-                           double &cur_sl, double &cur_tp, const double new_tp, double &out_old_tp)
+                           double &cur_sl, double &cur_tp, const double new_tp, double &out_old_tp,
+                           const bool allow_be = true)
 {
    out_old_tp = cur_tp;
    bool tp_valid = (ptype == POSITION_TYPE_BUY) ? (new_tp > cur_tp + pt) : (new_tp < cur_tp - pt);
    if(!tp_valid) return false;
 
-   double be_sl  = (ptype == POSITION_TYPE_BUY) ? NormalizeDouble(open_p + be_offset, digits)
-                                                : NormalizeDouble(open_p - be_offset, digits);
    double new_sl = cur_sl;
-
-   if(ptype == POSITION_TYPE_BUY)
+   if(allow_be)
    {
-      if((bid - be_sl) >= min_safe_dist && (new_sl <= 0.0 || be_sl > new_sl + eps))
-         new_sl = be_sl;
-      if(new_sl <= open_p + eps) return false; // Refuse TP extension if SL cannot even move >= BE!
-   }
-   else
-   {
-      if((be_sl - ask) >= min_safe_dist && (new_sl <= 0.0 || be_sl < new_sl - eps))
-         new_sl = be_sl;
-      if(new_sl <= 0.0 || new_sl >= open_p - eps) return false;
+      double be_sl = (ptype == POSITION_TYPE_BUY) ? NormalizeDouble(open_p + be_offset, digits)
+                                                  : NormalizeDouble(open_p - be_offset, digits);
+      if(ptype == POSITION_TYPE_BUY)
+      {
+         if((bid - be_sl) >= min_safe_dist && (new_sl <= 0.0 || be_sl > new_sl + eps))
+            new_sl = be_sl;
+         if(new_sl <= open_p + eps) return false; // Refuse TP extension if SL cannot even move >= BE!
+      }
+      else
+      {
+         if((be_sl - ask) >= min_safe_dist && (new_sl <= 0.0 || be_sl < new_sl - eps))
+            new_sl = be_sl;
+         if(new_sl <= 0.0 || new_sl >= open_p - eps) return false;
+      }
    }
 
    if(!m_trade.PositionModify(tkt, new_sl, new_tp)) return false;
@@ -4494,26 +4504,30 @@ bool ApplyTrailTPExtension(const int be_idx, const ulong tkt, const string sym, 
    cur_sl = new_sl;
    g_be_list[be_idx].prev_tp_level = out_old_tp;
    g_be_list[be_idx].trail_cycle++;
-   g_be_list[be_idx].be_applied    = true;
-   if(g_be_list[be_idx].be_bar_time == 0) g_be_list[be_idx].be_bar_time = iTime(sym, t_tf, 0);
 
-   if(!g_be_list[be_idx].is_runner && !g_be_list[be_idx].cleared_stop_on_tr)
+   if(allow_be)
    {
-      int r_idx = (g_be_list[be_idx].rule_id > 0) ? FindRuleIndexById(g_be_list[be_idx].rule_id)
-                                                  : g_be_list[be_idx].rule_idx;
-      if(r_idx >= 0 && r_idx < ArraySize(g_rules))
+      g_be_list[be_idx].be_applied = true;
+      if(g_be_list[be_idx].be_bar_time == 0) g_be_list[be_idx].be_bar_time = iTime(sym, t_tf, 0);
+
+      if(!g_be_list[be_idx].is_runner && !g_be_list[be_idx].cleared_stop_on_tr)
       {
-         CancelCyclePendingOrders(r_idx);
-         g_rules[r_idx].wave_stop_placed = true;
-         for(int k = 0; k < g_rules[r_idx].wave_pos_cnt; k++)
+         int r_idx = (g_be_list[be_idx].rule_id > 0) ? FindRuleIndexById(g_be_list[be_idx].rule_id)
+                                                     : g_be_list[be_idx].rule_idx;
+         if(r_idx >= 0 && r_idx < ArraySize(g_rules))
          {
-            ulong r_tk = g_rules[r_idx].wave_pos_tickets[k];
-            if(r_tk != tkt && g_rules[r_idx].wave_pos_is_runner[k] && PositionSelectByTicket(r_tk))
-               MarkRunnerForImmediateBE(r_tk);
+            CancelCyclePendingOrders(r_idx);
+            g_rules[r_idx].wave_stop_placed = true;
+            for(int k = 0; k < g_rules[r_idx].wave_pos_cnt; k++)
+            {
+               ulong r_tk = g_rules[r_idx].wave_pos_tickets[k];
+               if(r_tk != tkt && g_rules[r_idx].wave_pos_is_runner[k] && PositionSelectByTicket(r_tk))
+                  MarkRunnerForImmediateBE(r_tk);
+            }
+            m_position.SelectByTicket(tkt);
+            g_be_list[be_idx].cleared_stop_on_tr = true;
+            SyncRuleIdsAndSave();
          }
-         m_position.SelectByTicket(tkt);
-         g_be_list[be_idx].cleared_stop_on_tr = true;
-         SyncRuleIdsAndSave();
       }
    }
    return true;
@@ -4599,8 +4613,12 @@ void ProcessBEProtection()
 
       // STEP B (Point 3 + Stepped Runner Lock):
       // Configurable Stage 1 (default 1.5x TP1 -> +0.5x TP1) & Stage 2 (default 2.5x TP1 -> 1.0x TP1)
-      if(g_be_list[i].is_runner && (g_be_list[i].is_no_tp || cur_tp <= 0.0) &&
-         g_be_list[i].tp1_dist > 0.0 && g_be_list[i].tp1_ref_price > 0.0)
+      // When InpExpPrimaryStepLock is true, also applies to Primary positions!
+      bool step_b_eligible = InpExpPrimaryStepLock
+                             ? (g_be_list[i].tp1_dist > 0.0 && g_be_list[i].tp1_ref_price > 0.0)
+                             : (g_be_list[i].is_runner && (g_be_list[i].is_no_tp || cur_tp <= 0.0) &&
+                                g_be_list[i].tp1_dist > 0.0 && g_be_list[i].tp1_ref_price > 0.0);
+      if(step_b_eligible)
       {
          double gain_now = (ptype == POSITION_TYPE_BUY) ? (bid - open_p) : (open_p - ask);
          double lk1_t = (g_be_list[i].runner_lock1_trig > 0.0) ? g_be_list[i].runner_lock1_trig : InpRunnerLock1Trig;
@@ -4697,10 +4715,10 @@ void ProcessBEProtection()
                                                          : NormalizeDouble(cur_tp - ext_amt, digits);
             double old_tp_log = cur_tp;
             if(ApplyTrailTPExtension(i, tkt, sym, t_tf, ptype, digits, open_p, bid, ask, pt, eps,
-                                     min_safe_dist, be_offset, cur_sl, cur_tp, new_tp, old_tp_log))
+                                     min_safe_dist, be_offset, cur_sl, cur_tp, new_tp, old_tp_log, !InpExpB2NoBE))
             {
                g_be_list[i].b2_trail_triggered = true;
-               bool do_primary_be = !g_be_list[i].is_runner;
+               bool do_primary_be = !g_be_list[i].is_runner && !InpExpB2NoBE;
                PrintFormat("[TRAIL TP] %s #%I64u (%s %s) Cycle %d | RelVol=%.2fx | TP %.5f -> %.5f | SL=%.5f%s",
                            sym, tkt, (ptype == POSITION_TYPE_BUY ? "BUY" : "SELL"),
                            (g_be_list[i].is_runner ? "RUNNER" : "PRIMARY"), g_be_list[i].trail_cycle,
@@ -4762,8 +4780,10 @@ void ProcessBEProtection()
                      double old_tp_log = cur_tp;
                      if(ApplyTrailTPExtension(i, tkt, sym, g_be_list[i].timeframe, ptype, digits, open_p,
                                               bid, ask, pt, eps, min_safe_dist, be_offset,
-                                              cur_sl, cur_tp, new_tp, old_tp_log))
+                                              cur_sl, cur_tp, new_tp, old_tp_log, !InpExpDelayedCandleBE))
                      {
+                        if(InpExpDelayedCandleBE && !g_be_list[i].be_applied && g_be_list[i].rt_be_pending_time == 0)
+                           g_be_list[i].rt_be_pending_time = TimeCurrent();
                         if(g_is_tester) g_tdiag.rt_trail_triggers++;
                         PrintFormat("[RT TRAIL TP] %s #%I64u (%s) Burst(%.2f/%.2f/%.2f >= %.2f/%.2f/%.2f) | TP %.5f -> %.5f | SL=%.5f",
                                     sym, tkt, (ptype == POSITION_TYPE_BUY ? "BUY" : "SELL"),
@@ -4773,6 +4793,59 @@ void ProcessBEProtection()
                      }
                   }
                }
+            }
+         }
+      }
+
+      // STEP B4 (Exp): Delayed Trail BE (0.5x TF Rule) + Candle Color Confirmation
+      if(InpExpDelayedCandleBE && !g_be_list[i].be_applied && g_be_list[i].rt_be_pending_time > 0)
+      {
+         int half_tf_be = MathMax(1, PeriodSeconds(g_be_list[i].timeframe) / 2);
+         if((TimeCurrent() - g_be_list[i].rt_be_pending_time) >= half_tf_be)
+         {
+            double b0_o = iOpen(sym, g_be_list[i].timeframe, 0);
+            double b0_c = iClose(sym, g_be_list[i].timeframe, 0);
+            bool color_ok = (ptype == POSITION_TYPE_BUY) ? (b0_c > b0_o) : (b0_c < b0_o);
+            g_be_list[i].rt_be_pending_time = 0; // Reset either way (cancel & wait for next trigger if color wrong)
+            if(color_ok)
+            {
+               double be_sl = (ptype == POSITION_TYPE_BUY) ? NormalizeDouble(open_p + be_offset, digits)
+                                                           : NormalizeDouble(open_p - be_offset, digits);
+               bool can_mod = (ptype == POSITION_TYPE_BUY)
+                              ? (bid - be_sl >= min_safe_dist && be_sl > cur_sl + eps)
+                              : (be_sl - ask >= min_safe_dist && (cur_sl == 0.0 || be_sl < cur_sl - eps));
+               if(can_mod && m_trade.PositionModify(tkt, be_sl, cur_tp))
+               {
+                  cur_sl = be_sl;
+                  g_be_list[i].be_applied  = true;
+                  g_be_list[i].be_bar_time = iTime(sym, g_be_list[i].timeframe, 0);
+                  if(!g_be_list[i].is_runner && !g_be_list[i].cleared_stop_on_tr)
+                  {
+                     int r_idx_be = (g_be_list[i].rule_id > 0) ? FindRuleIndexById(g_be_list[i].rule_id) : g_be_list[i].rule_idx;
+                     if(r_idx_be >= 0 && r_idx_be < ArraySize(g_rules))
+                     {
+                        CancelCyclePendingOrders(r_idx_be);
+                        g_rules[r_idx_be].wave_stop_placed = true;
+                        for(int k = 0; k < g_rules[r_idx_be].wave_pos_cnt; k++)
+                        {
+                           ulong r_tk = g_rules[r_idx_be].wave_pos_tickets[k];
+                           if(r_tk != tkt && g_rules[r_idx_be].wave_pos_is_runner[k] && PositionSelectByTicket(r_tk))
+                              MarkRunnerForImmediateBE(r_tk);
+                        }
+                        m_position.SelectByTicket(tkt);
+                        g_be_list[i].cleared_stop_on_tr = true;
+                        SyncRuleIdsAndSave();
+                     }
+                  }
+                  PrintFormat("[EXP DELAYED BE] %s #%I64u (%s) moved to BE (%s Spread) at %.5f after 0.5x TF + candle color OK",
+                              sym, tkt, (ptype == POSITION_TYPE_BUY ? "BUY" : "SELL"),
+                              (ptype == POSITION_TYPE_BUY ? "+" : "-"), be_sl);
+               }
+            }
+            else
+            {
+               PrintFormat("[EXP DELAYED BE CANCEL] %s #%I64u (%s) candle color opposite after 0.5x TF -> waiting next RT Trail TP",
+                           sym, tkt, (ptype == POSITION_TYPE_BUY ? "BUY" : "SELL"));
             }
          }
       }
