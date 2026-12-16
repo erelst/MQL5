@@ -279,15 +279,8 @@ decl_g = set(re.findall(r"^[A-Za-z0-9_]+\s+(g_[A-Za-z0-9_]+)", clean, re.M))
 used_g = set(re.findall(r"\b(g_[A-Za-z0-9_]+)\b", clean))
 check(len(used_g - decl_g) == 0, f"Undeclared g_*: {used_g - decl_g}")
 
-# 15. Experimental Trail TP & BE Timing (Split Inputs)
-check("InpExpB2NoBE" in clean, "Missing InpExpB2NoBE input")
-check("InpExpDelayedCandleBE" in clean, "Missing InpExpDelayedCandleBE input")
-check("InpExpPrimaryStepLock" in clean, "Missing InpExpPrimaryStepLock input")
-check("InpExpRealtimeTrailSL" in clean, "Missing InpExpRealtimeTrailSL input")
-check("InpExpPeakFloor" in clean, "Missing InpExpPeakFloor input")
-check("InpExpIntrabarKill" in clean, "Missing InpExpIntrabarKill input")
+# 15. Built-in Profit-Peak Floor & Intrabar Peak-Drawback Kill-Switch
 check("peak_price" in clean, "Missing peak_price in SBETracking")
-check("rt_be_pending_time" in clean, "Missing rt_be_pending_time in SBETracking")
-check("allow_be" in clean, "Missing allow_be parameter in ApplyTrailTPExtension")
+check("InpExp" not in clean, "Unexpected InpExp* experimental inputs still present")
 
 print(f"ALL EXPV2 CHECKS PASSED ({len(lines)} lines, {len(save_ops)} persistence ops, {len(decl_inp)} inputs verified in StopReverse_ExpV2.mq5)")

@@ -213,19 +213,10 @@ Format komentar 5 segmen di `ExpV2`:
 
 ---
 
-## 13. Experimental: Trail TP & BE Timing
+## 13. Pengaman Profit Tambahan pada BE Guard (Built-in)
 
-Kategori input `=== 9. EXPERIMENTAL: TRAIL TP & BE TIMING ===` menyediakan 3 parameter terpisah (semua default `false`):
-1. **`InpExpB2NoBE`**:
-   - `STEP B2` (RelVol Trail TP) pada posisi Primary hanya memperpanjang TP, tanpa menggeser SL ke BE (`± spread`) dan tanpa menghapus pending stop kebalikan. BE hanya dipicu oleh Realtime Trail TP (`STEP B3`).
-2. **`InpExpDelayedCandleBE`**:
-   - Sejak Realtime Trail TP (`STEP B3`) terpicu, EA menunggu **setengah TF Rule** (`PeriodSeconds(tf) / 2`, misal `30 detik` pada M1) sebelum menggeser SL ke BE.
-   - Setelah jeda habis, EA memeriksa warna candle berjalan (`Bar 0` TF Rule): **BUY** harus masih hijau (`Close > Open`), **SELL** harus masih merah (`Close < Open`). Jika sesuai, Trail BE dieksekusi; jika berlawanan, rencana BE **dibatalkan** dan menunggu trigger Realtime Trail TP berikutnya.
-3. **`InpExpPrimaryStepLock`**:
-   - Mekanisme `STEP B` (Stage 1 `1.5x TP1 -> +0.5x TP1` dan Stage 2 `2.5x TP1 -> +1.0x TP1`) yang sebelumnya hanya untuk Runner, kini bekerja juga pada posisi **Primary**.
-4. **`InpExpRealtimeTrailSL`**:
-   - Jika Stepped Lock (`STEP B`) aktif pada posisi tersebut, Realtime Trail SL menunggu hingga Stepped Lock mencapai batas tertingginya (**Stage 2** / `tp1_be_locked`). Jika Stepped Lock mati, Realtime Trail SL langsung aktif tanpa menunggu Stage 2. Setiap kali **Realtime Trail TP (`STEP B3`)** terpicu, **SL ikut digeser maju secara realtime** sebesar `delta` yang sama (mematuhi `min_safe_dist` dan tidak pernah mundur).
-5. **`InpExpPeakFloor`**:
-   - Menambahkan **Profit-Peak Floor** pada Pillar 1: setelah profit mencapai `>= TP1` (atau `trail_cycle >= 1`), SL dikunci minimal di **60% dari puncak profit (`peak_gain`)** yang sudah tercapai.
-6. **`InpExpIntrabarKill`**:
-   - Menambahkan **Intrabar Peak-Drawback Kill-Switch** pada Pillar 3: jika profit pernah mencapai `>= 0.8x TP1` lalu berbalik turun sebesar **45% dari puncak (`cur_gain <= 55% peak_gain`)** saat masih di atas `BE ± spread`, posisi langsung ditutup tanpa menunggu candle Bar 0 tutup.
+Pillar 1 dan Pillar 3 pada BE Guard (`STEP C`) dilengkapi 2 pengaman profit bawaan (aktif otomatis saat posisi sudah BE):
+1. **Profit-Peak Floor (Pillar 1)**:
+   - Setelah profit mencapai `>= TP1` (atau `trail_cycle >= 1`), SL dikunci minimal di **60% dari puncak profit (`peak_gain`)** yang sudah tercapai.
+2. **Intrabar Peak-Drawback Kill-Switch (Pillar 3)**:
+   - Jika profit pernah mencapai `>= 0.8x TP1` lalu berbalik turun sebesar **45% dari puncak (`cur_gain <= 55% peak_gain`)** saat masih di atas `BE ± spread`, posisi langsung ditutup (`[INTRABAR KILL]`) tanpa menunggu candle Bar 0 tutup.
