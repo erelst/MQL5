@@ -13,7 +13,7 @@ Dokumen ini disusun bergaya panduan pengguna (*user manual*) untuk menjelaskan s
 | Aspek / Fitur | `StopReverse_base.mq5` | `StopReverse_v1.mq5` | `StopReverse_ExpV2.mq5` |
 | :--- | :--- | :--- | :--- |
 | **Magic Number / Prefix** | Isolated Base | `883402` / `SREXP_` / `SXP\|R` | `883403` / `SREV2_` / `SV2\|R` |
-| **State File / Report** | State Base (tanpa report txt) | `SREXP_Rules_*.bin` (v10) & `SREXP_Report_*.txt` | `SREV2_Rules_*.bin` (v12) & `SREV2_Report_*.txt` |
+| **State File / Report** | State Base (tanpa report txt) | `SREXP_Rules_*.bin` (v10) & `SREXP_Report_*.txt` | `SREV2_Rules_*.bin` (v13, kompatibel v12) & `SREV2_Report_*.txt` |
 | **Abaikan Manual & EA Lain** | Filter Magic dasar | Filter Magic, namun masih ada celah komentar kosong & fallback simbol | **100% Strict:** Verifikasi Magic + `rule_id` (live & opening deal), tanpa fallback simbol |
 | **Multi-Rule di Simbol Sama** | Belum dirancang independen penuh | `rule_id` di-renumber (`ri+1`) saat hapus rule -> rawan bentrok kepemilikan | **100% Independen:** `rule_id` immutable, bebas multi-rule di simbol sama (wajib minimal 1 perbedaan parameter) |
 | **Sinyal Utama Aktif** | ENG, HMR/SS, STOCH | ENG, HMR/SS, STOCH, HL-BRK (+ EMA200 Counter Trend), SMC+POI | **Hanya Strategi Utuh:** **SMC+POI** & **NEWS High Impact** (MQL5 Calendar + Tester Cache) |
@@ -31,6 +31,7 @@ Dokumen ini disusun bergaya panduan pengguna (*user manual*) untuk menjelaskan s
 | **Tick Flow Default** | `BST ALL` (Imb + Vol + Spd) | `BST ALL` (pilihan: ALL, ANY, CLM ALL, CLM ANY) | **`BST ALL` (Default: 3-Sensor Auto-Fusion)** *(Trade + MQL5 `Δ(Ask+Bid)` + Auto-DOM Bursa)* + `BST2`/ANY/CALM |
 | **Profit Re-Entry Setelah TP** | Tidak ada | Smart Re-Entry Guard (EMA20, ADX, MaxExt, RunnerClr, Anti-Chop, Delay, Full Burst) | **Unlimited (Paritas V1):** Smart Re-Entry Guard (`SMART: ON/OFF`), Anti-Chop, Delay Bar & Tick Flow Rule (`RE-ENTRY(WIN)`) |
 | **Trailing TP** | Tidak ada | RelVol Trailing TP (`[TRAIL TP]`, ambang 80% TP1) | **Dual Trailing TP:** RelVol (`[TRAIL TP]` B2) **+** **Realtime Tick-Burst Trail TP (`[RT TRAIL TP]` B3, aktif setelah B2 terpicu)** |
+| **Push Notifikasi & DD 20%** | 3 toggle (`OPEN`, `SL`, `TP`) | 3 toggle + DD >= 20% hardcoded (tak bisa dimatikan) | **4 toggle di bilah atas** (`OPEN`, `SL (MAX)`, `TP (MONEY)`, **`DD 20%`**) + deduplikasi notif profit/open, akurasi total loss `MAX LOSS`, & batas aman 255 karakter MQL5 |
 
 ---
 

@@ -487,6 +487,7 @@ input group "=== 8. PUSH NOTIFICATIONS & ALERTS ==="
 input bool                  InpNotifOpen        = true;              // Default Push Notif: Open Position
 input bool                  InpNotifSL          = true;              // Default Push Notif: SL (Only on Max Loss)
 input bool                  InpNotifTP          = true;              // Default Push Notif: TP (with Profit Money)
+input bool                  InpNotifDD          = true;              // Default Push Notif: Drawdown >= 20% Alert
 input bool                  InpEnableSoundAlerts= true;              // Enable Terminal Alert Popup
 
 // UI Colors (Dark Neon Palette matching Multirule)
@@ -518,7 +519,7 @@ CSymbolInfo          m_symbol_info;
 string               g_prefix = "SREV2_";
 bool                 g_master_power_enabled = true;
 
-// Hardcoded 20% Drawdown Withdrawal Alert State (independent of UI notif toggles!)
+// 20% Drawdown Withdrawal Alert State (toggleable via UI [x] DD 20% & InpNotifDD)
 double               g_last_profit_cycle_balance = 0.0;
 bool                 g_dd20_alert_sent           = false;
 
@@ -534,10 +535,11 @@ datetime             g_news_last_sync            = 0;
 datetime             g_news_retry_after          = 0;
 bool                 g_news_tester_warned        = false;
 
-// Global Interactive Push Notification Checkboxes (Point 9, default all ON)
+// Global Interactive Push Notification Checkboxes (Default all ON)
 bool                 g_notif_open = true;
 bool                 g_notif_sl   = true;
 bool                 g_notif_tp   = true;
+bool                 g_notif_dd   = true;
 
 // Active Form State
 string                g_form_sym           = "";
@@ -616,6 +618,12 @@ SSMCStructureCache    g_smc_cache[];
 string                g_book_subs[];
 ulong                 g_processed_deals[128];
 int                   g_processed_deal_head = 0;
+ulong                 g_notified_open_pos[64];
+int                   g_notified_open_head  = 0;
+ulong                 g_notified_close_pos[64];
+int                   g_notified_close_head = 0;
+ulong                 g_loss_counted_pos[64];
+int                   g_loss_counted_head   = 0;
 
 int                   g_editing_rule_idx   = -1;
 int                   g_rules_page         = 0;
@@ -634,6 +642,7 @@ void SyncActiveCycles();
 void CancelCyclePendingOrders(const int r);
 bool ParseSRComment(const string cmt, int &out_rule_idx, int &out_wave, bool &out_is_runner);
 void CheckHardcodedDrawdownAlert();
+void DispatchPushAndAlert(const string msg, const bool send_push);
 void EnsureMonthlyRollover();
 void RecordCycleOutcome(const int r, const bool won, const int won_wave);
 void WriteMonthlyReportTxt(const bool force = false);
@@ -972,9 +981,9 @@ void CheckHardcodedDrawdownAlert()
       }
    }
 
-   // Hardcoded >= 20% Drawdown Check vs Last Profit Cycle Balance
+   // >= 20% Drawdown Check vs Last Profit Cycle Balance (toggleable via g_notif_dd / BTN_NOTIF_DD)
    double dd_from_ref = ((g_last_profit_cycle_balance - cur_eq) / g_last_profit_cycle_balance) * 100.0;
-   if(!g_dd20_alert_sent && dd_from_ref >= 20.0)
+   if(g_notif_dd && !g_dd20_alert_sent && dd_from_ref >= 20.0)
    {
       g_dd20_alert_sent = true;
       g_monthly.dd20_alert_count++;
@@ -989,10 +998,7 @@ void CheckHardcodedDrawdownAlert()
          FormatMoneyWithDotSep(cur_bal, 2), cur,
          FormatMoneyWithDotSep(withdraw_90, 2), cur
       );
-      // HARDCODED MANDATORY PUSH: ignores UI push toggles completely!
-      Print(msg);
-      Alert(msg);
-      SendNotification(msg);
+      DispatchPushAndAlert(msg, g_notif_dd);
       SyncRuleIdsAndSave();
       WriteMonthlyReportTxt(true);
       return;
@@ -4245,26 +4251,51 @@ ulong ResolvePositionTicket(const ulong order_ticket, const ulong deal_ticket, c
 }
 
 //+------------------------------------------------------------------+
-//| NOTIFICATIONS (POINT 9: SEPARATE OPEN / SL(MAXLOSS) / TP TOGGLES)|
+//| NOTIFICATIONS (SEPARATE OPEN / SL(MAXLOSS) / TP / DD 20% TOGGLES)|
 //+------------------------------------------------------------------+
 void DispatchPushAndAlert(const string msg, const bool send_push)
 {
    Print(msg);
+   if(!send_push) return;
    if(InpEnableSoundAlerts) Alert(msg);
-   if(send_push)            SendNotification(msg);
+   if(!IsTesterMode())
+   {
+      string push_msg = (StringLen(msg) > 255) ? StringSubstr(msg, 0, 255) : msg;
+      if(!SendNotification(push_msg))
+      {
+         int err = GetLastError();
+         if(err != 0)
+            PrintFormat("[NOTIF WARN] SendNotification failed (Err=%d) | Check Tools->Options->Notifications", err);
+      }
+   }
+}
+
+bool WasTicketInRing(const ulong &buf[], const ulong ticket)
+{
+   if(ticket == 0) return false;
+   int n = ArraySize(buf);
+   for(int i = 0; i < n; i++)
+      if(buf[i] == ticket) return true;
+   return false;
+}
+
+void MarkTicketInRing(ulong &buf[], int &head, const ulong ticket)
+{
+   if(ticket == 0) return;
+   int n = ArraySize(buf);
+   if(n <= 0) return;
+   buf[head % n] = ticket;
+   head = (head + 1) % n;
 }
 
 bool WasDealProcessed(const ulong deal_ticket)
 {
-   for(int i = 0; i < 128; i++)
-      if(g_processed_deals[i] == deal_ticket) return true;
-   return false;
+   return WasTicketInRing(g_processed_deals, deal_ticket);
 }
 
 void MarkDealProcessed(const ulong deal_ticket)
 {
-   g_processed_deals[g_processed_deal_head] = deal_ticket;
-   g_processed_deal_head = (g_processed_deal_head + 1) % 128;
+   MarkTicketInRing(g_processed_deals, g_processed_deal_head, deal_ticket);
 }
 
 //+------------------------------------------------------------------+
@@ -5305,6 +5336,7 @@ bool ExecuteFailsafeReverseMarket(const int r)
          if(deal_tkt > 0) MarkDealProcessed(deal_tkt);
          ulong ptkt = ResolvePositionTicket(ord_tkt, deal_tkt, sym);
          if(ptkt == 0) ptkt = ord_tkt;
+         MarkTicketInRing(g_notified_open_pos, g_notified_open_head, ptkt);
          if(m_position.SelectByTicket(ptkt)) actual_open_ref = m_position.PriceOpen();
          new_tkts[opened] = ptkt;
          new_rn[opened]   = plan_runner[k];
@@ -5367,9 +5399,39 @@ double GetPositionRealizedNetMoney(const ulong pos_id)
       if(dt == 0) continue;
       net += HistoryDealGetDouble(dt, DEAL_PROFIT)
            + HistoryDealGetDouble(dt, DEAL_SWAP)
-           + HistoryDealGetDouble(dt, DEAL_COMMISSION);
+           + HistoryDealGetDouble(dt, DEAL_COMMISSION)
+           + HistoryDealGetDouble(dt, DEAL_FEE);
    }
    return net;
+}
+
+long GetPositionCloseReason(const ulong pos_id)
+{
+   if(pos_id == 0 || !HistorySelectByPosition(pos_id)) return -1;
+   for(int d = HistoryDealsTotal() - 1; d >= 0; d--)
+   {
+      ulong dt = HistoryDealGetTicket(d);
+      if(dt == 0) continue;
+      long et = HistoryDealGetInteger(dt, DEAL_ENTRY);
+      if(et == DEAL_ENTRY_OUT || et == DEAL_ENTRY_OUT_BY)
+         return HistoryDealGetInteger(dt, DEAL_REASON);
+   }
+   return -1;
+}
+
+void AccumulateWaveLossesOnce(const int r)
+{
+   for(int k = 0; k < g_rules[r].wave_pos_cnt; k++)
+   {
+      ulong wt = g_rules[r].wave_pos_tickets[k];
+      if(wt == 0 || WasTicketInRing(g_loss_counted_pos, wt)) continue;
+      double pnet = GetPositionRealizedNetMoney(wt);
+      if(pnet < 0.0)
+      {
+         MarkTicketInRing(g_loss_counted_pos, g_loss_counted_head, wt);
+         g_rules[r].cycle_loss_money += pnet;
+      }
+   }
 }
 
 bool IsTicketInCurrentWave(const int r, const ulong pos_id)
@@ -5589,10 +5651,11 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,
 
    // --- CASE 1: PENDING STOP ORDER TRIGGERED INTO LIVE POSITION (DEAL_ENTRY_IN) ---
    // ExpV2: Stop Order was placed with SL=0 & TP=0; now immediately compute & set LATEST dynamic SL & TP!
-   if(entry_type == DEAL_ENTRY_IN && deal_wave > 0)
+   if(entry_type == DEAL_ENTRY_IN && deal_wave > 0 && !WasTicketInRing(g_notified_open_pos, pos_id))
    {
       if(m_position.SelectByTicket(pos_id))
       {
+         MarkTicketInRing(g_notified_open_pos, g_notified_open_head, pos_id);
          ENUM_POSITION_TYPE ptype = m_position.PositionType();
          double pos_open = m_position.PriceOpen();
          double pos_sl   = m_position.StopLoss();
@@ -5738,21 +5801,27 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,
             RecordCycleOutcome(r, true, won_wave);
          }
 
-         string hdr_tag   = (reason == DEAL_REASON_TP) ? "TP HIT" : (is_locked_profit_sl ? "PROFIT SL" : "PROFIT EXIT");
-         string role_note = in_active_wave ? " | Stop Orders Cleared" : (is_runner ? " | Runner Profit" : " | Profit Closed");
-         string tp_msg    = StringFormat("[%s] %s (%s) #%I64u | Sig: %s | Profit: +%.2f %s | Close: %.5f%s%s",
-                                         hdr_tag, sym, TimeframeToShortStr(g_rules[r].timeframe), pos_id, pos_sig, net_money, cur, deal_price,
-                                         role_note, (runner_still_open ? " | Runner -> BE" : ""));
-         DispatchPushAndAlert(tp_msg, g_notif_tp);
+         if(!WasTicketInRing(g_notified_close_pos, pos_id))
+         {
+            MarkTicketInRing(g_notified_close_pos, g_notified_close_head, pos_id);
+            string hdr_tag   = (reason == DEAL_REASON_TP) ? "TP HIT" : (is_locked_profit_sl ? "PROFIT SL" : "PROFIT EXIT");
+            string role_note = in_active_wave ? " | Stop Orders Cleared" : (is_runner ? " | Runner Profit" : " | Profit Closed");
+            string tp_msg    = StringFormat("[%s] %s (%s) #%I64u | Sig: %s | Profit: +%.2f %s | Close: %.5f%s%s",
+                                            hdr_tag, sym, TimeframeToShortStr(g_rules[r].timeframe), pos_id, pos_sig, net_money, cur, deal_price,
+                                            role_note, (runner_still_open ? " | Runner -> BE" : ""));
+            DispatchPushAndAlert(tp_msg, g_notif_tp);
+         }
 
          if(runner_still_open) ProcessBEProtection();
          WriteMonthlyReportTxt(true);
          return;
       }
 
-      // 2C. CLOSED AT LOSS (SL) — accumulate across active martingale streak (handles IN/OUT race)
-      if(net_money < 0.0 && g_rules[r].cycle_active && (in_active_wave || (deal_wave >= 0 && deal_wave < g_rules[r].cycle_step)))
+      // 2C. CLOSED AT LOSS (SL) — accumulate once per losing ticket across active martingale streak
+      if(net_money < 0.0 && !WasTicketInRing(g_loss_counted_pos, pos_id) &&
+         g_rules[r].cycle_active && (in_active_wave || (deal_wave >= 0 && deal_wave < g_rules[r].cycle_step)))
       {
+         MarkTicketInRing(g_loss_counted_pos, g_loss_counted_head, pos_id);
          g_rules[r].cycle_loss_money += net_money;
          SyncRuleIdsAndSave();
       }
@@ -5825,6 +5894,7 @@ void SyncActiveCycles()
          }
          if(next_wave_num > g_rules[r].cycle_step)
          {
+            AccumulateWaveLossesOnce(r);
             g_rules[r].cycle_step          = next_wave_num;
             g_rules[r].consecutive_losses  = MathMax(g_rules[r].consecutive_losses, next_wave_num);
             g_rules[r].wave_pos_cnt        = 0;
@@ -5869,22 +5939,30 @@ void SyncActiveCycles()
          }
 
          // Check if wave closed at Pure BE (already at BE without high profit floor) -> Neutral exit!
-         bool any_pure_be = false;
+         bool any_pure_be  = false;
+         bool any_sl_close = false;
+         bool any_tp_close = false;
+         bool already_close_notified = false;
          for(int k = 0; k < g_rules[r].wave_pos_cnt; k++)
          {
             ulong wt = g_rules[r].wave_pos_tickets[k];
+            if(WasTicketInRing(g_notified_close_pos, wt)) already_close_notified = true;
+            long cr = GetPositionCloseReason(wt);
+            if(cr == DEAL_REASON_SL) any_sl_close = true;
+            if(cr == DEAL_REASON_TP) any_tp_close = true;
             for(int b = 0; b < ArraySize(g_be_list); b++)
                if(g_be_list[b].ticket == wt && g_be_list[b].be_applied && !g_be_list[b].locked_profit_floor)
                   { any_pure_be = true; break; }
-            if(any_pure_be) break;
          }
 
          double wave_net = 0.0;
          for(int k = 0; k < g_rules[r].wave_pos_cnt; k++)
             wave_net += GetPositionRealizedNetMoney(g_rules[r].wave_pos_tickets[k]);
 
-         if(any_pure_be && wave_net <= 0.0001)
+         if(any_pure_be && any_sl_close && !any_tp_close)
          {
+            for(int k = 0; k < g_rules[r].wave_pos_cnt; k++)
+               MarkTicketInRing(g_notified_close_pos, g_notified_close_head, g_rules[r].wave_pos_tickets[k]);
             CancelCyclePendingOrders(r);
             ResetRuleCycle(r);
             g_rules[r].last_cycle_won = false;
@@ -5896,6 +5974,7 @@ void SyncActiveCycles()
 
          if(wave_net < -0.0001)
          {
+            AccumulateWaveLossesOnce(r);
             int max_loss = MathMax(1, g_rules[r].max_loss);
             if(!g_rules[r].wave_loss_counted)
             {
@@ -5969,6 +6048,9 @@ void SyncActiveCycles()
             string won_sig = (g_rules[r].wave_signal_name != "") ? g_rules[r].wave_signal_name : "STOP-REV";
             bool keep_reentry = g_rules[r].enable_profit_reentry;
 
+            for(int k = 0; k < g_rules[r].wave_pos_cnt; k++)
+               MarkTicketInRing(g_notified_close_pos, g_notified_close_head, g_rules[r].wave_pos_tickets[k]);
+
             CancelCyclePendingOrders(r);
             RecordSignalCycleOutcome(r, won_sig, true);
             ResetRuleCycle(r);
@@ -5977,9 +6059,13 @@ void SyncActiveCycles()
             g_rules[r].consecutive_cycle_losses = 0;
             RecordCycleOutcome(r, true, won_wave);
 
-            string tp_msg = StringFormat("[TP HIT] %s (%s) Rule #%d (ID=%d) | Sig: %s | Profit: +%.2f %s | Stop Orders Cleared",
-                                         sym, TimeframeToShortStr(g_rules[r].timeframe), r + 1, g_rules[r].rule_id, won_sig, wave_net, AccountCurrencySafe());
-            DispatchPushAndAlert(tp_msg, g_notif_tp);
+            if(!already_close_notified)
+            {
+               string hdr_fb = any_tp_close ? "TP HIT" : (any_sl_close ? "PROFIT SL" : "PROFIT EXIT");
+               string tp_msg = StringFormat("[%s] %s (%s) Rule #%d (ID=%d) | Sig: %s | Profit: +%.2f %s | Stop Orders Cleared",
+                                            hdr_fb, sym, TimeframeToShortStr(g_rules[r].timeframe), r + 1, g_rules[r].rule_id, won_sig, wave_net, AccountCurrencySafe());
+               DispatchPushAndAlert(tp_msg, g_notif_tp);
+            }
             UpdateDashboardUI();
          }
          else
@@ -6168,11 +6254,12 @@ void SaveStateToFile()
    int h = FileOpen(GetStateFileName(), FILE_WRITE | FILE_BIN);
    if(h == INVALID_HANDLE) return;
 
-   FileWriteInteger(h, 12, INT_VALUE); // Schema Version 12 (ExpV2 + Smart Re-Entry v1 parity)
+   FileWriteInteger(h, 13, INT_VALUE); // Schema Version 13 (+ g_notif_dd toggle)
    FileWriteInteger(h, g_master_power_enabled ? 1 : 0, INT_VALUE);
    FileWriteInteger(h, g_notif_open ? 1 : 0, INT_VALUE);
    FileWriteInteger(h, g_notif_sl   ? 1 : 0, INT_VALUE);
    FileWriteInteger(h, g_notif_tp   ? 1 : 0, INT_VALUE);
+   FileWriteInteger(h, g_notif_dd   ? 1 : 0, INT_VALUE);
    FileWriteInteger(h, g_next_rule_id, INT_VALUE);
    FileWriteDouble(h,  g_last_profit_cycle_balance);
    FileWriteInteger(h, g_dd20_alert_sent ? 1 : 0, INT_VALUE);
@@ -6392,12 +6479,13 @@ void LoadStateFromFile()
    if(h == INVALID_HANDLE) return;
 
    int ver = FileReadInteger(h, INT_VALUE);
-   if(ver != 12) { FileClose(h); return; }
+   if(ver != 12 && ver != 13) { FileClose(h); return; }
 
    g_master_power_enabled      = (FileReadInteger(h, INT_VALUE) != 0);
    g_notif_open                = (FileReadInteger(h, INT_VALUE) != 0);
    g_notif_sl                  = (FileReadInteger(h, INT_VALUE) != 0);
    g_notif_tp                  = (FileReadInteger(h, INT_VALUE) != 0);
+   if(ver >= 13) g_notif_dd    = (FileReadInteger(h, INT_VALUE) != 0);
    g_next_rule_id              = MathMax(1, FileReadInteger(h, INT_VALUE));
    g_last_profit_cycle_balance = FileReadDouble(h);
    g_dd20_alert_sent           = (FileReadInteger(h, INT_VALUE) != 0);
@@ -6895,16 +6983,18 @@ void CreateDashboardUI()
    CreateRect("WIN_BG",  root_x, root_y, win_w, win_h, CLR_PANEL_BG, CLR_BORDER_HARD);
    CreateRect("WIN_TOP", root_x, root_y, win_w, 36,    CLR_CARD_BG,  CLR_BORDER_HARD);
    CreateLabel("WIN_TITLE", root_x + 14, root_y + 9, "STOP-REVERSE EXPV2 TRADER", CLR_GOLD_NEON, 10, true);
-   CreateLabel("WIN_TAG",   root_x + 244, root_y + 11, "[SMC+NEWS | DYN STOP | BST ALL | RT TRAIL]", CLR_CYAN_NEON, 8, true);
+   CreateLabel("WIN_TAG",   root_x + 214, root_y + 11, "[SMC+NEWS | DYN STOP | BST ALL]", CLR_CYAN_NEON, 8, true);
 
-   // Point 9: 3 Separate Push Notification Checkboxes right in top bar (Default ALL ON)
-   CreateLabel("LBL_NOTIF_TOP", root_x + 560, root_y + 11, "PUSH:", CLR_TEXT_MED, 8, true);
-   CreateButton("BTN_NOTIF_OPEN", root_x + 602, root_y + 8, 92, 20, g_notif_open ? "[x] OPEN" : "[ ] OPEN",
+   // 4 Separate Push Notification Checkboxes right in top bar (Default ALL ON)
+   CreateLabel("LBL_NOTIF_TOP", root_x + 498, root_y + 11, "PUSH:", CLR_TEXT_MED, 8, true);
+   CreateButton("BTN_NOTIF_OPEN", root_x + 538, root_y + 8, 80, 20, g_notif_open ? "[x] OPEN" : "[ ] OPEN",
                 g_notif_open ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG, g_notif_open ? CLR_CYAN_NEON : CLR_TEXT_MED, g_notif_open ? CLR_CYAN_NEON : CLR_BORDER_HARD);
-   CreateButton("BTN_NOTIF_SL",   root_x + 698, root_y + 8, 122, 20, g_notif_sl ? "[x] SL (MAX)" : "[ ] SL (MAX)",
+   CreateButton("BTN_NOTIF_SL",   root_x + 622, root_y + 8, 104, 20, g_notif_sl ? "[x] SL (MAX)" : "[ ] SL (MAX)",
                 g_notif_sl ? CLR_POWER_OFF_BG : CLR_PANEL_BG, g_notif_sl ? CLR_BEAR_NEON : CLR_TEXT_MED, g_notif_sl ? CLR_BEAR_NEON : CLR_BORDER_HARD);
-   CreateButton("BTN_NOTIF_TP",   root_x + 824, root_y + 8, 122, 20, g_notif_tp ? "[x] TP (MONEY)" : "[ ] TP (MONEY)",
+   CreateButton("BTN_NOTIF_TP",   root_x + 730, root_y + 8, 120, 20, g_notif_tp ? "[x] TP (MONEY)" : "[ ] TP (MONEY)",
                 g_notif_tp ? CLR_POWER_ON_BG : CLR_PANEL_BG, g_notif_tp ? CLR_BULL_NEON : CLR_TEXT_MED, g_notif_tp ? CLR_BULL_NEON : CLR_BORDER_HARD);
+   CreateButton("BTN_NOTIF_DD",   root_x + 854, root_y + 8, 98, 20, g_notif_dd ? "[x] DD 20%" : "[ ] DD 20%",
+                g_notif_dd ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG, g_notif_dd ? CLR_GOLD_NEON : CLR_TEXT_MED, g_notif_dd ? CLR_GOLD_NEON : CLR_BORDER_HARD);
 
    CreateButton("BTN_TOGGLE_MASTER", root_x + win_w - 116, root_y + 6, 102, 24,
                 g_master_power_enabled ? "ALL ACTIVE" : "ALL PAUSED",
@@ -7375,14 +7465,14 @@ void UpdatePreviewTerminalBox()
    CreateLabel("SIM_L_G2", prev_x + 12, y, StringFormat("Tick Flow: %s | W:%ds Imb>=%.2f Vol>=%.2fx Spd>=%.2fx Bst>=%d",
                (g_form_tick_on ? "ON" : "OFF"), g_form_tick_win, g_form_tick_imb, g_form_tick_vol, g_form_tick_spd, g_form_tick_burst), CLR_GOLD_NEON, 8, false);
    y += lh;
-   CreateLabel("SIM_L_G3", prev_x + 12, y, StringFormat("TrailTP: %s | RT-BurstTP: %s | CycLim: %dx | Push O:%s SL:%s TP:%s",
+   CreateLabel("SIM_L_G3", prev_x + 12, y, StringFormat("TrailTP: %s | RT-BurstTP: %s | CycLim: %dx | Push O:%s SL:%s TP:%s DD:%s",
                (g_form_trail_tp ? "ON" : "OFF"), (g_form_rt_trail_tp ? "ON" : "OFF"), g_form_cyc_loss_lim,
-               (g_notif_open ? "Y" : "N"), (g_notif_sl ? "Y" : "N"), (g_notif_tp ? "Y" : "N")), CLR_BULL_NEON, 8, false);
+               (g_notif_open ? "Y" : "N"), (g_notif_sl ? "Y" : "N"), (g_notif_tp ? "Y" : "N"), (g_notif_dd ? "Y" : "N")), CLR_BULL_NEON, 8, false);
    y += lh;
    double cur_eq = AccountInfoDouble(ACCOUNT_EQUITY);
    double dd_ref = (g_last_profit_cycle_balance > 0.0) ? MathMax(0.0, ((g_last_profit_cycle_balance - cur_eq) / g_last_profit_cycle_balance) * 100.0) : 0.0;
-   CreateLabel("SIM_L_G4", prev_x + 12, y, StringFormat("DD vs LastWin: %.2f%% (Alert >=20%%) | Cycles: %d (W:%d L:%d BE:%d)",
-               dd_ref, g_monthly.total_cycles, g_monthly.win_cycles, g_monthly.loss_cycles, g_monthly.be_cycles),
+   CreateLabel("SIM_L_G4", prev_x + 12, y, StringFormat("DD vs LastWin: %.2f%% (Alert >=20%%:%s) | Cycles: %d (W:%d L:%d BE:%d)",
+               dd_ref, (g_notif_dd ? "ON" : "OFF"), g_monthly.total_cycles, g_monthly.win_cycles, g_monthly.loss_cycles, g_monthly.be_cycles),
                (dd_ref >= 15.0 ? CLR_BEAR_NEON : CLR_TEXT_MED), 8, false);
    y += lh;
    CreateLabel("SIM_L_G5", prev_x + 12, y, StringFormat("Rev: EXACT SL + DYN SL/TP + FAILSAFE | Quiet:%s/%s",
@@ -7513,9 +7603,10 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
       CreateDashboardUI();
       return;
    }
-   if(btn == "BTN_NOTIF_OPEN") { g_notif_open = !g_notif_open; SaveStateToFile(); CreateDashboardUI(); return; }
-   if(btn == "BTN_NOTIF_SL")   { g_notif_sl   = !g_notif_sl;   SyncRuleIdsAndSave(); CreateDashboardUI(); return; }
-   if(btn == "BTN_NOTIF_TP")   { g_notif_tp   = !g_notif_tp;   SyncRuleIdsAndSave(); CreateDashboardUI(); return; }
+   if(btn == "BTN_NOTIF_OPEN") { CaptureFormInputs(); g_notif_open = !g_notif_open; SyncRuleIdsAndSave(); CreateDashboardUI(); return; }
+   if(btn == "BTN_NOTIF_SL")   { CaptureFormInputs(); g_notif_sl   = !g_notif_sl;   SyncRuleIdsAndSave(); CreateDashboardUI(); return; }
+   if(btn == "BTN_NOTIF_TP")   { CaptureFormInputs(); g_notif_tp   = !g_notif_tp;   SyncRuleIdsAndSave(); CreateDashboardUI(); return; }
+   if(btn == "BTN_NOTIF_DD")   { CaptureFormInputs(); g_notif_dd   = !g_notif_dd;   SyncRuleIdsAndSave(); CreateDashboardUI(); return; }
 
    // Capture current text fields before any toggle rebuilds UI
    CaptureFormInputs();
@@ -7881,6 +7972,7 @@ void ExecuteInitialEntry(const int r, const bool is_buy, const string sig_name,
 
    ulong pos_tkt = ResolvePositionTicket(ord_tkt, deal_tkt, sym);
    ulong final_tkt = (pos_tkt > 0) ? pos_tkt : ord_tkt;
+   MarkTicketInRing(g_notified_open_pos, g_notified_open_head, final_tkt);
    double actual_open = entry_p;
    if(m_position.SelectByTicket(final_tkt)) actual_open = m_position.PriceOpen();
    double tp1_dist = (norm_tp > 0.0) ? MathAbs(norm_tp - actual_open) : MathAbs(actual_open - norm_sl);
@@ -8111,6 +8203,9 @@ int OnInit()
    ArrayResize(g_smc_cache, 0);
    ArrayResize(g_news_cache, 0);
    ArrayInitialize(g_processed_deals, 0);
+   ArrayInitialize(g_notified_open_pos, 0);
+   ArrayInitialize(g_notified_close_pos, 0);
+   ArrayInitialize(g_loss_counted_pos, 0);
    m_trade.SetExpertMagicNumber(InpMagicNumber);
    m_trade.SetDeviationInPoints(InpSlippage);
 
@@ -8120,6 +8215,7 @@ int OnInit()
    g_notif_open = InpNotifOpen;
    g_notif_sl   = InpNotifSL;
    g_notif_tp   = InpNotifTP;
+   g_notif_dd   = InpNotifDD;
    ZeroMemory(g_monthly);
    ResetFormDefaults();
    LoadStateFromFile();
