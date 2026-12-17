@@ -385,7 +385,7 @@ input ulong                 InpMagicNumber      = 883403;            // Magic Nu
 
 input group "=== 2. SIGNALS: SMC+POI & HIGH-IMPACT NEWS ==="
 input ENUM_SIGNAL_MODE      InpDefaultSigMode   = SIGNAL_MODE_COMBO; // Default Signal Mode (ANY=OHLC / COMBO=+HA)
-input bool                  InpIndependentSignals = false;           // Independent Signal Execution (Each Signal Opens Own Cycle)
+input bool                  InpIndependentSignals = true;            // Independent Signal Execution (Each Signal Opens Own Cycle)
 input bool                  InpAnySigSMC        = true;              // [ANY] Enable SMC+POI (Retrace POI + BOS/CHoCH)
 input bool                  InpAnySigNews       = true;              // [ANY] Enable NEWS High Impact (MQL5 Calendar)
 input bool                  InpComboSigSMC      = true;              // [COMBO] Enable SMC+POI + HA (SMC+HA)
@@ -490,6 +490,11 @@ input bool                  InpNotifSL          = true;              // Default 
 input bool                  InpNotifTP          = true;              // Default Push Notif: TP (with Profit Money)
 input bool                  InpNotifDD          = true;              // Default Push Notif: Drawdown >= 20% Alert
 input bool                  InpEnableSoundAlerts= true;              // Enable Terminal Alert Popup
+
+input group "=== 9. EXPERIMENTAL: DISABLE TRAIL BE / SL / TP ==="
+input bool                  InpExpDisableAllTrailBE = false;         // Experimental: Disable ALL Trail BE (Runner BE, B2/B3 BE, BE Guard)
+input bool                  InpExpDisableAllTrailSL = false;         // Experimental: Disable ALL Trail SL (Stepped Lock & Guaranteed Floor)
+input bool                  InpExpDisableAllTrailTP = false;         // Experimental: Disable ALL Trail TP (B2 RelVol, B3 RT, Decay TP)
 
 // UI Colors (Dark Neon Palette matching Multirule)
 #define CLR_CANVAS_BG       C'0,0,0'
@@ -4473,21 +4478,23 @@ bool ApplyTrailTPExtension(const int be_idx, const ulong tkt, const string sym, 
    bool tp_valid = (ptype == POSITION_TYPE_BUY) ? (new_tp > cur_tp + pt) : (new_tp < cur_tp - pt);
    if(!tp_valid) return false;
 
-   double be_sl  = (ptype == POSITION_TYPE_BUY) ? NormalizeDouble(open_p + be_offset, digits)
-                                                : NormalizeDouble(open_p - be_offset, digits);
    double new_sl = cur_sl;
-
-   if(ptype == POSITION_TYPE_BUY)
+   if(!InpExpDisableAllTrailBE)
    {
-      if((bid - be_sl) >= min_safe_dist && (new_sl <= 0.0 || be_sl > new_sl + eps))
-         new_sl = be_sl;
-      if(new_sl <= open_p + eps) return false; // Refuse TP extension if SL cannot even move >= BE!
-   }
-   else
-   {
-      if((be_sl - ask) >= min_safe_dist && (new_sl <= 0.0 || be_sl < new_sl - eps))
-         new_sl = be_sl;
-      if(new_sl <= 0.0 || new_sl >= open_p - eps) return false;
+      double be_sl = (ptype == POSITION_TYPE_BUY) ? NormalizeDouble(open_p + be_offset, digits)
+                                                  : NormalizeDouble(open_p - be_offset, digits);
+      if(ptype == POSITION_TYPE_BUY)
+      {
+         if((bid - be_sl) >= min_safe_dist && (new_sl <= 0.0 || be_sl > new_sl + eps))
+            new_sl = be_sl;
+         if(new_sl <= open_p + eps) return false; // Refuse TP extension if SL cannot even move >= BE!
+      }
+      else
+      {
+         if((be_sl - ask) >= min_safe_dist && (new_sl <= 0.0 || be_sl < new_sl - eps))
+            new_sl = be_sl;
+         if(new_sl <= 0.0 || new_sl >= open_p - eps) return false;
+      }
    }
 
    if(!m_trade.PositionModify(tkt, new_sl, new_tp)) return false;
@@ -4496,26 +4503,30 @@ bool ApplyTrailTPExtension(const int be_idx, const ulong tkt, const string sym, 
    cur_sl = new_sl;
    g_be_list[be_idx].prev_tp_level = out_old_tp;
    g_be_list[be_idx].trail_cycle++;
-   g_be_list[be_idx].be_applied    = true;
-   if(g_be_list[be_idx].be_bar_time == 0) g_be_list[be_idx].be_bar_time = iTime(sym, t_tf, 0);
 
-   if(!g_be_list[be_idx].is_runner && !g_be_list[be_idx].cleared_stop_on_tr)
+   if(!InpExpDisableAllTrailBE)
    {
-      int r_idx = (g_be_list[be_idx].rule_id > 0) ? FindRuleIndexById(g_be_list[be_idx].rule_id)
-                                                  : g_be_list[be_idx].rule_idx;
-      if(r_idx >= 0 && r_idx < ArraySize(g_rules))
+      g_be_list[be_idx].be_applied = true;
+      if(g_be_list[be_idx].be_bar_time == 0) g_be_list[be_idx].be_bar_time = iTime(sym, t_tf, 0);
+
+      if(!g_be_list[be_idx].is_runner && !g_be_list[be_idx].cleared_stop_on_tr)
       {
-         CancelCyclePendingOrders(r_idx);
-         g_rules[r_idx].wave_stop_placed = true;
-         for(int k = 0; k < g_rules[r_idx].wave_pos_cnt; k++)
+         int r_idx = (g_be_list[be_idx].rule_id > 0) ? FindRuleIndexById(g_be_list[be_idx].rule_id)
+                                                     : g_be_list[be_idx].rule_idx;
+         if(r_idx >= 0 && r_idx < ArraySize(g_rules))
          {
-            ulong r_tk = g_rules[r_idx].wave_pos_tickets[k];
-            if(r_tk != tkt && g_rules[r_idx].wave_pos_is_runner[k] && PositionSelectByTicket(r_tk))
-               MarkRunnerForImmediateBE(r_tk);
+            CancelCyclePendingOrders(r_idx);
+            g_rules[r_idx].wave_stop_placed = true;
+            for(int k = 0; k < g_rules[r_idx].wave_pos_cnt; k++)
+            {
+               ulong r_tk = g_rules[r_idx].wave_pos_tickets[k];
+               if(r_tk != tkt && g_rules[r_idx].wave_pos_is_runner[k] && PositionSelectByTicket(r_tk))
+                  MarkRunnerForImmediateBE(r_tk);
+            }
+            m_position.SelectByTicket(tkt);
+            g_be_list[be_idx].cleared_stop_on_tr = true;
+            SyncRuleIdsAndSave();
          }
-         m_position.SelectByTicket(tkt);
-         g_be_list[be_idx].cleared_stop_on_tr = true;
-         SyncRuleIdsAndSave();
       }
    }
    return true;
@@ -4582,7 +4593,7 @@ void ProcessBEProtection()
       if(in_cooldown) continue;
 
       // STEP A (Point 2): Runner MUST move SL to BE ± Spread once Primary hits TP
-      if(g_be_list[i].need_be_after_tp1 && !g_be_list[i].be_applied)
+      if(!InpExpDisableAllTrailBE && g_be_list[i].need_be_after_tp1 && !g_be_list[i].be_applied)
       {
          double be_sl = (ptype == POSITION_TYPE_BUY) ? NormalizeDouble(open_p + be_offset, digits)
                                                      : NormalizeDouble(open_p - be_offset, digits);
@@ -4605,7 +4616,7 @@ void ProcessBEProtection()
 
       // STEP B (Point 3 + Stepped Runner Lock):
       // Configurable Stage 1 (default 1.5x TP1 -> +0.5x TP1) & Stage 2 (default 2.5x TP1 -> 1.0x TP1)
-      if(g_be_list[i].is_runner && (g_be_list[i].is_no_tp || cur_tp <= 0.0) &&
+      if(!InpExpDisableAllTrailSL && g_be_list[i].is_runner && (g_be_list[i].is_no_tp || cur_tp <= 0.0) &&
          g_be_list[i].tp1_dist > 0.0 && g_be_list[i].tp1_ref_price > 0.0)
       {
          double gain_now = (ptype == POSITION_TYPE_BUY) ? (bid - open_p) : (open_p - ask);
@@ -4662,7 +4673,7 @@ void ProcessBEProtection()
       // STEP B2 (Exp Feature 4 & 5): Multirule Trailing TP (TP Extension Only, NO Trail SL!)
       // - If Primary (2/3 or W0) triggers Trail TP: MUST move SL to BE (± Spread) AND move opposite Pending Stop to BE!
       // - If Runner (1/3) triggers Trail TP (when TP > 0): extends TP ONLY, does NOT alter BE rules!
-      if(g_be_list[i].enable_trail_tp && cur_tp > 0.0)
+      if(!InpExpDisableAllTrailTP && g_be_list[i].enable_trail_tp && cur_tp > 0.0)
       {
          ENUM_TIMEFRAMES t_tf = g_be_list[i].timeframe; // Strictly Rule TF
          double curr_tr_ext = GetTrueRange(sym, t_tf, 0);
@@ -4719,7 +4730,7 @@ void ProcessBEProtection()
       // STEP B3 (ExpV2 Additive): Dynamic Realtime Tick-Burst Trailing TP
       // Disamakan dengan ambang progres Trail TP V1 (default >= 80% jarak TP1 via TrailExtRemPct = 20%)
       // serta opsi wajib menunggu STEP B2 (RelVol) terpicu lebih dulu agar TP1 tidak terpotong prematur!
-      if(g_be_list[i].enable_rt_trail_tp && cur_tp > 0.0)
+      if(!InpExpDisableAllTrailTP && g_be_list[i].enable_rt_trail_tp && cur_tp > 0.0)
       {
          double live_p = (ptype == POSITION_TYPE_BUY) ? bid : ask;
          double base_tp_d_rt = (g_be_list[i].initial_tp_dist > 0.0) ? g_be_list[i].initial_tp_dist : MathAbs(cur_tp - open_p);
@@ -4784,7 +4795,7 @@ void ProcessBEProtection()
       }
 
       // STEP C (Point 7): Multirule 3-Pillar BE Safeguards (active whenever position is already at BE)
-      if(!g_be_list[i].enable_be_guard || !g_be_list[i].be_applied) continue;
+      if(InpExpDisableAllTrailBE || !g_be_list[i].enable_be_guard || !g_be_list[i].be_applied) continue;
 
       ENUM_TIMEFRAMES tf = g_be_list[i].timeframe; // Strictly Rule TF
       double curr_tr = GetTrueRange(sym, tf, 0);
@@ -4793,7 +4804,7 @@ void ProcessBEProtection()
       // --- PILLAR 1: GUARANTEED FLOOR (Works WITH or WITHOUT TP!) ---
       // For No-TP runner: preserves 2.5x rule first; once tp1_be_locked, protects TP1 floor & stepped +1x TP1 milestones
       // For TP > 0 positions at BE: if price penetrates TP1_ref + buffer (e.g. 2xRR runner), locks sub-floor / 100% TP1 floor
-      if(g_be_list[i].tp1_dist > 0.0)
+      if(!InpExpDisableAllTrailSL && g_be_list[i].tp1_dist > 0.0)
       {
          double target_floor = 0.0;
          if(g_be_list[i].is_runner && (g_be_list[i].is_no_tp || cur_tp <= 0.0))
@@ -4835,7 +4846,7 @@ void ProcessBEProtection()
             }
          }
 
-         if(g_be_list[i].tp1_dist > 0.0)
+         if(!InpExpDisableAllTrailSL && g_be_list[i].tp1_dist > 0.0)
          {
             double pk_gain = (ptype == POSITION_TYPE_BUY) ? (g_be_list[i].peak_price - open_p) : (open_p - g_be_list[i].peak_price);
             if(pk_gain >= g_be_list[i].tp1_dist || g_be_list[i].trail_cycle >= 1)
@@ -4879,7 +4890,7 @@ void ProcessBEProtection()
 
       // --- PILLAR 2: DECAYING TARGET (Applies only when TP > 0; skipped gracefully on No TP) ---
       int decay_bars = g_be_list[i].be_decay_bars;
-      if(cur_tp > 0.0 && decay_bars > 0)
+      if(!InpExpDisableAllTrailTP && cur_tp > 0.0 && decay_bars > 0)
       {
          if(g_be_list[i].be_bar_time == 0) g_be_list[i].be_bar_time = cur_bar_0;
          int bars_elapsed = iBarShift(sym, tf, g_be_list[i].be_bar_time, false);

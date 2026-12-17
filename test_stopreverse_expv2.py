@@ -279,8 +279,10 @@ decl_g = set(re.findall(r"^[A-Za-z0-9_]+\s+(g_[A-Za-z0-9_]+)", clean, re.M))
 used_g = set(re.findall(r"\b(g_[A-Za-z0-9_]+)\b", clean))
 check(len(used_g - decl_g) == 0, f"Undeclared g_*: {used_g - decl_g}")
 
-# 15. Built-in Profit-Peak Floor & Intrabar Peak-Drawback Kill-Switch
+# 15. Built-in Profit-Peak Floor & Intrabar Peak-Drawback Kill-Switch + Experimental Disable Trail BE/SL/TP
 check("peak_price" in clean, "Missing peak_price in SBETracking")
-check("InpExp" not in clean, "Unexpected InpExp* experimental inputs still present")
+check("InpExpDisableAllTrailBE" in clean, "Missing InpExpDisableAllTrailBE input")
+check("InpExpDisableAllTrailSL" in clean, "Missing InpExpDisableAllTrailSL input")
+check("InpExpDisableAllTrailTP" in clean, "Missing InpExpDisableAllTrailTP input")
 
 print(f"ALL EXPV2 CHECKS PASSED ({len(lines)} lines, {len(save_ops)} persistence ops, {len(decl_inp)} inputs verified in StopReverse_ExpV2.mq5)")

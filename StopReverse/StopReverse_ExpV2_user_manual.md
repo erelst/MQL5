@@ -220,3 +220,13 @@ Pillar 1 dan Pillar 3 pada BE Guard (`STEP C`) dilengkapi 2 pengaman profit bawa
    - Setelah profit mencapai `>= TP1` (atau `trail_cycle >= 1`), SL dikunci minimal di **60% dari puncak profit (`peak_gain`)** yang sudah tercapai.
 2. **Intrabar Peak-Drawback Kill-Switch (Pillar 3)**:
    - Jika profit pernah mencapai `>= 0.8x TP1` lalu berbalik turun sebesar **45% dari puncak (`cur_gain <= 55% peak_gain`)** saat masih di atas `BE ± spread`, posisi langsung ditutup (`[INTRABAR KILL]`) tanpa menunggu candle Bar 0 tutup.
+
+---
+
+## 14. Experimental: Disable Trail BE / SL / TP & Independent Signals
+
+- **`InpIndependentSignals`** (di kategori `=== 2. SIGNALS ===`): default **`true`**, sehingga setiap jenis sinyal yang aktif membuka siklusnya sendiri secara independen.
+- Kategori **`=== 9. EXPERIMENTAL: DISABLE TRAIL BE / SL / TP ===`** menyediakan 3 toggle terpisah (semua default `false`):
+  1. **`InpExpDisableAllTrailBE`**: Mematikan seluruh mekanisme Trail BE (Runner BE, pergeseran SL ke BE saat Trail TP B2/B3, dan 3-Pillar BE Guard).
+  2. **`InpExpDisableAllTrailSL`**: Mematikan seluruh mekanisme Trail SL (Stepped Runner Lock `1.5x/2.5x TP1` dan Pillar 1 Guaranteed/Peak Floor).
+  3. **`InpExpDisableAllTrailTP`**: Mematikan seluruh mekanisme Trail TP (RelVol Trail TP `STEP B2`, Realtime Tick-Burst Trail TP `STEP B3`, dan Pillar 2 Decaying Target TP).

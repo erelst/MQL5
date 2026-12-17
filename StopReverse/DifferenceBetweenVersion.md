@@ -88,3 +88,4 @@ Dokumen ini disusun bergaya panduan pengguna (*user manual*) untuk menjelaskan s
 - **Di V1:** Hanya ada 1 input `InpLotValue` sehingga mengganti `InpLotMode` dari Money ke `%` di tab Inputs tanpa mengubah angkanya berisiko mengubah `$50` menjadi `50%`.
 - **Di ExpV2:** Dipisahkan menjadi 3 kolom (`InpRiskMoney`, `InpRiskPct`, `InpFixedLot`) dan seluruh log EA diperkaya dengan keterangan mata uang, persentase, pengali Martingale, dan Lot.
 | **BE Guard (Pillar 1 & 3)** | Standar (prev_tp floor & Bar-1 close kill) | **Built-in**: Pillar 1 **Profit-Peak Floor** (kunci 60% peak gain) + Pillar 3 **Intrabar 45% Peak-Drawback Kill-Switch** (`[INTRABAR KILL]`) |
+| **Experimental: Disable Trail BE/SL/TP** | Tidak ada | **3 Opsi Terpisah**: `InpExpDisableAllTrailBE`, `InpExpDisableAllTrailSL`, `InpExpDisableAllTrailTP` (default `false`); `InpIndependentSignals` default `true` |
