@@ -631,6 +631,18 @@ void StepSMCStructureBar(const MqlRates &rates[], const int i, const int atr_p, 
 // Bangun / perbarui cache struktur SMC secara inkremental O(1) per candle baru:
 // - Seed historis dijalankan 1x di awal
 // - Setiap candle baru cukup maju 1 langkah tanpa replay ribuan bar dari nol
+void BootstrapExternalPOIsIfEmpty(const MqlRates &rates[], const int replay_end, SSMCStructureCache &st)
+{
+   if(st.zone_cnt > 0 || st.trend == 0 || st.atr_val <= 0.0 || replay_end < 3 || st.sym == "") return;
+   int leg_start = 0;
+   for(int b = 0; b <= replay_end; b++)
+      if(rates[b].time == st.leg_start_time) { leg_start = b; break; }
+   int from = MathMax(2, MathMin(leg_start, replay_end - 2));
+   bool bull = (st.trend == 1);
+   MapSMCLegPOIs(rates, from, replay_end, bull, st.atr_val, st.sym, st.zones, st.zone_cnt);
+   MapSMCLegPOIs(rates, from, replay_end, !bull, st.atr_val, st.sym, st.zones, st.zone_cnt);
+}
+
 int GetOrBuildSMCBaseCache(const string sym, const ENUM_TIMEFRAMES tf, const int shift)
 {
    datetime bar0_t = (datetime)SeriesInfoInteger(sym, tf, SERIES_LASTBAR_DATE);
@@ -719,6 +731,7 @@ int GetOrBuildSMCBaseCache(const string sym, const ENUM_TIMEFRAMES tf, const int
                for(int i = last_idx + 1; i <= replay_end; i++)
                   StepSMCStructureBar(inc_rates, i, atr_p, idm_mult, req_pivot, no_inside, g_smc_cache[cache_idx]);
 
+               BootstrapExternalPOIsIfEmpty(inc_rates, replay_end, g_smc_cache[cache_idx]);
                CompactSMCPoiZones(g_smc_cache[cache_idx].zones, g_smc_cache[cache_idx].zone_cnt);
                CompactSMCPoiZones(g_smc_cache[cache_idx].int_zones, g_smc_cache[cache_idx].int_zone_cnt);
                g_smc_cache[cache_idx].last_closed_bar_time = inc_rates[replay_end].time;
@@ -858,6 +871,7 @@ int GetOrBuildSMCBaseCache(const string sym, const ENUM_TIMEFRAMES tf, const int
    for(int i = seed_idx + 1; i <= replay_end; i++)
       StepSMCStructureBar(rates, i, atr_p, idm_mult, req_pivot, no_inside, g_smc_cache[cache_idx]);
 
+   BootstrapExternalPOIsIfEmpty(rates, replay_end, g_smc_cache[cache_idx]);
    CompactSMCPoiZones(g_smc_cache[cache_idx].zones, g_smc_cache[cache_idx].zone_cnt);
    CompactSMCPoiZones(g_smc_cache[cache_idx].int_zones, g_smc_cache[cache_idx].int_zone_cnt);
    g_smc_cache[cache_idx].valid                = true;

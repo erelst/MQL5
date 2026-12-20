@@ -1,5 +1,5 @@
 //+------------------------------------------------------------------+
-//| HybridSMC_PrdZones.mqh — PRD-baku ICT/SMC zone mapping + gates    |
+//| HybridSMC_PrdZones.mqh — PRD-baku ICT/SMC zone mapping + gates v2.01 |
 //+------------------------------------------------------------------+
 #ifndef HYBRID_SMC_PRD_ZONES_MQH
 #define HYBRID_SMC_PRD_ZONES_MQH
@@ -437,7 +437,6 @@ void SMC_MitigateZonesOnBar(const double o, const double c, SSMCPoiZone &zones[]
          if(zones[z].is_bull && c < zones[z].bottom) zones[z].is_mitigated = true;
          if(!zones[z].is_bull && c > zones[z].top) zones[z].is_mitigated = true;
       }
-      if(!zones[z].prd_valid) zones[z].is_mitigated = true;
    }
 }
 
