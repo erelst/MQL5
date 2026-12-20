@@ -1,5 +1,7 @@
 # Product Requirements Document (PRD) — V2
 
+> **Dokumen ini untuk:** tim dev dan power user yang perlu aturan bisnis lengkap. **Panduan trader:** gunakan [`HybridICTSMC_user_manual.md`](HybridICTSMC_user_manual.md).
+
 ## Expert Advisor (EA) MQL5: Otomasi Grid Trading & Dynamic Hedging Berbasis ICT/SMC (Timeframe M1 & M5)
 
 \---

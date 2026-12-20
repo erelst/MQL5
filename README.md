@@ -1,6 +1,20 @@
 # MQL5 Cyberpunk Neon Expert Advisors & Trade Manager
 
-Kumpulan Expert Advisor (EA) MQL5 kustom dengan desain antarmuka cyberpunk neon hitam pekat, deteksi pola breakout tingkat tick secara real-time, manajemen multi-symbol/multi-rule, Auto Trail SL/TP, Entry Multiplier, Entry Delay, dan persistensi state biner yang tangguh.
+Koleksi EA dan indikator MQL5 untuk trader yang ingin **aturan jelas di chart**, eksekusi reversal atau SMC, trailing otomatis, dan state yang **tetap ada setelah restart** terminal. UI bernuansa cyberpunk neon adalah lapisan di atas mesin yang sama: multi-rule, filter tick realtime, EWMA trail, dan file biner per akun.
+
+**Mulai dari sini (panduan pengguna):**
+
+| Produk | User manual |
+|--------|-------------|
+| MultiRule Auto Trader | [`multirule_user_manual.md`](multirule_user_manual.md) |
+| Trade Manager & Radar | [`TradeManagerReversalRadar/README.md`](TradeManagerReversalRadar/README.md) |
+| Stop-Reverse Base | [`StopReverse/StopReverse_base_user_manual.md`](StopReverse/StopReverse_base_user_manual.md) |
+| Stop-Reverse v1 | [`StopReverse/StopReverse_v1_user_manual.md`](StopReverse/StopReverse_v1_user_manual.md) |
+| Stop-Reverse ExpV2 | [`StopReverse/StopReverse_ExpV2_user_manual.md`](StopReverse/StopReverse_ExpV2_user_manual.md) |
+| Hybrid ICT/SMC Grid-Hedge | [`Hybrid ICT_SMC/HybridICTSMC_user_manual.md`](Hybrid%20ICT_SMC/HybridICTSMC_user_manual.md) |
+| SMC + POI Indicator | [`SMC_POI_Indicator/README.md`](SMC_POI_Indicator/README.md) |
+
+Spesifikasi teknis: `RANCANGAN_*.md`, `PRD`, dan `DifferenceBetweenVersion.md`.
 
 ---
 
@@ -53,6 +67,13 @@ Dashboard manajemen posisi terbuka dan pemantau multi-symbol real-time.
 
 ---
 
+## 5. Hybrid ICT/SMC Grid-Hedge (`Hybrid ICT_SMC/`)
+
+- **`HybridICTSMC_GridHedge.mq5`**: Grid + hedge dinamis dengan entry zona **SMC PRD baku** (`HybridSMC_PrdZones.mqh`), basket TP, trailing profit ekuitas, dan **dasbor statistik persisten** (trade/basket winrate, grid, gain, drawdown) per akun.
+- **`HybridICTSMC_user_manual.md`**: Panduan pengguna utama.
+
+---
+
 ## Struktur Repository
 
 ```
@@ -81,6 +102,13 @@ StopReverse/
 SMC_POI_Indicator/
    SMC_POI_Indicator.mq5
    README.md
+Hybrid ICT_SMC/
+   HybridICTSMC_GridHedge.mq5
+   HybridICTSMC_user_manual.md
+   README_HybridICTSMC.md
+   PRD Rancangan Expert Advisor MQL5 Grid Hedging (V2).md
+Include/
+   HybridSMC_PrdZones.mqh
 ```
 
 Satu file `.mq5` hanya ada di folder proyeknya masing-masing.

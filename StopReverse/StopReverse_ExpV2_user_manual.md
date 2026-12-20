@@ -1,5 +1,23 @@
 # User Manual — Stop-Reverse ExpV2 (`StopReverse_ExpV2.mq5`)
 
+**Stop-Reverse ExpV2** menggabungkan stop-reverse multi-rule, **Dual-Layer SMC+POI** (gate zona baku lewat modul `HybridSMC_PrdZones.mqh`), kalender berita High Impact, orderflow BST, dan trailing TP realtime. Beberapa rule di simbol yang sama bisa jalan paralel tanpa saling memblokir, asalkan parameternya tidak identik.
+
+Panduan ini fokus pada cara **menggunakan** ExpV2 di MT5. Spesifikasi teknis panjang ada di bawah; untuk perbandingan versi lihat [`DifferenceBetweenVersion.md`](DifferenceBetweenVersion.md).
+
+---
+
+## Untuk siapa ExpV2?
+
+- Trader hedging yang ingin **SMC/POI + News** sebagai strategi utama (bukan sekadar filter RSI).
+- Yang menjalankan **beberapa rule XAUUSD** (TF/risk berbeda) dalam satu EA.
+- Yang mau laporan bulanan dan state siklus Martingale yang survive restart terminal.
+
+Martingale dan hedge salah set tetap berisiko. Uji demo dan baca `MAX LOSS` sebelum live.
+
+---
+
+## Spesifikasi cepat
+
 > **Versi:** 2.00 (`ExpV2`)  
 > **File EA:** `StopReverse/StopReverse_ExpV2.mq5`  
 > **Magic Number Default:** `883403` *(Terisolasi penuh dari `StopReverse_base.mq5` dan `StopReverse_v1.mq5`)*  
@@ -230,3 +248,22 @@ Pillar 1 dan Pillar 3 pada BE Guard (`STEP C`) dilengkapi 2 pengaman profit bawa
   1. **`InpExpDisableAllTrailBE`**: Mematikan seluruh mekanisme Trail BE (Runner BE, pergeseran SL ke BE saat Trail TP B2/B3, dan 3-Pillar BE Guard).
   2. **`InpExpDisableAllTrailSL`**: Mematikan seluruh mekanisme Trail SL (Stepped Runner Lock `1.5x/2.5x TP1` dan Pillar 1 Guaranteed/Peak Floor).
   3. **`InpExpDisableAllTrailTP`**: Mematikan seluruh mekanisme Trail TP (RelVol Trail TP `STEP B2`, Realtime Tick-Burst Trail TP `STEP B3`, dan Pillar 2 Decaying Target TP).
+
+---
+
+## 15. FAQ singkat
+
+**Mengapa rule kedua di XAUUSD tidak trade padahal rule pertama idle?**  
+Periksa apakah parameter rule 100% identik (`[DUPLICATE RULE]` ditolak). Jika berbeda, rule kedua harusnya bebas. Posisi manual tidak menghalangi.
+
+**Zona POI ada di indikator tapi ExpV2 tidak entry?**  
+Hanya zona dengan **`prd_valid`** (gate PRD di `HybridSMC_PrdZones.mqh`) yang dipakai. Mitigasi body-close juga menonaktifkan zona.
+
+**File state hilang setelah restart tester?**  
+Normal. Live memakai `SREV2_Rules_<Account>.bin`; Strategy Tester tidak menulis file live.
+
+---
+
+## 16. Peringatan risiko
+
+Stop-reverse dengan Martingale dapat memperbesar exposure dengan cepat. `MAX LOSS` membatasi siklus, bukan menghilangkan risiko margin call. Parameter default untuk uji demo, bukan ukuran posisi akun riil Anda.

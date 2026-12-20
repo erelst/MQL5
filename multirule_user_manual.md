@@ -1,6 +1,32 @@
 # Panduan Pengguna MultiRule Auto Trader (User Manual)
 
-Dokumen ini menjelaskan cara kerja **MultiRule Auto Trader** (`MultiRuleAutoTrader.mq5`) secara menyeluruh melalui alur perjalanan transaksi, mulai dari pemasangan Expert Advisor (EA) di MetaTrader 5, penyusunan aturan, proses penyaringan syarat secara realtime, eksekusi order beserta pengaman margin, hingga pengelolaan posisi berjalan sampai tertutup.
+**MultiRule Auto Trader** (`MultiRuleAutoTrader.mq5`) memungkinkan Anda menjalankan banyak skenario reversal dari **satu chart**: simbol berbeda, timeframe berbeda, lot dan rasio RR berbeda, tanpa mengganti EA. Setiap aturan punya Start Guard, filter harga realtime, Multi-TP, Partial Close, dan trailing EWMA. Daftar aturan tersimpan per akun (`EAT_MultiRules_<NomorAkun>.bin`) dan hidup kembali setelah restart terminal.
+
+Panduan ini menjelaskan dasbor, alur entri, siklus `CONT`, serta mesin trail supaya Anda mengatur EA tanpa menebak-nebak.
+
+---
+
+## Untuk siapa EA ini?
+
+- Trader yang butuh **beberapa rule independen** pada akun yang sama (misalnya EURUSD M5 + XAUUSD M15).
+- Yang ingin sinyal reversal **dicek saat itu juga** (bukan kondisi lama yang ditabung).
+- Yang sudah nyaman dengan engulfing, hammer/shooting star, dan Stochastic + Heikin Ashi.
+
+EA ini **bukan** janji profit. Lot besar, Multi-TP, dan trail salah atur tetap bisa menekan margin. Uji di demo dan mulai dari lot kecil.
+
+---
+
+## Dalam panduan ini
+
+| Bagian | Topik |
+|--------|--------|
+| §1 | Dasbor, Magic `882201`, persistensi state |
+| §2 | Simbol, TF, Start Guard, delay lilin |
+| §3 | Price bound, sinyal ANY / COMBO |
+| §4 | `CONT: OFF` vs `CONT: ON` |
+| §5–7 | SL/TP, partial close, EWMA trail |
+
+**Referensi teknis:** [`MultiRuleAutoTrader/README.md`](MultiRuleAutoTrader/README.md), [`RANCANGAN_MULTIRULE_V3.md`](RANCANGAN_MULTIRULE_V3.md).
 
 ---
 
@@ -83,3 +109,19 @@ Selanjutnya, khusus pada posisi tunggal atau posisi dengan **target TP terjauh (
 Begitu target TP diperpanjang, aktiflah pertahanan tiga lapis pasca-ekstensi. Pertama, **Guaranteed Floor** segera menaikkan Stop Loss ke *Sub-Floor* begitu harga menyentuh TP lama, lalu menguncinya **100% tepat di level TP lama** setelah harga menembus bersih melewati bantalan penetrasi. Kedua, **Decaying Target** menjaga tren yang mulai melambat agar tidak berbalik tanpa hasil: apabila setelah sejumlah lilin (bawaan `4` lilin) target baru belum tersentuh, garis TP perlahan meluruh mendekati harga pasar sebesar sepertiga sisa jarak di setiap pembukaan lilin baru tanpa pernah turun melewati lantai TP lama. Ketiga, **Rejection Kill-Switch** memantau penutupan lilin (*Bar 1*): apabila terbentuk ekor penolakan tajam yang berlawanan dengan arah transaksi sementara posisi masih berada dalam kondisi profit, EA segera menutup posisi di harga pasar guna mengunci keuntungan sebelum pembalikan lebih jauh terjadi.
 
 Seluruh kejadian penting — mulai dari pembukaan order lengkap dengan komentar broker adaptif `<= 31` karakter, eksekusi *Partial Close*, penguncian Break-Even, perpanjangan TP, penguncian lantai SL, peluruhan target, hingga *Kill-Switch* — dikirimkan melalui pop-up *Alert* terminal, notifikasi *Push* ke ponsel, dan catatan di tab *Experts* MetaTrader 5.
+
+---
+
+## 8. FAQ singkat
+
+**Mengapa aturan tidak masuk padahal sinyal terlihat valid di chart?**  
+Start Guard mungkin masih aktif, harga keluar dari *Price Bound* tanpa grace, mode `TF CLOSE` menunggu lilin tutup, atau syarat realtime tidak terpenuhi di detik eksekusi.
+
+**Apakah EA menyentuh order manual?**  
+Tidak. Hanya posisi dengan Magic Number EA (bawaan `882201`) yang dikelola.
+
+---
+
+## 9. Peringatan risiko
+
+Multi-rule dan Multi-TP dapat membuka **beberapa posisi sekaligus** pada simbol yang sama. Trail dan partial close tidak menghilangkan risiko gap atau spread melebar. Parameter default adalah titik awal uji demo, bukan rekomendasi ukuran posisi untuk akun Anda.

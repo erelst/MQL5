@@ -1,6 +1,8 @@
 # Indikator SMC + POI Pro (`SMC_POI_Indicator.mq5` v2.00)
 
-Indikator visual **Dual-Layer Smart Money Concept (SMC) & Point of Interest (POI)** untuk MetaTrader 5 dengan **Auto Pro Chart Theme** (gaya TradingView Dark Slate / Obsidian / Light Pro) dan **keselarasan logika 100% (*parity*)** terhadap Expert Advisor [`StopReverse_ExpV2.mq5`](../StopReverse/StopReverse_ExpV2.mq5).
+Lihat struktur institusional **External + Internal (IDM-coupled)** di chart Anda: BOS/CHoCH, IDM, dan 8 jenis POI, plus HUD yang memberi tahu zona mana yang aktif atau disentuh harga. Tema chart pro (TradingView Dark Slate, Obsidian, Light) dan logika inti selaras dengan [`StopReverse_ExpV2.mq5`](../StopReverse/StopReverse_ExpV2.mq5). Untuk gate zona PRD baku (`prd_valid`, BPR), gunakan EA **ExpV2** atau **Hybrid Grid-Hedge** yang memakai `HybridSMC_PrdZones.mqh`.
+
+**Untuk siapa:** trader SMC yang ingin audit visual sebelum entry manual atau membandingkan dengan sinyal EA.
 
 ---
 

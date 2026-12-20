@@ -1,6 +1,10 @@
 # Trade Manager & Reversal Radar (MQL5)
 
-TradeManagerReversalRadar adalah solusi Expert Advisor terpadu untuk MetaTrader 5 yang menggabungkan manajemen transaksi multi-simbol secara menyeluruh dengan radar pemindai pembalikan arah pasar (*multi-signal reversal radar*) berbasis tick real-time. Dirancang dengan filosofi kehati-hatian *Risk First, Target Second*, perangkat ini memberikan kendali penuh kepada trader untuk mengelola risiko posisi aktif secara massal, mengamankan profit mengambang secara adaptif, serta memantau peluang reversal berkualitas tinggi di seluruh pasar forex, komoditas, maupun indeks tanpa membebani kinerja terminal.
+Satu EA, dua peran: **kelola posisi yang sudah terbuka** (SL/TP massal, Auto-BE, trail EWMA, Batu Loncatan 50%) dan **pantau banyak simbol** untuk reversal engulfing, hammer/shooting star, atau Stoch+HA saat tick berjalan. Posisi manual Anda bisa diadopsi untuk trail tanpa bentrok dengan MultiRule (magic 882201 dilindungi).
+
+**Untuk siapa:** trader aktif yang butuh command center di chart, bukan sekadar indikator sinyal.
+
+**Spesifikasi teknis:** [`../RANCANGAN_RADAR_V2.md`](../RANCANGAN_RADAR_V2.md).
 
 ---
 

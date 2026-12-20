@@ -1,6 +1,31 @@
 # Panduan Pengguna Stop-Reverse Auto Trader (User Manual)
 
-Dokumen ini menjelaskan cara kerja **Stop-Reverse Base Trader** (`StopReverse_base.mq5`) secara menyeluruh, mulai dari pemasangan pada MetaTrader 5, penyusunan aturan di dasbor interaktif, syarat sinyal dan filter tick real-time, alur Stop Order kebalikan dengan Martingale terbagi, pengelolaan Entri Sisa (*Runner*), pengaman posisi Break-Even, hingga notifikasi ke MT5 Mobile.
+**Stop-Reverse Base** (`StopReverse_base.mq5`) mengotomasi pola klasik: buka posisi reversal, pasang **Stop Order kebalikan** di area SL, bagi risiko **2/3 + 1/3 runner**, dan naikkan skala Martingale hanya saat siklus loss, dengan filter tick realtime dan preview tangga risiko di dasbor. State siklus tersimpan per akun (`SRAT_Rules_<NomorAkun>.bin`).
+
+Panduan ini membantu Anda memasang EA, membaca dasbor, dan mengatur aturan tanpa salah paham tentang gelombang `W0/W1` atau pemicu Stop Order.
+
+---
+
+## Untuk siapa EA ini?
+
+- Trader yang sudah paham **stop-reverse + Martingale terkendali** (bukan martingale tanpa batas `Max Loss`).
+- Yang ingin **satu chart** mengelola banyak simbol/rule dengan notifikasi MT5 Mobile.
+- Akun **Hedging** (wajib untuk split 2/3 dan 1/3).
+
+Strategi ini bisa membebani margin saat gelombang loss. Selalu set `MAX LOSS` dan uji di demo.
+
+---
+
+## Dalam panduan ini
+
+| Bagian | Topik |
+|--------|--------|
+| §1 | Dasbor, Magic `883301`, persistensi |
+| §2 | Start Guard, delay, price bound |
+| §3 | Sinyal + Tick Flow + Safety |
+| §4+ | Stop-reverse, Martingale, runner, BE |
+
+**Versi lain:** [`DifferenceBetweenVersion.md`](DifferenceBetweenVersion.md).
 
 ---
 
@@ -132,3 +157,19 @@ Pastikan fitur *Push Notifications* dan *MetaQuotes ID* Anda sudah aktif di peng
 1. **`[x] OPEN`:** Mengirim notifikasi ke ponsel setiap kali posisi dibuka (baik Entri Awal maupun tereksekusinya Stop Order Martingale Primary/Runner), lengkap dengan simbol, arah, nomor gelombang, lot, harga buka, SL, dan TP/No TP.
 2. **`[x] SL (MAX)`:** **Tidak** mengirim pesan setiap kali satu posisi di tengah siklus terkena SL. Notifikasi SL **hanya dikirim ketika kekalahan beruntun mencapai batas `MAX LOSS`** (bawaan 4× berturut-turut), disertai **total kerugian akumulasi dalam satuan mata uang akun ("Money")** dan konfirmasi bahwa risiko telah direset ke awal.
 3. **`[x] TP (MONEY)`:** Mengirim notifikasi saat posisi menyentuh Take Profit, wajib menyertakan **besaran profit bersih dalam satuan mata uang akun ("Money")** (termasuk perhitungan swap dan komisi), serta informasi pembersihan Stop Order dan status BE pada Entri Sisa jika ada.
+
+---
+
+## 9. FAQ singkat
+
+**Mengapa Stop Order tidak terpasang setelah SL?**  
+Spread, margin, atau filter Safety/Tick Flow bisa menolak. Cek tab Experts.
+
+**Apakah posisi manual ikut Martingale?**  
+Tidak. Hanya magic `883301` dan komentar rule EA.
+
+---
+
+## 10. Peringatan risiko
+
+Martingale hingga `MAX LOSS` meningkatkan ukuran posisi saat rugi beruntun. Runner tanpa TP tetap bisa mengembalikan seluruh siklus ke rugi. Uji di akun demo hedging sebelum live.

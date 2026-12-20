@@ -1,6 +1,8 @@
 # MultiRule Auto Trader (EA 2) - Multi-Rule Realtime Reversal Engine
 
-Expert Advisor MetaTrader 5 (MQL5) untuk eksekusi otomatis pola pembalikan arah (*reversal*) pada level tick realtime, dilengkapi **Sistem Multi-Rule Auto Trader**, multi-sinyal (*Engulfing, Hammer, Shooting Star, Stoch+HA*), **Combo Mode (OR/AND)**, toleransi *Price Bound Grace Period* (1.5x TF), persentase umur lilin (*% TF Delay*), manajemen resiko dinamis, Multi Take Profit (Multi TP), serta mesin **EWMA True Range Auto Trail BE & Volatility TP Extend**.
+Dari **satu chart**, jalankan banyak aturan reversal: beda simbol, beda timeframe, beda lot dan RR, dengan entri yang **valid hanya saat syarat realtime terpenuhi** (bukan sinyal yang sudah basi). Termasuk Multi-TP, Partial Close, filter harga, Start Guard, dan trailing EWMA yang mengunci profit tanpa Anda refresh terminal.
+
+**Panduan lengkap:** [`../multirule_user_manual.md`](../multirule_user_manual.md). Ringkasan fitur teknis di bawah.
 
 ---
 

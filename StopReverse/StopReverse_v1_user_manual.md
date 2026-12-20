@@ -1,6 +1,23 @@
 # Panduan Pengguna Stop-Reverse v1 Trader (User Manual)
 
-Dokumen ini menjelaskan cara kerja **Stop-Reverse v1 Trader** (`StopReverse_v1.mq5`), versi penyatuan final dari `StopReverseExp` dan `StopReverseExpP` (dengan basis mesin akurat `ExpP` + seluruh fitur penyempurnaan `Exp`) yang memakai **Timeframe Bawaan `1 Menit` (`M1`)** dengan penyempurnaan utama: **Pembatasan Loss Berturut-Turut per Jenis Sinyal + Jeda Sesi Terisolasi**, **Mesin SMC dengan Pilihan Mode `FULL` (Full Scan Default) vs `INCREMENTAL` (`O(1)`) dan 8 Zona POI Supply & Demand (`OB`, `FVG`, `RBR`, `DBD`, `DBR`, `RBD`, `BB`, `IFVG`) serta Opsi Validasi `IDM` Terpisah (`IdmAtrMult`, `RequirePivot`, `NoInsideBar`)**, **Filter Tren `EMA 200` Terpadu (*Counter Trend* Default / Searah Tren / `OFF`) untuk Seluruh Sinyal Non-SMC (`HL-BRK`, `STOCH`, `ENG`, `HMR/SS`)**, **Penempatan Pending Stop Order Terkalkulasi Spread (*Hardcode*) & Kunci Siklus Menunggu Stop Order (`wave_loss_counted`)**, **Re-Entry Arah Sama Pasca-Profit**, **Notifikasi Push Hardcode Drawdown `>= 20%` (Saran Penarikan 90%)**, **Trailing TP dari Multirule**, serta **Laporan Statistik Bulanan Real-Time ke File `.txt`**.
+**Stop-Reverse v1** (`StopReverse_v1.mq5`) adalah versi penyatuan Exp + ExpP: stop-reverse dengan Martingale, **SMC + 8 POI**, beberapa sinyal non-SMC (HL-BRK, STOCH, ENG, HMR/SS), batas loss per jenis sinyal, re-entry pasca profit, trailing TP, dan laporan bulanan. Default timeframe aturan: **M1**.
+
+Panduan di bawah tetap detail seperti rilis v1. Untuk fitur terbaru (Dual-Layer penuh, News, BST terintegrasi), gunakan **[`StopReverse_ExpV2_user_manual.md`](StopReverse_ExpV2_user_manual.md)**.
+
+---
+
+## Untuk siapa v1?
+
+- Trader yang sudah nyaman dengan dasbor Stop-Reverse dan ingin **SMC lama + multi-sinyal** tanpa kompleksitas ExpV2.
+- Akun **Hedging**, Magic `883402`, state `SREXP_Rules_*.bin`.
+
+Versi v1 tidak menerima update gate zona PRD (`HybridSMC_PrdZones.mqh`) seperti ExpV2 / Hybrid Grid-Hedge.
+
+---
+
+## Ringkasan fitur utama
+
+Pembatasan loss per jenis sinyal + jeda sesi, mesin SMC FULL/INCREMENTAL (OB, FVG, RBR, DBD, DBR, RBD, BB, IFVG), filter EMA 200, pending stop di level SL (hardcoded spread), re-entry, notifikasi DD 20%, trailing TP, laporan `.txt` bulanan.
 
 ---
 
@@ -151,3 +168,19 @@ EA secara otomatis membuat dan memperbarui laporan teks di `MQL5/Files/SREXP_Rep
   * **Mode `ANY` (OHLC Biasa):** `SMC[BOS]` (Breakout BOS), `SMC[CHOCH]` (Breakout CHoCH), `SMC[OB]` (Order Block), `SMC[FVG]` (Fair Value Gap), `SMC[RBR]` (Rally-Base-Rally), `SMC[DBD]` (Drop-Base-Drop), `SMC[DBR]` (Drop-Base-Rally), `SMC[RBD]` (Rally-Base-Drop), `SMC[BB]` (Breaker Block), `SMC[IFVG]` (Inversion FVG), `HLBRK` (Break High/Low Terdekat), `ENG` (Engulfing), `HMR` (Hammer), `SS` (Shooting Star), `STCH` (Stochastic).
   * **Mode `COMBO` (OHLC Biasa + Konfirmasi HA):** `SMC[BOS]+HA`, `SMC[CH]+HA` (di notifikasi tampil `COMBO[SMC[CHOCH]+HA]`), `SMC[OB]+HA`, `SMC[FVG]+HA`, `SMC[RBR]+HA`, `SMC[DBD]+HA`, `SMC[DBR]+HA`, `SMC[RBD]+HA`, `SMC[BB]+HA`, `SMC[IFV]+HA` (di notifikasi tampil `COMBO[SMC[IFVG]+HA]`), `HLBRK+HA` (Break High/Low Terdekat + HA warna searah), `ENG+S+HA` (Engulfing + Stoch + HA), `HMR+S+HA` (Hammer + Stoch + HA), `SS+S+HA` (Shooting Star + Stoch + HA).
   * **Profit Re-Entry:** `RE`.
+
+---
+
+## FAQ singkat
+
+**Haruskah saya pakai v1 atau ExpV2?**  
+Gunakan **ExpV2** untuk News, BST terintegrasi, Dual-Layer SMC, dan gate zona PRD. v1 tetap valid jika Anda sudah terikat workflow v1.
+
+**Laporan bulanan di mana?**  
+`MQL5/Files/SREXP_Report_YYYY-MM.txt`, diperbarui saat posisi/siklus berubah.
+
+---
+
+## Peringatan risiko
+
+Martingale dan runner tanpa TP dapat menekan margin saat tren searah berkepanjangan. `MAX LOSS` dan jeda sesi membantu disiplin, bukan menjamin profit.
