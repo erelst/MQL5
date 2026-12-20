@@ -115,7 +115,7 @@ Semakin ketat parameternya, **semakin sedikit** entri awal, tetapi biasanya **le
 
 ### 3.2 Initial entry (M1, price action)
 
-Ketika **tidak ada posisi EA** di simbol, spread dan sesi OK, dan filter pasar (misalnya ADX, margin) lolos:
+Ketika **tidak ada posisi EA** di simbol, spread (poin + rasio ATR), sesi, dan filter pasar (ADX counter-trend, volatilitas ATR, margin) lolos:
 
 1. Harga (mid bid/ask) berada di dalam zona M5 **`prd_valid`** searah rencana (bull zone untuk buy, bear untuk sell).
 2. Muncul konfirmasi di **M1**, salah satu: engulfing kuat, pola hammer/shooting star, atau logika bearish/bullish engulfing sesuai kode EA.
@@ -215,7 +215,7 @@ Nama di MT5 memakai prefix **`Inp`** (contoh: `InpMagicNumber`).
 |-----------|---------|----------------|
 | `InpMagicNumber` | 20261217 | ID unik order EA |
 | `InpSlippage` | 30 | Deviasi maksimum (points) |
-| `InpMaxSpreadPoints` | 20 | Tolak transaksi saat spread lebar |
+| `InpMaxSpreadPoints` | 50 | Batas spread (poin); XAU ECN ~30–50; plus `InpMaxSpreadATR_Ratio` |
 | `InpTradeSessionStart` / `End` | 01:00 / 22:00 | Jam server untuk buka siklus baru |
 | `InpMaxADX_Filter` | 30.0 | Batas ADX M5 |
 

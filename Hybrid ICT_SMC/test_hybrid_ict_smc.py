@@ -63,6 +63,10 @@ required = [
     "File persistensi", "STRATEGY TESTER: persistensi OFF",
     "HybridSMC_PrdZones.mqh", "prd_valid", "InpEnableBPR", "InpRequireImbalance",
     "MapSMCLegPOIs", "SMC_MitigateZonesOnBar", "BPR",
+    "ExecutionPreflight", "PositionCloseBy", "OrderCalcMargin",
+    "InpMaxSpreadATR_Ratio", "InpMaxCandleATR_Multiple", "STATS_SCHEMA 2",
+    "IsPinBarM1", "IsMicroMssM1", "ManageHedgePositions", "DrawActiveZones",
+    "SMC_ImpulseBreaksStructure", "leg_start_time",
 ]
 for tok in required:
     check(tok in code, f"Missing required token: {tok}")
@@ -71,6 +75,9 @@ check("if(g_is_tester) return" in code or "if(g_is_tester ||" in code, "Tester g
 check("void SaveStats()" in code, "SaveStats not defined")
 check("bool LoadStats()" in code, "LoadStats not defined")
 check("last_processed_deal == 0) return" in code, "Replay guard for fresh stats")
+check("INIT_FAILED" in code and "schema >= 2" in code, "Stats schema 2 + hedging init fail")
+check("InpMaxSpreadATR_Ratio" in clean and clean.count("InpMaxSpreadATR_Ratio") >= 2, "Spread ATR ratio used")
+check("g_peak_basket_profit" in code and "SyncStatsTrailingRuntime" in code, "Trailing persistence")
 
 defined_funcs = set(re.findall(r"^\s*(?:void|int|bool|double|string|ulong)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(", clean, re.M))
 for fn in ["OnInit", "OnDeinit", "OnTick", "OnTimer", "CountEAPositions", "CalcBasketNetProfit"]:

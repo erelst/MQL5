@@ -1,5 +1,5 @@
 //+------------------------------------------------------------------+
-//| HybridSMC_PrdZones.mqh — PRD-baku ICT/SMC zone mapping + gates v2.03 |
+//| HybridSMC_PrdZones.mqh — PRD-baku ICT/SMC zone mapping + gates v2.04 |
 //+------------------------------------------------------------------+
 #ifndef HYBRID_SMC_PRD_ZONES_MQH
 #define HYBRID_SMC_PRD_ZONES_MQH
@@ -21,6 +21,7 @@ struct SSMCPoiZone
    bool     is_mitigated;
    bool     prd_valid;
    datetime bar_time;
+   datetime leg_start_time;
    int      poi_kind; // 1=OB,2=FVG,3=RBR,4=DBD,5=DBR,6=RBD,7=BB,8=IFVG,9=BPR,10=MB,11=RB,12=PB,13=LV,14=BSL,15=SSL
 };
 
@@ -105,8 +106,28 @@ bool SMC_LiquiditySweepLow(const MqlRates &rates[], const int sweep_idx, const i
    return (rates[sweep_idx].low < swing && rates[sweep_idx].close > swing);
 }
 
+bool SMC_ImpulseBreaksStructure(const MqlRates &rates[], const int imp_idx, const bool is_bull,
+                                const int look_from, const int look_to)
+{
+   if(imp_idx < 0 || imp_idx >= ArraySize(rates)) return false;
+   if(is_bull)
+   {
+      double swing_hi = -1e100;
+      for(int k = look_from; k < imp_idx; k++)
+         if(SMC_SwingHighAt(rates, k)) swing_hi = MathMax(swing_hi, rates[k].high);
+      if(swing_hi <= -1e50) return SMC_BodyBullish(rates[imp_idx]);
+      return rates[imp_idx].close > swing_hi;
+   }
+   double swing_lo = 1e100;
+   for(int k = look_from; k < imp_idx; k++)
+      if(SMC_SwingLowAt(rates, k)) swing_lo = MathMin(swing_lo, rates[k].low);
+   if(swing_lo >= 1e50) return SMC_BodyBearish(rates[imp_idx]);
+   return rates[imp_idx].close < swing_lo;
+}
+
 void AddSMCPoiZone(SSMCPoiZone &zones[], int &zone_cnt, const double top, const double bottom,
-                   const bool is_bull, const datetime t, const int poi_kind, const bool prd_valid)
+                   const bool is_bull, const datetime t, const int poi_kind, const bool prd_valid,
+                   const datetime leg_start_time = 0)
 {
    if(top <= bottom) return;
    for(int i = zone_cnt - 1; i >= MathMax(0, zone_cnt - 12); i--)
@@ -124,8 +145,9 @@ void AddSMCPoiZone(SSMCPoiZone &zones[], int &zone_cnt, const double top, const 
    zones[zone_cnt].is_bull      = is_bull;
    zones[zone_cnt].is_mitigated = false;
    zones[zone_cnt].prd_valid    = prd_valid;
-   zones[zone_cnt].bar_time     = t;
-   zones[zone_cnt].poi_kind     = poi_kind;
+   zones[zone_cnt].bar_time       = t;
+   zones[zone_cnt].leg_start_time = leg_start_time;
+   zones[zone_cnt].poi_kind       = poi_kind;
    zone_cnt++;
 }
 
@@ -157,9 +179,10 @@ void SMC_MapBPRFromFvgs(const string sym, SSMCPoiZone &zones[], int &zone_cnt)
          double o_top = MathMin(zones[a].top, zones[b].top);
          if(o_top <= o_bot) continue;
          if(SMC_GapPoints(o_top, o_bot, sym) < (double)InpMinFVGPoints) continue;
+         if(zones[a].leg_start_time != 0 && zones[b].leg_start_time != zones[a].leg_start_time) continue;
          bool bpr_bull = zones[a].is_bull || zones[b].is_bull;
          datetime tb = (zones[a].bar_time > zones[b].bar_time) ? zones[a].bar_time : zones[b].bar_time;
-         AddSMCPoiZone(zones, zone_cnt, o_top, o_bot, bpr_bull, tb, 9, true);
+         AddSMCPoiZone(zones, zone_cnt, o_top, o_bot, bpr_bull, tb, 9, true, zones[a].leg_start_time);
       }
    }
 }
@@ -172,6 +195,7 @@ void MapSMCLegPOIs(const MqlRates &rates[], const int start_idx, const int end_i
    int s = MathMax(2, start_idx);
    int e = MathMin(total_r - 1, end_idx);
    if(e - s < 2 || atr_val <= 0.0) return;
+   datetime leg_t = rates[s].time;
    double imp_mult = MathMax(0.3, InpImpulseAtrMult);
    int base_max = MathMax(1, MathMin(4, InpMaxBaseCandles));
 
@@ -183,9 +207,9 @@ void MapSMCLegPOIs(const MqlRates &rates[], const int start_idx, const int end_i
       if(opp && imp && next_body >= imp_mult * atr_val)
       {
          bool has_fvg = !InpRequireImbalance || SMC_HasImpulseFvgAfter(rates, i, MathMin(i + 6, e), is_bull, atr_val, sym);
-         bool mss_ok = next_body >= imp_mult * atr_val;
+         bool mss_ok = SMC_ImpulseBreaksStructure(rates, i + 1, is_bull, MathMax(s, i - 12), i + 1);
          bool valid = has_fvg && mss_ok;
-         AddSMCPoiZone(zones, zone_cnt, rates[i].high, rates[i].low, is_bull, rates[i].time, 1, valid);
+         AddSMCPoiZone(zones, zone_cnt, rates[i].high, rates[i].low, is_bull, rates[i].time, 1, valid, leg_t);
       }
    }
 
@@ -193,7 +217,7 @@ void MapSMCLegPOIs(const MqlRates &rates[], const int start_idx, const int end_i
    {
       double fvg_top = 0.0, fvg_bot = 0.0;
       if(SMC_IsFvg3Candle(rates, i, is_bull, fvg_top, fvg_bot, sym))
-         AddSMCPoiZone(zones, zone_cnt, fvg_top, fvg_bot, is_bull, rates[i - 1].time, 2, true);
+         AddSMCPoiZone(zones, zone_cnt, fvg_top, fvg_bot, is_bull, rates[i - 1].time, 2, true, leg_t);
    }
 
    for(int i = s + 1; i <= e - 2; i++)
@@ -222,7 +246,7 @@ void MapSMCLegPOIs(const MqlRates &rates[], const int start_idx, const int end_i
          if(imp2_dir && imp2_body >= imp_mult * atr_val)
          {
             bool imb = !InpRequireImbalance || SMC_HasImpulseFvgAfter(rates, imp2_idx, MathMin(imp2_idx + 4, e), is_bull, atr_val, sym);
-            AddSMCPoiZone(zones, zone_cnt, b_hi, b_lo, is_bull, rates[i].time, is_bull ? 3 : 4, imb);
+            AddSMCPoiZone(zones, zone_cnt, b_hi, b_lo, is_bull, rates[i].time, is_bull ? 3 : 4, imb, leg_t);
          }
       }
    }
@@ -256,10 +280,10 @@ void MapSMCLegPOIs(const MqlRates &rates[], const int start_idx, const int end_i
                                  : (rates[imp2_idx].close < rates[imp2_idx].open && rates[imp2_idx].close < b_lo);
          if(imp2_rev && imp2_body >= imp_mult * atr_val)
          {
-            bool valid = swept && imp2_body >= imp_mult * atr_val;
+            bool valid = swept && SMC_ImpulseBreaksStructure(rates, imp2_idx, is_bull, MathMax(s, imp2_idx - 12), imp2_idx);
             if(InpRequireImbalance)
                valid = valid && SMC_HasImpulseFvgAfter(rates, imp2_idx, MathMin(imp2_idx + 4, e), is_bull, atr_val, sym);
-            AddSMCPoiZone(zones, zone_cnt, b_hi, b_lo, is_bull, rates[i].time, is_bull ? 5 : 6, valid);
+            AddSMCPoiZone(zones, zone_cnt, b_hi, b_lo, is_bull, rates[i].time, is_bull ? 5 : 6, valid, leg_t);
          }
       }
    }
@@ -275,7 +299,8 @@ void MapSMCLegPOIs(const MqlRates &rates[], const int start_idx, const int end_i
          {
             if(rates[k].close > bb_hi && SMC_BodySize(rates[k]) >= imp_mult * atr_val)
             {
-               AddSMCPoiZone(zones, zone_cnt, bb_hi, bb_lo, true, rates[i].time, 7, swept);
+               bool bb_ok = swept && SMC_ImpulseBreaksStructure(rates, k, true, MathMax(s, k - 12), k);
+               AddSMCPoiZone(zones, zone_cnt, bb_hi, bb_lo, true, rates[i].time, 7, bb_ok, leg_t);
                break;
             }
          }
@@ -288,7 +313,8 @@ void MapSMCLegPOIs(const MqlRates &rates[], const int start_idx, const int end_i
          {
             if(rates[k].close < bb_lo && SMC_BodySize(rates[k]) >= imp_mult * atr_val)
             {
-               AddSMCPoiZone(zones, zone_cnt, bb_hi, bb_lo, false, rates[i].time, 7, swept);
+               bool bb_ok = swept && SMC_ImpulseBreaksStructure(rates, k, false, MathMax(s, k - 12), k);
+               AddSMCPoiZone(zones, zone_cnt, bb_hi, bb_lo, false, rates[i].time, 7, bb_ok, leg_t);
                break;
             }
          }
@@ -303,14 +329,14 @@ void MapSMCLegPOIs(const MqlRates &rates[], const int start_idx, const int end_i
          double gap_hi = rates[i - 2].low, gap_lo = rates[i].high;
          if(SMC_GapPoints(gap_hi, gap_lo, sym) >= (double)InpMinFVGPoints)
             for(int k = i + 1; k <= e; k++)
-               if(rates[k].close > gap_hi) { AddSMCPoiZone(zones, zone_cnt, gap_hi, gap_lo, true, rates[i - 1].time, 8, true); break; }
+               if(rates[k].close > gap_hi) { AddSMCPoiZone(zones, zone_cnt, gap_hi, gap_lo, true, rates[i - 1].time, 8, true, leg_t); break; }
       }
       if(!is_bull && rates[i].low > rates[i - 2].high)
       {
          double gap_hi = rates[i].low, gap_lo = rates[i - 2].high;
          if(SMC_GapPoints(gap_hi, gap_lo, sym) >= (double)InpMinFVGPoints)
             for(int k = i + 1; k <= e; k++)
-               if(rates[k].close < gap_lo) { AddSMCPoiZone(zones, zone_cnt, gap_hi, gap_lo, false, rates[i - 1].time, 8, true); break; }
+               if(rates[k].close < gap_lo) { AddSMCPoiZone(zones, zone_cnt, gap_hi, gap_lo, false, rates[i - 1].time, 8, true, leg_t); break; }
       }
    }
 
@@ -324,9 +350,9 @@ void MapSMCLegPOIs(const MqlRates &rates[], const int start_idx, const int end_i
       double upper = rates[i].high - bt;
       double lower = bb - rates[i].low;
       if(is_bull && lower >= wick_min * tr && SMC_SwingLowAt(rates, i))
-         AddSMCPoiZone(zones, zone_cnt, bt, rates[i].low, true, rates[i].time, 11, true);
+         AddSMCPoiZone(zones, zone_cnt, bt, rates[i].low, true, rates[i].time, 11, true, leg_t);
       if(!is_bull && upper >= wick_min * tr && SMC_SwingHighAt(rates, i))
-         AddSMCPoiZone(zones, zone_cnt, rates[i].high, bb, false, rates[i].time, 11, true);
+         AddSMCPoiZone(zones, zone_cnt, rates[i].high, bb, false, rates[i].time, 11, true, leg_t);
    }
 
    for(int i = s + 1; i <= e - 1; i++)
@@ -342,7 +368,7 @@ void MapSMCLegPOIs(const MqlRates &rates[], const int start_idx, const int end_i
          double nbody = SMC_BodySize(rates[i + 1]);
          bool imp = is_bull ? SMC_BodyBullish(rates[i + 1]) : SMC_BodyBearish(rates[i + 1]);
          if(imp && nbody >= imp_mult * atr_val)
-            AddSMCPoiZone(zones, zone_cnt, rates[i].high, rates[i].low, is_bull, rates[i].time, 12, zones[z].prd_valid);
+            AddSMCPoiZone(zones, zone_cnt, rates[i].high, rates[i].low, is_bull, rates[i].time, 12, zones[z].prd_valid, leg_t);
       }
    }
 
@@ -352,13 +378,13 @@ void MapSMCLegPOIs(const MqlRates &rates[], const int start_idx, const int end_i
       {
          double lvl = rates[i].high;
          bool sweep = SMC_LiquiditySweepHigh(rates, i + 1, MathMax(s, i - 8), i);
-         if(sweep) AddSMCPoiZone(zones, zone_cnt, lvl + 2 * SMC_PrdPoint(sym), lvl, false, rates[i].time, 14, true);
+         if(sweep) AddSMCPoiZone(zones, zone_cnt, lvl + 2 * SMC_PrdPoint(sym), lvl, false, rates[i].time, 14, true, leg_t);
       }
       if(SMC_SwingLowAt(rates, i) && i + 1 <= e)
       {
          double lvl = rates[i].low;
          bool sweep = SMC_LiquiditySweepLow(rates, i + 1, MathMax(s, i - 8), i);
-         if(sweep) AddSMCPoiZone(zones, zone_cnt, lvl, lvl - 2 * SMC_PrdPoint(sym), true, rates[i].time, 15, true);
+         if(sweep) AddSMCPoiZone(zones, zone_cnt, lvl, lvl - 2 * SMC_PrdPoint(sym), true, rates[i].time, 15, true, leg_t);
       }
    }
 
@@ -369,7 +395,7 @@ void MapSMCLegPOIs(const MqlRates &rates[], const int start_idx, const int end_i
       {
          double t = MathMax(rates[i].high, rates[i - 2].high);
          double b = MathMin(rates[i].low, rates[i - 2].low);
-         AddSMCPoiZone(zones, zone_cnt, t, b, is_bull, rates[i - 1].time, 13, true);
+         AddSMCPoiZone(zones, zone_cnt, t, b, is_bull, rates[i - 1].time, 13, true, leg_t);
       }
    }
 
@@ -380,7 +406,7 @@ void MapSMCLegPOIs(const MqlRates &rates[], const int start_idx, const int end_i
       if(!fail_cont) continue;
       double mb_hi = rates[i - 1].high, mb_lo = rates[i - 1].low;
       bool valid = SMC_BodySize(rates[i]) >= 0.45 * atr_val;
-      AddSMCPoiZone(zones, zone_cnt, mb_hi, mb_lo, !is_bull, rates[i - 1].time, 10, valid);
+      AddSMCPoiZone(zones, zone_cnt, mb_hi, mb_lo, !is_bull, rates[i - 1].time, 10, valid, leg_t);
    }
 
    SMC_MapBPRFromFvgs(sym, zones, zone_cnt);

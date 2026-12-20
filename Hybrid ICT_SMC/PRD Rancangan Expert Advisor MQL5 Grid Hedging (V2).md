@@ -62,7 +62,7 @@ EA hanya menganggap zona valid apabila memenuhi kriteria struktural yang baku da
 
 ##### 3.2.1. Implementasi Kode (Gate Baku & Modul Bersama)
 
-* **Modul bersama:** `MQL5/Include/HybridSMC_PrdZones.mqh` (dipakai **Hybrid ICT/SMC Grid-Hedge EA** dan **StopReverse_ExpV2**).
+* **Modul bersama:** `MQL5/Include/HybridSMC_PrdZones.mqh` **v2.04** (dipakai **Hybrid ICT/SMC Grid-Hedge EA** dan **StopReverse_ExpV2**). BPR memerlukan `leg_start_time` sama; OB/BB/RBD/DBR memakai `SMC_ImpulseBreaksStructure`.
 * Setiap zona disimpan dengan flag **`prd_valid`**. Hanya zona dengan `prd_valid = true` dan **belum termitigasi** yang boleh memicu entry / skor sinyal.
 * **Mitigasi:** OB, RBR/DBD/RBD/DBR, BB memakai invalidasi *body close* penuh melewati batas zona; tipe lain memakai aturan close vs batas zona (lihat `SMC_MitigateZonesOnBar`).
 * **Parameter gate utama:** `MinFVGPoints`, `MaxBaseCandles`, `RequireImbalance`, `ImpulseAtrMult` (minimal body impuls × ATR), `MinRejectionWickPct` (RB), `PropulsionOBFillPct` (PB), `EnableBPR`.
