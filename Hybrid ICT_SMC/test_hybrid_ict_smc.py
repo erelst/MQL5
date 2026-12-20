@@ -78,6 +78,8 @@ check("last_processed_deal == 0) return" in code, "Replay guard for fresh stats"
 check("INIT_FAILED" in code and "schema >= 2" in code, "Stats schema 2 + hedging init fail")
 check("InpMaxSpreadATR_Ratio" in clean and clean.count("InpMaxSpreadATR_Ratio") >= 2, "Spread ATR ratio used")
 check("g_peak_basket_profit" in code and "SyncStatsTrailingRuntime" in code, "Trailing persistence")
+check("TRADE_RETCODE_TRADE_CONTEXT_BUSY" not in code, "Use official MQL5 retry retcodes only")
+check("StringToUpper(_Symbol)" not in code, "StringToUpper needs mutable string copy")
 
 defined_funcs = set(re.findall(r"^\s*(?:void|int|bool|double|string|ulong)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(", clean, re.M))
 for fn in ["OnInit", "OnDeinit", "OnTick", "OnTimer", "CountEAPositions", "CalcBasketNetProfit"]:

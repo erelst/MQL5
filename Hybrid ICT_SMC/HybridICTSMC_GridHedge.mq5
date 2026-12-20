@@ -1719,7 +1719,8 @@ bool SessionOK()
 ENUM_ASSET_PROFILE ResolveAssetProfile()
 {
    if(InpAssetProfile != ASSET_PROFILE_AUTO) return InpAssetProfile;
-   string s = StringToUpper(_Symbol);
+   string s = _Symbol;
+   StringToUpper(s);
    if(StringFind(s, "BTC") >= 0 || StringFind(s, "ETH") >= 0 || StringFind(s, "CRYPTO") >= 0) return ASSET_PROFILE_CRYPTO;
    if(StringFind(s, "US100") >= 0 || StringFind(s, "NAS") >= 0 || StringFind(s, "USTEC") >= 0 || StringFind(s, "US30") >= 0) return ASSET_PROFILE_INDEX;
    if(StringFind(s, "XAU") >= 0 || StringFind(s, "GOLD") >= 0) return ASSET_PROFILE_XAU;
@@ -1900,7 +1901,8 @@ bool SendMarketOrder(const bool is_buy, const double lots, const string cmt)
          g_entry_blocked_until = TimeCurrent() + 60;
          return false;
       }
-      if(rc == TRADE_RETCODE_REQUOTE || rc == TRADE_RETCODE_PRICE_OFF || rc == TRADE_RETCODE_TRADE_CONTEXT_BUSY)
+      if(rc == TRADE_RETCODE_REQUOTE || rc == TRADE_RETCODE_PRICE_OFF || rc == TRADE_RETCODE_PRICE_CHANGED ||
+         rc == TRADE_RETCODE_TIMEOUT || rc == TRADE_RETCODE_TOO_FREQUENT_REQUESTS)
       {
          Sleep(100);
          continue;
