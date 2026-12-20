@@ -81,7 +81,6 @@ bool SMC_HasImpulseFvgAfter(const MqlRates &rates[], const int from_idx, const i
 {
    for(int j = from_idx + 1; j <= end_idx && j < ArraySize(rates); j++)
    {
-      double t, b;
       if(SMC_IsFvg3Candle(rates, j, is_bull, t, b, sym)) return true;
    }
    return false;
@@ -191,7 +190,6 @@ void MapSMCLegPOIs(const MqlRates &rates[], const int start_idx, const int end_i
 
    for(int i = s + 2; i <= e; i++)
    {
-      double t, b;
       if(SMC_IsFvg3Candle(rates, i, is_bull, t, b, sym))
          AddSMCPoiZone(zones, zone_cnt, t, b, is_bull, rates[i - 1].time, 2, true);
    }
@@ -298,7 +296,6 @@ void MapSMCLegPOIs(const MqlRates &rates[], const int start_idx, const int end_i
    int ifvg_from = MathMax(4, s - 4);
    for(int i = ifvg_from; i <= e - 1; i++)
    {
-      double t, b;
       if(is_bull && rates[i].high < rates[i - 2].low)
       {
          double gap_hi = rates[i - 2].low, gap_lo = rates[i].high;
