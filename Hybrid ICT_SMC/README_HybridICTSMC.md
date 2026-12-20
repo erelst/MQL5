@@ -44,11 +44,10 @@ Menampilkan:
 python3 test_hybrid_ict_smc.py
 ```
 
-## Rebuild dari part (opsional dev)
-```bash
-cd "Hybrid ICT_SMC"
-cat hybrid_core.mqhpart _smc_struct.mqhpart ... > HybridICTSMC_GridHedge.mq5
-```
+## Garapan kode
+
+- `HybridICTSMC_GridHedge.mq5` adalah **satu-satunya sumber EA** (self-contained; tidak ada fragmen build terpisah).
+- Jika mengedit EA, langsung edit `.mq5`, lalu jalankan `python3 test_hybrid_ict_smc.py`.
 
 ## Backtest
 Gunakan Strategy Tester, mode hedging, Every Tick Based on Real Ticks. Kompilasi dan backtest dilakukan di mesin MT5 Anda.
