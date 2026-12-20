@@ -1,0 +1,51 @@
+# Hybrid ICT/SMC Grid-Hedge EA (V2)
+
+## File utama
+- `HybridICTSMC_GridHedge.mq5` — EA untuk MetaTrader 5 (akun **Hedging**).
+
+## Cara pakai
+1. Salin folder `Hybrid ICT_SMC` ke `MQL5/Experts/` (atau compile dari path repo ini).
+2. Compile di MetaEditor, attach ke chart M1 (simbol target).
+3. Pastikan `InpMagicNumber` unik per instance EA.
+
+## Dashboard (chart)
+Menampilkan:
+- **Nama akun** dan **Login ID**
+- **Equity** dan **Balance** (real-time)
+- **Trades** + **Winrate** per posisi tertutup
+- **Basket Winrate** per siklus (semua posisi EA di simbol tertutup)
+- **Grid** (lifetime order layer `HGS|G*`, plus layer aktif) dan **Hedge** (`HGS|H`, terpisah)
+- **Balance Gain**: net dari baseline + max balance run-up (kebalikan drawdown saldo)
+- **Drawdown**: max equity DD, max balance DD, DD equity saat ini
+- **File persistensi** (path penuh saat live/demo)
+
+## Persistensi
+- File: `HICTSMC_<login>_<magic>_<server>.bin`
+- Lokasi: `<TERMINAL_DATA_PATH>\MQL5\Files\`
+- Tetap ada setelah restart MT5 atau re-attach EA.
+- **Strategy Tester**: persistensi **OFF** (tidak baca/tulis file live).
+- Rename/hapus file manual → statistik reset, file baru dibuat saat attach.
+
+## Definisi metrik
+| Metrik | Arti |
+|--------|------|
+| Trade | Satu posisi tertutup penuh (net = profit+swap+commission+fee) |
+| Winrate trade | Win / total trades |
+| Siklus / Basket | Dari pembukaan posisi EA pertama hingga semua posisi EA di simbol tertutup |
+| Winrate basket | Win basket / total basket |
+| Grid count | Order entry dengan tag `HGS|G<layer>` (bukan initial `I0`, bukan hedge) |
+| Hedge count | Order entry `HGS|H` |
+
+## Pengujian lokal (tanpa MetaEditor)
+```bash
+python3 test_hybrid_ict_smc.py
+```
+
+## Rebuild dari part (opsional dev)
+```bash
+cd "Hybrid ICT_SMC"
+cat hybrid_core.mqhpart _smc_struct.mqhpart ... > HybridICTSMC_GridHedge.mq5
+```
+
+## Backtest
+Gunakan Strategy Tester, mode hedging, Every Tick Based on Real Ticks. Kompilasi dan backtest dilakukan di mesin MT5 Anda.

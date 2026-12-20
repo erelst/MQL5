@@ -1,0 +1,58 @@
+struct SSMCPoiZone
+{
+   double   top;
+   double   bottom;
+   bool     is_bull;
+   bool     is_mitigated;
+   datetime bar_time;
+   int      poi_kind;       // 1=OB, 2=FVG, 3=RBR, 4=DBD, 5=DBR, 6=RBD, 7=BB, 8=IFVG
+};
+
+struct SSMCStructureCache
+{
+   string          sym;
+   ENUM_TIMEFRAMES tf;
+   int             shift;
+   datetime        bar0_time;
+   datetime        last_closed_bar_time; // Incremental O(1) cursor: last bar already replayed into base state
+   double          idm_mult;
+   bool            idm_req_pivot;
+   bool            idm_no_inside;
+   bool            valid;
+   int             trend;          // 1 = Bullish, -1 = Bearish, 0 = None
+   double          bos_target;
+   double          choch_target;
+   double          leg_high;
+   double          leg_low;
+   datetime        ext_time;       // Timestamp of current leg extreme
+   datetime        leg_start_time; // Timestamp of current leg origin
+   double          atr_val;        // Running Wilder ATR(14)
+   bool            idm_valid;
+   bool            idm_taken;
+   double          idm_level;
+   datetime        idm_confirm_time; // Bar timestamp when active IDM was confirmed (sweep allowed strictly after)
+   int             zone_cnt;
+   SSMCPoiZone     zones[64];
+   // Layer 2: IDM-Coupled Internal Sub-Structure (aktif hanya setelah External IDM tersapu!)
+   bool            int_active;
+   int             int_trend;          // +1 = Bullish, -1 = Bearish, 0 = Inactive
+   double          int_bos_target;
+   double          int_choch_target;
+   double          int_leg_high;
+   double          int_leg_low;
+   datetime        int_ext_time;
+   datetime        int_leg_start_time;
+   bool            int_idm_valid;
+   bool            int_idm_taken;
+   double          int_idm_level;
+   datetime        int_idm_confirm_time;
+   datetime        int_idm_sweep_time;
+   double          int_sweep_extreme;
+   bool            int_post_sweep_bounced;
+   int             int_last_event_dir;
+   datetime        int_last_choch_time;
+   int             int_zone_cnt;
+   SSMCPoiZone     int_zones[64];
+};
+
+struct SMonthlyReportStats
