@@ -10,6 +10,7 @@
 #include <Trade/Trade.mqh>
 #include <Trade/PositionInfo.mqh>
 #include <Trade/SymbolInfo.mqh>
+#include <HybridSMC_PrdZones.mqh>
 
 enum ENUM_GRID_STEP_MODE { GRID_STEP_FIXED = 0, GRID_STEP_DYNAMIC_ATR = 1 };
 enum ENUM_GRID_DIR_MODE  { GRID_DIR_TWO_WAY = 0, GRID_DIR_BUY_ONLY = 1, GRID_DIR_SELL_ONLY = 2 };
@@ -38,6 +39,10 @@ input bool                InpSMCIdmRequirePivot     = true;
 input bool                InpSMCIdmNoInsideBar      = true;
 input ENUM_SMC_ENGINE_MODE InpSMCEngineMode         = SMC_ENGINE_INCREMENTAL;
 input double              InpBodyRatioMult          = 1.0;
+input double              InpMinRejectionWickPct    = 55.0;
+input double              InpImpulseAtrMult         = 0.60;
+input bool                InpEnableBPR              = true;
+input double              InpPropulsionOBFillPct    = 50.0;
 
 input group "=== GRID ==="
 input ENUM_GRID_DIR_MODE  InpGridDirMode            = GRID_DIR_TWO_WAY;
@@ -152,16 +157,6 @@ int  CountEAPositions();
 void CountActiveLayers(int &grid_layers, int &hedge_cnt);
 double CalcBasketNetProfit();
 
-struct SSMCPoiZone
-{
-   double   top;
-   double   bottom;
-   bool     is_bull;
-   bool     is_mitigated;
-   datetime bar_time;
-   int      poi_kind;       // 1=OB, 2=FVG, 3=RBR, 4=DBD, 5=DBR, 6=RBD, 7=BB, 8=IFVG
-};
-
 struct SSMCStructureCache
 {
    string          sym;
@@ -208,23 +203,8 @@ struct SSMCStructureCache
    int             int_zone_cnt;
    SSMCPoiZone     int_zones[64];
 };
-
-struct SMonthlyReportStats
 SSMCStructureCache g_smc_cache[];
 // --- SMC ENGINE (ExpV2 extract) ---
-string SMCPoiKindToStr(const int kind)
-{
-   if(kind == 1) return "OB";
-   if(kind == 2) return "FVG";
-   if(kind == 3) return "RBR";
-   if(kind == 4) return "DBD";
-   if(kind == 5) return "DBR";
-   if(kind == 6) return "RBD";
-   if(kind == 7) return "BB";
-   if(kind == 8) return "IFVG";
-   return "POI";
-}
-
 bool IsInsideBarAt(const MqlRates &rates[], const int idx)
 {
    if(idx < 1 || idx >= ArraySize(rates)) return false;
@@ -329,199 +309,6 @@ bool FindNearestValidIDMBackwards(const MqlRates &rates[], const int leg_start_i
       return true;
    }
    return false;
-}
-
-void AddSMCPoiZone(SSMCPoiZone &zones[], int &zone_cnt, const double top, const double bottom,
-                   const bool is_bull, const datetime t, const int poi_kind)
-{
-   if(top <= bottom) return;
-   for(int i = zone_cnt - 1; i >= MathMax(0, zone_cnt - 12); i--)
-      if(zones[i].bar_time == t && zones[i].is_bull == is_bull && zones[i].poi_kind == poi_kind &&
-         MathAbs(zones[i].top - top) < 1e-8 && MathAbs(zones[i].bottom - bottom) < 1e-8)
-         return;
-
-   if(zone_cnt >= 64)
-   {
-      for(int k = 0; k < 63; k++) zones[k] = zones[k + 1];
-      zone_cnt = 63;
-   }
-   zones[zone_cnt].top          = top;
-   zones[zone_cnt].bottom       = bottom;
-   zones[zone_cnt].is_bull      = is_bull;
-   zones[zone_cnt].is_mitigated = false;
-   zones[zone_cnt].bar_time     = t;
-   zones[zone_cnt].poi_kind     = poi_kind;
-   zone_cnt++;
-}
-
-void CompactSMCPoiZones(SSMCPoiZone &zones[], int &zone_cnt)
-{
-   int w = 0;
-   for(int r = 0; r < zone_cnt; r++)
-   {
-      if(!zones[r].is_mitigated)
-      {
-         if(w != r) zones[w] = zones[r];
-         w++;
-      }
-   }
-   zone_cnt = w;
-}
-
-void MapSMCLegPOIs(const MqlRates &rates[], const int start_idx, const int end_idx,
-                   const bool is_bull, const double atr_val, SSMCPoiZone &zones[], int &zone_cnt)
-{
-   int total_r = ArraySize(rates);
-   int s = MathMax(2, start_idx);
-   int e = MathMin(total_r - 1, end_idx);
-   if(e - s < 2 || atr_val <= 0.0) return;
-
-   // 1. Order Block (OB, kind=1): candle lawan terakhir sebelum dorongan impulsif
-   for(int i = s; i <= e - 1; i++)
-   {
-      double next_body = MathAbs(rates[i + 1].close - rates[i + 1].open);
-      if(is_bull && rates[i].close < rates[i].open && rates[i + 1].close > rates[i + 1].open && next_body >= 0.6 * atr_val)
-         AddSMCPoiZone(zones, zone_cnt, rates[i].high, rates[i].low, true, rates[i].time, 1);
-      if(!is_bull && rates[i].close > rates[i].open && rates[i + 1].close < rates[i + 1].open && next_body >= 0.6 * atr_val)
-         AddSMCPoiZone(zones, zone_cnt, rates[i].high, rates[i].low, false, rates[i].time, 1);
-   }
-
-   // 2. Fair Value Gap (FVG, kind=2): celah ketimpangan harga 3 candle impulsif
-   for(int i = s + 2; i <= e; i++)
-   {
-      if(is_bull && rates[i].low > rates[i - 2].high)
-         AddSMCPoiZone(zones, zone_cnt, rates[i].low, rates[i - 2].high, true, rates[i - 1].time, 2);
-      if(!is_bull && rates[i].high < rates[i - 2].low)
-         AddSMCPoiZone(zones, zone_cnt, rates[i - 2].low, rates[i].high, false, rates[i - 1].time, 2);
-   }
-
-   // 3. RBR (Demand Continuation, kind=3) & DBD (Supply Continuation, kind=4):
-   //    Impuls searah -> 1..3 Base candle berbadan kecil -> Impuls searah
-   for(int i = s + 1; i <= e - 2; i++)
-   {
-      double imp1_body = MathAbs(rates[i - 1].close - rates[i - 1].open);
-      bool imp1_dir = is_bull ? (rates[i - 1].close > rates[i - 1].open) : (rates[i - 1].close < rates[i - 1].open);
-      if(!imp1_dir || imp1_body < 0.6 * atr_val) continue;
-
-      for(int base_len = 1; base_len <= 3; base_len++)
-      {
-         int imp2_idx = i + base_len;
-         if(imp2_idx > e) break;
-
-         bool base_ok = true;
-         double b_hi = rates[i].high, b_lo = rates[i].low;
-         for(int k = i; k < imp2_idx; k++)
-         {
-            double kb = MathAbs(rates[k].close - rates[k].open);
-            double kr = rates[k].high - rates[k].low;
-            if(kr <= 0.0 || kb > 0.55 * atr_val || kb > 0.50 * kr) { base_ok = false; break; }
-            if(rates[k].high > b_hi) b_hi = rates[k].high;
-            if(rates[k].low  < b_lo) b_lo = rates[k].low;
-         }
-         if(!base_ok) continue;
-
-         double imp2_body = MathAbs(rates[imp2_idx].close - rates[imp2_idx].open);
-         bool imp2_dir = is_bull ? (rates[imp2_idx].close > rates[imp2_idx].open && rates[imp2_idx].close > b_hi)
-                                 : (rates[imp2_idx].close < rates[imp2_idx].open && rates[imp2_idx].close < b_lo);
-         if(imp2_dir && imp2_body >= 0.6 * atr_val)
-            AddSMCPoiZone(zones, zone_cnt, b_hi, b_lo, is_bull, rates[i].time, is_bull ? 3 : 4);
-      }
-   }
-
-   // 4. DBR (Drop-Base-Rally Demand Reversal, kind=5) & RBD (Rally-Base-Drop Supply Reversal, kind=6):
-   //    Impuls lawan di ujung ayunan -> 1..3 Base candle berbadan kecil -> Impuls berbalik arah
-   int piv_from = MathMax(2, s - 2);
-   int piv_to   = MathMin(e - 2, s + 6);
-   for(int i = piv_from; i <= piv_to; i++)
-   {
-      double drop_or_rally = MathAbs(rates[i - 1].close - rates[i - 1].open);
-      bool prev_opp = is_bull ? (rates[i - 1].close < rates[i - 1].open) : (rates[i - 1].close > rates[i - 1].open);
-      if(!prev_opp || drop_or_rally < 0.5 * atr_val) continue;
-
-      for(int base_len = 1; base_len <= 3; base_len++)
-      {
-         int imp2_idx = i + base_len;
-         if(imp2_idx > e) break;
-
-         bool base_ok = true;
-         double b_hi = rates[i].high, b_lo = rates[i].low;
-         for(int k = i; k < imp2_idx; k++)
-         {
-            double kb = MathAbs(rates[k].close - rates[k].open);
-            double kr = rates[k].high - rates[k].low;
-            if(kr <= 0.0 || kb > 0.55 * atr_val || kb > 0.50 * kr) { base_ok = false; break; }
-            if(rates[k].high > b_hi) b_hi = rates[k].high;
-            if(rates[k].low  < b_lo) b_lo = rates[k].low;
-         }
-         if(!base_ok) continue;
-
-         double imp2_body = MathAbs(rates[imp2_idx].close - rates[imp2_idx].open);
-         bool imp2_rev = is_bull ? (rates[imp2_idx].close > rates[imp2_idx].open && rates[imp2_idx].close > b_hi)
-                                 : (rates[imp2_idx].close < rates[imp2_idx].open && rates[imp2_idx].close < b_lo);
-         if(imp2_rev && imp2_body >= 0.6 * atr_val)
-            AddSMCPoiZone(zones, zone_cnt, b_hi, b_lo, is_bull, rates[i].time, is_bull ? 5 : 6);
-      }
-   }
-
-   // 5. Breaker Block (BB, kind=7): OB lawan yang gagal menahan harga lalu ditembus body break searah tren baru
-   int bb_from = MathMax(2, s - 4);
-   for(int i = bb_from; i <= e - 2; i++)
-   {
-      if(is_bull && rates[i].close > rates[i].open && rates[i + 1].close < rates[i + 1].open)
-      {
-         double bb_hi = rates[i].high, bb_lo = rates[i].low;
-         for(int k = i + 2; k <= e; k++)
-         {
-            if(rates[k].close > bb_hi)
-            {
-               AddSMCPoiZone(zones, zone_cnt, bb_hi, bb_lo, true, rates[i].time, 7);
-               break;
-            }
-         }
-      }
-      if(!is_bull && rates[i].close < rates[i].open && rates[i + 1].close > rates[i + 1].open)
-      {
-         double bb_hi = rates[i].high, bb_lo = rates[i].low;
-         for(int k = i + 2; k <= e; k++)
-         {
-            if(rates[k].close < bb_lo)
-            {
-               AddSMCPoiZone(zones, zone_cnt, bb_hi, bb_lo, false, rates[i].time, 7);
-               break;
-            }
-         }
-      }
-   }
-
-   // 6. Inversion Fair Value Gap (IFVG, kind=8): FVG lawan yang tertembus body break searah tren baru
-   int ifvg_from = MathMax(4, s - 4);
-   for(int i = ifvg_from; i <= e - 1; i++)
-   {
-      if(is_bull && rates[i].high < rates[i - 2].low)
-      {
-         double gap_hi = rates[i - 2].low, gap_lo = rates[i].high;
-         for(int k = i + 1; k <= e; k++)
-         {
-            if(rates[k].close > gap_hi)
-            {
-               AddSMCPoiZone(zones, zone_cnt, gap_hi, gap_lo, true, rates[i - 1].time, 8);
-               break;
-            }
-         }
-      }
-      if(!is_bull && rates[i].low > rates[i - 2].high)
-      {
-         double gap_hi = rates[i].low, gap_lo = rates[i - 2].high;
-         for(int k = i + 1; k <= e; k++)
-         {
-            if(rates[k].close < gap_lo)
-            {
-               AddSMCPoiZone(zones, zone_cnt, gap_hi, gap_lo, false, rates[i - 1].time, 8);
-               break;
-            }
-         }
-      }
-   }
 }
 
 void ResetInternalSMCState(SSMCStructureCache &st)
@@ -770,7 +557,7 @@ void StepInternalSMCStructureBar(const MqlRates &rates[], const int i, const dou
       if(c < st.int_choch_target)
       {
          st.int_zone_cnt = 0;
-         MapSMCLegPOIs(rates, int_ext_idx, i, false, st.atr_val, st.int_zones, st.int_zone_cnt);
+         MapSMCLegPOIs(rates, int_ext_idx, i, false, st.atr_val, st.sym, st.int_zones, st.int_zone_cnt);
          st.int_trend              = -1;
          st.int_choch_target       = st.int_leg_high;
          st.int_bos_target         = l;
@@ -800,7 +587,7 @@ void StepInternalSMCStructureBar(const MqlRates &rates[], const int i, const dou
             for(int k = int_start_idx; k <= i; k++)
                if(rates[k].low < new_hl) { new_hl = rates[k].low; new_hl_idx = k; }
 
-            MapSMCLegPOIs(rates, new_hl_idx, i, true, st.atr_val, st.int_zones, st.int_zone_cnt);
+            MapSMCLegPOIs(rates, new_hl_idx, i, true, st.atr_val, st.sym, st.int_zones, st.int_zone_cnt);
             st.int_choch_target       = new_hl;
             st.int_leg_low            = new_hl;
             st.int_leg_high           = h;
@@ -833,7 +620,7 @@ void StepInternalSMCStructureBar(const MqlRates &rates[], const int i, const dou
       if(c > st.int_choch_target)
       {
          st.int_zone_cnt = 0;
-         MapSMCLegPOIs(rates, int_ext_idx, i, true, st.atr_val, st.int_zones, st.int_zone_cnt);
+         MapSMCLegPOIs(rates, int_ext_idx, i, true, st.atr_val, st.sym, st.int_zones, st.int_zone_cnt);
          st.int_trend              = 1;
          st.int_choch_target       = st.int_leg_low;
          st.int_bos_target         = h;
@@ -863,7 +650,7 @@ void StepInternalSMCStructureBar(const MqlRates &rates[], const int i, const dou
             for(int k = int_start_idx; k <= i; k++)
                if(rates[k].high > new_lh) { new_lh = rates[k].high; new_lh_idx = k; }
 
-            MapSMCLegPOIs(rates, new_lh_idx, i, false, st.atr_val, st.int_zones, st.int_zone_cnt);
+            MapSMCLegPOIs(rates, new_lh_idx, i, false, st.atr_val, st.sym, st.int_zones, st.int_zone_cnt);
             st.int_choch_target       = new_lh;
             st.int_leg_high           = new_lh;
             st.int_leg_low            = l;
@@ -903,19 +690,9 @@ void StepSMCStructureBar(const MqlRates &rates[], const int i, const int atr_p, 
    double h = rates[i].high, l = rates[i].low, c = rates[i].close;
    double min_idm_dist = (idm_mult > 0.0) ? (st.atr_val * idm_mult) : 0.0;
 
-   // Body-Close Invalidation per zona pada bar historis tertutup (External & Internal)
-   for(int z = 0; z < st.zone_cnt; z++)
-   {
-      if(st.zones[z].is_mitigated) continue;
-      if(st.zones[z].is_bull  && c < st.zones[z].bottom) st.zones[z].is_mitigated = true;
-      if(!st.zones[z].is_bull && c > st.zones[z].top)    st.zones[z].is_mitigated = true;
-   }
-   for(int z = 0; z < st.int_zone_cnt; z++)
-   {
-      if(st.int_zones[z].is_mitigated) continue;
-      if(st.int_zones[z].is_bull  && c < st.int_zones[z].bottom) st.int_zones[z].is_mitigated = true;
-      if(!st.int_zones[z].is_bull && c > st.int_zones[z].top)    st.int_zones[z].is_mitigated = true;
-   }
+   // PRD body-close / partial mitigation gate (External & Internal)
+   SMC_MitigateZonesOnBar(rates[i].open, c, st.zones, st.zone_cnt);
+   SMC_MitigateZonesOnBar(rates[i].open, c, st.int_zones, st.int_zone_cnt);
 
    int ext_idx       = i - 1;
    int leg_start_idx = 0;
@@ -938,7 +715,7 @@ void StepSMCStructureBar(const MqlRates &rates[], const int i, const int atr_p, 
       if(c < st.choch_target)
       {
          st.zone_cnt = 0;
-         MapSMCLegPOIs(rates, ext_idx, i, false, st.atr_val, st.zones, st.zone_cnt);
+         MapSMCLegPOIs(rates, ext_idx, i, false, st.atr_val, st.sym, st.zones, st.zone_cnt);
          st.trend            = -1;
          st.choch_target     = st.leg_high;
          st.bos_target       = l;
@@ -966,7 +743,7 @@ void StepSMCStructureBar(const MqlRates &rates[], const int i, const int atr_p, 
             for(int k = leg_start_idx; k <= i; k++)
                if(rates[k].low < new_hl) { new_hl = rates[k].low; new_hl_idx = k; }
 
-            MapSMCLegPOIs(rates, new_hl_idx, i, true, st.atr_val, st.zones, st.zone_cnt);
+            MapSMCLegPOIs(rates, new_hl_idx, i, true, st.atr_val, st.sym, st.zones, st.zone_cnt);
             st.choch_target     = new_hl;
             st.leg_low          = new_hl;
             st.leg_high         = h;
@@ -997,7 +774,7 @@ void StepSMCStructureBar(const MqlRates &rates[], const int i, const int atr_p, 
       if(c > st.choch_target)
       {
          st.zone_cnt = 0;
-         MapSMCLegPOIs(rates, ext_idx, i, true, st.atr_val, st.zones, st.zone_cnt);
+         MapSMCLegPOIs(rates, ext_idx, i, true, st.atr_val, st.sym, st.zones, st.zone_cnt);
          st.trend            = 1;
          st.choch_target     = st.leg_low;
          st.bos_target       = h;
@@ -1025,7 +802,7 @@ void StepSMCStructureBar(const MqlRates &rates[], const int i, const int atr_p, 
             for(int k = leg_start_idx; k <= i; k++)
                if(rates[k].high > new_lh) { new_lh = rates[k].high; new_lh_idx = k; }
 
-            MapSMCLegPOIs(rates, new_lh_idx, i, false, st.atr_val, st.zones, st.zone_cnt);
+            MapSMCLegPOIs(rates, new_lh_idx, i, false, st.atr_val, st.sym, st.zones, st.zone_cnt);
             st.choch_target     = new_lh;
             st.leg_high         = new_lh;
             st.leg_low          = l;
@@ -1803,6 +1580,7 @@ bool PriceInZone(const double price, const bool want_buy)
    {
       SSMCPoiZone zone = g_smc_cache[idx].zones[z];
       if(zone.is_mitigated) continue;
+      if(!zone.prd_valid) continue;
       if(want_buy && !zone.is_bull) continue;
       if(!want_buy && zone.is_bull) continue;
       double top=zone.top, bot=zone.bottom; if(top<bot){double t=top;top=bot;bot=t;}

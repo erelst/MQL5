@@ -2,6 +2,7 @@
 
 ## File utama
 - `HybridICTSMC_GridHedge.mq5` — EA untuk MetaTrader 5 (akun **Hedging**).
+- `MQL5/Include/HybridSMC_PrdZones.mqh` — mesin pemetaan zona ICT/SMC **baku PRD** (flag `prd_valid`, BPR, BB sweep, dan gate parameter). Dipakai juga oleh `StopReverse_ExpV2.mq5`.
 
 ## Cara pakai
 1. Salin folder `Hybrid ICT_SMC` ke `MQL5/Experts/` (atau compile dari path repo ini).

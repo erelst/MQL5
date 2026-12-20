@@ -196,10 +196,14 @@ check('b2_gate_ok   = g_be_list[i].b2_trail_triggered;' in code, "Missing hardco
 check('[RT TRAIL TP]' in code, "Missing [RT TRAIL TP] realtime trailing TP")
 check('[TRAIL TP]' in code, "Legacy RelVol [TRAIL TP] must still exist alongside RT Trail TP")
 
-# 11. SMC Dual-Layer + POI Fix + Shared Confirmation + Quality Scoring + Guards + News
-check('if(st.zones[z].is_bull  && c < st.zones[z].bottom) st.zones[z].is_mitigated = true;' in code, "Missing Body-Close POI invalidation fix")
-check('if(!st.zones[z].is_bull && c > st.zones[z].top)    st.zones[z].is_mitigated = true;' in code, "Missing Body-Close POI invalidation fix (bear)")
-check('if(st.int_zones[z].is_bull  && c < st.int_zones[z].bottom) st.int_zones[z].is_mitigated = true;' in code, "Missing Internal Body-Close POI invalidation fix")
+# 11. SMC Dual-Layer + PRD zone gates + Shared Confirmation + Quality Scoring + Guards + News
+check('#include <HybridSMC_PrdZones.mqh>' in code, "Missing HybridSMC_PrdZones.mqh include")
+check('SMC_MitigateZonesOnBar(rates[i].open, c, st.zones, st.zone_cnt);' in code, "Missing PRD SMC_MitigateZonesOnBar for external zones")
+check('SMC_MitigateZonesOnBar(rates[i].open, c, st.int_zones, st.int_zone_cnt);' in code, "Missing PRD SMC_MitigateZonesOnBar for internal zones")
+check('if(!g_smc_cache[cidx].zones[z].prd_valid) continue;' in code, "Missing prd_valid gate on external POI scan")
+check('input int                   InpMinFVGPoints       = 30;' in code, "Missing InpMinFVGPoints")
+check('input bool                  InpRequireImbalance   = true;' in code, "Missing InpRequireImbalance")
+check('input bool                  InpEnableBPR          = true;' in code, "Missing InpEnableBPR")
 check('input double                InpSMCIdmAtrMult    = 1.00;' in code, "Missing InpSMCIdmAtrMult = 1.00")
 check('input bool                  InpSMCIdmRequirePivot = true;' in code, "Missing InpSMCIdmRequirePivot = true")
 check('input bool                  InpSMCIdmNoInsideBar  = true;' in code, "Missing InpSMCIdmNoInsideBar = true")

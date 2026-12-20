@@ -43,6 +43,9 @@ def check(cond, msg):
 
 
 code = SRC.read_text(encoding="utf-8")
+inc = (SRC.parent.parent / "Include" / "HybridSMC_PrdZones.mqh")
+if inc.is_file():
+    code = code + "\n" + inc.read_text(encoding="utf-8")
 clean = strip_comments_and_strings(code)
 lines = code.splitlines()
 
@@ -58,6 +61,8 @@ required = [
     "OnTradeTransaction", "ACCOUNT_NAME", "ACCOUNT_LOGIN",
     "HGS_COMMENT_PREFIX", "win_baskets", "grid_orders", "max_bal_gain",
     "File persistensi", "STRATEGY TESTER: persistensi OFF",
+    "HybridSMC_PrdZones.mqh", "prd_valid", "InpEnableBPR", "InpRequireImbalance",
+    "MapSMCLegPOIs", "SMC_MitigateZonesOnBar", "BPR",
 ]
 for tok in required:
     check(tok in code, f"Missing required token: {tok}")

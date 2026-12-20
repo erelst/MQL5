@@ -10,6 +10,7 @@
 #include <Trade/Trade.mqh>
 #include <Trade/PositionInfo.mqh>
 #include <Trade/SymbolInfo.mqh>
+#include <HybridSMC_PrdZones.mqh>
 
 enum ENUM_GRID_STEP_MODE { GRID_STEP_FIXED = 0, GRID_STEP_DYNAMIC_ATR = 1 };
 enum ENUM_GRID_DIR_MODE  { GRID_DIR_TWO_WAY = 0, GRID_DIR_BUY_ONLY = 1, GRID_DIR_SELL_ONLY = 2 };
@@ -38,6 +39,10 @@ input bool                InpSMCIdmRequirePivot     = true;
 input bool                InpSMCIdmNoInsideBar      = true;
 input ENUM_SMC_ENGINE_MODE InpSMCEngineMode         = SMC_ENGINE_INCREMENTAL;
 input double              InpBodyRatioMult          = 1.0;
+input double              InpMinRejectionWickPct    = 55.0;
+input double              InpImpulseAtrMult         = 0.60;
+input bool                InpEnableBPR              = true;
+input double              InpPropulsionOBFillPct    = 50.0;
 
 input group "=== GRID ==="
 input ENUM_GRID_DIR_MODE  InpGridDirMode            = GRID_DIR_TWO_WAY;

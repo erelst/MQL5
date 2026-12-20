@@ -505,6 +505,7 @@ bool PriceInZone(const double price, const bool want_buy)
    {
       SSMCPoiZone zone = g_smc_cache[idx].zones[z];
       if(zone.is_mitigated) continue;
+      if(!zone.prd_valid) continue;
       if(want_buy && !zone.is_bull) continue;
       if(!want_buy && zone.is_bull) continue;
       double top=zone.top, bot=zone.bottom; if(top<bot){double t=top;top=bot;bot=t;}

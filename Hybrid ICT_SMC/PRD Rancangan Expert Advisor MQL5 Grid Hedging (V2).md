@@ -55,10 +55,20 @@ EA hanya menganggap zona valid apabila memenuhi kriteria struktural yang baku da
 * **Drop-Base-Drop (DBD):** Pola kelanjutan tren turun (*Supply Zone* baru) dengan 1–4 candle *base* sempit yang diikuti impuls turun kuat (*imbalance*).  
 * **Rally-Base-Drop (RBD):** Pola pembalikan puncak (*Supply Zone* utama) yang menolak *swing high* sebelumnya dan diikuti *displacement* turun pemecah struktur (*MSS*).  
 * **Drop-Base-Rally (DBR):** Pola pembalikan dasar (*Demand Zone* utama) yang menyapu *swing low* sebelumnya dan diikuti *displacement* naik pemecah struktur (*MSS*).
+9. **Balanced Price Range (BPR):** Overlap seimbang antara dua FVG berlawanan arah pada leg yang sama (*balanced overlap*). Valid jika lebar overlap ≥ `MinFVGPoints`. Digunakan sebagai zona reaksi / konfluensi (prioritas tinggi pada scoring sinyal).
+10. **Inversion Fair Value Gap (IFVG):** FVG lawan arah yang tertembus *body close* searah tren baru (kind=8).
+
+##### 3.2.1. Implementasi Kode (Gate Baku & Modul Bersama)
+
+* **Modul bersama:** `MQL5/Include/HybridSMC_PrdZones.mqh` (dipakai **Hybrid ICT/SMC Grid-Hedge EA** dan **StopReverse_ExpV2**).
+* Setiap zona disimpan dengan flag **`prd_valid`**. Hanya zona dengan `prd_valid = true` dan **belum termitigasi** yang boleh memicu entry / skor sinyal.
+* **Mitigasi:** OB, RBR/DBD/RBD/DBR, BB memakai invalidasi *body close* penuh melewati batas zona; tipe lain memakai aturan close vs batas zona (lihat `SMC_MitigateZonesOnBar`).
+* **Parameter gate utama:** `MinFVGPoints`, `MaxBaseCandles`, `RequireImbalance`, `ImpulseAtrMult` (minimal body impuls × ATR), `MinRejectionWickPct` (RB), `PropulsionOBFillPct` (PB), `EnableBPR`.
+* **Katalog `poi_kind`:** 1=OB, 2=FVG, 3=RBR, 4=DBD, 5=DBR, 6=RBD, 7=BB, 8=IFVG, 9=BPR, 10=MB, 11=RB, 12=PB, 13=LV, 14=BSL, 15=SSL.
 
 #### 3.3. Pemicu Entri Awal (Pure Price Action Entry) & Mesin Grid
 
-* **Pemicu Initial Entry (M1):** Harga memasuki zona ICT/SMC atau Supply/Demand M5 yang telah tervalidasi dan belum termitigasi, lalu muncul konfirmasi *price action* murni di M1 berupa *Candlestick Engulfing*, *Pin Bar / Rejection Wick*, atau *Micro Market Structure Shift (MSS)* searah zona.  
+* **Pemicu Initial Entry (M1):** Harga memasuki zona ICT/SMC atau Supply/Demand M5 dengan **`prd_valid = true`** dan belum termitigasi, lalu muncul konfirmasi *price action* murni di M1 berupa *Candlestick Engulfing*, *Pin Bar / Rejection Wick*, atau *Micro Market Structure Shift (MSS)* searah zona.  
 * **Mode Arah Grid:** Mendukung mode *Two-Way* (Buy & Sell independen sesuai zona masing-masing), *Buy Only*, atau *Sell Only*.  
 * **Jarak Grid (Grid Step) & Kalibrasi Multi-Aset:**  
   * *Fixed Step:* Jarak tetap dalam poin yang diskalakan otomatis berdasarkan profil aset dan `SYMBOL_DIGITS` (50–100 poin Forex, 150–300 poin XAUUSD, 1.500–3.500 poin US100, dan 5.000–15.000 poin BTCUSD).  
@@ -115,6 +125,10 @@ EA hanya menganggap zona valid apabila memenuhi kriteria struktural yang baku da
 |  | `MinFVGPoints` | `int` | `30` | Ukuran minimum celah Fair Value Gap (poin) |
 |  | `MaxBaseCandles` | `int` | `4` | Maksimal jumlah candle konsolidasi pada Base RBR/DBD/RBD/DBR |
 |  | `RequireImbalance` | `bool` | `true` | Mewajibkan FVG/imbalance untuk validasi OB & Supply/Demand |
+|  | `MinRejectionWickPct` | `double` | `55.0` | Min ekor rejection (RB), persen rentang candle |
+|  | `ImpulseAtrMult` | `double` | `0.60` | Min body impuls (× ATR) untuk OB, S&D, BB, PB |
+|  | `EnableBPR` | `bool` | `true` | Deteksi Balanced Price Range (overlap FVG) |
+|  | `PropulsionOBFillPct` | `double` | `50.0` | Max isian OB induk untuk Propulsion Block (%) |
 | **Grid Settings** | `GridStepMode` | `enum` | `DYNAMIC_ATR` | Mode jarak grid (`FIXED` atau `DYNAMIC_ATR`) |
 |  | `BaseGridStepPoints` | `int` | `80` | Jarak dasar antar layer (poin) |
 |  | `ATR_Multiplier` | `double` | `1.5` | Pengali nilai ATR M5 untuk jarak grid dinamis |
