@@ -458,10 +458,24 @@ double NormalizeLots(const double raw)
 
 double LotForLayer(const int layer) { double lot = InpInitialLot; for(int i=1;i<layer;i++) lot*=InpLotMultiplier; return NormalizeLots(lot); }
 
+long CurrentSpreadPoints()
+{
+   if(!g_sym.Name(_Symbol)) return -1;
+   g_sym.RefreshRates();
+   long spr = (long)SymbolInfoInteger(_Symbol, SYMBOL_SPREAD);
+   if(spr <= 0)
+   {
+      double step = GetSmartPointStep();
+      if(step > 0.0) spr = (long)MathRound((g_sym.Ask() - g_sym.Bid()) / step);
+   }
+   return spr;
+}
+
 bool SpreadOK()
 {
-   if(!g_sym.Name(_Symbol)) return false; g_sym.RefreshRates();
-   return ((g_sym.Ask()-g_sym.Bid())/GetSmartPointStep() <= InpMaxSpreadPoints);
+   long spr = CurrentSpreadPoints();
+   if(spr < 0) return false;
+   return (spr <= (long)InpMaxSpreadPoints);
 }
 
 bool SessionOK()
@@ -612,8 +626,36 @@ bool MarketFiltersOK()
    return true;
 }
 
+void LogEntryDiagnostics()
+{
+   if(!InpLogEntryDiagnostics) return;
+   datetime m5 = iTime(_Symbol, PERIOD_M5, 0);
+   if(m5 == 0 || m5 == g_last_entry_diag_m5) return;
+   g_last_entry_diag_m5 = m5;
+   int idx = GetOrBuildSMCBaseCache(_Symbol, InpZoneTimeframe, 0);
+   int zc = 0, pv = 0;
+   bool smc_valid = false;
+   if(idx >= 0)
+   {
+      smc_valid = g_smc_cache[idx].valid;
+      zc = g_smc_cache[idx].zone_cnt;
+      for(int z = 0; z < zc; z++)
+         if(g_smc_cache[idx].zones[z].prd_valid && !g_smc_cache[idx].zones[z].is_mitigated) pv++;
+   }
+   g_sym.RefreshRates();
+   double mid = (g_sym.Ask() + g_sym.Bid()) * 0.5;
+   long spr = CurrentSpreadPoints();
+   PrintFormat("[HICTSMC DIAG] spread=%I64d/%d spr_ok=%s sess=%s filt=%s smc_valid=%s zones=%d prd_live=%d inZ_buy=%s inZ_sell=%s PA_buy=%s PA_sell=%s",
+               spr, InpMaxSpreadPoints,
+               SpreadOK() ? "Y" : "N", SessionOK() ? "Y" : "N", MarketFiltersOK() ? "Y" : "N",
+               smc_valid ? "Y" : "N", zc, pv,
+               PriceInZone(mid, true) ? "Y" : "N", PriceInZone(mid, false) ? "Y" : "N",
+               PriceActionConfirm(true) ? "Y" : "N", PriceActionConfirm(false) ? "Y" : "N");
+}
+
 void TryInitialEntries()
 {
+   LogEntryDiagnostics();
    if(CountEAPositions()>0 || !g_ea_enabled || !SpreadOK() || !SessionOK() || !MarketFiltersOK()) return;
    g_sym.RefreshRates(); double mid=(g_sym.Ask()+g_sym.Bid())*0.5;
    if(InpGridDirMode!=GRID_DIR_SELL_ONLY && PriceInZone(mid,true) && PriceActionConfirm(true)) OpenMarket(true,"I0",LotForLayer(1));
@@ -644,6 +686,17 @@ int OnInit()
    g_stats_fullpath = GetStatsFullPath();
    if(!g_is_tester) Print("[HICTSMC] File persistensi: ", g_stats_fullpath);
    ReconstructCycleOnInit();
+   int warm = GetOrBuildSMCBaseCache(_Symbol, InpZoneTimeframe, 0);
+   int zc = 0, pv = 0;
+   if(warm >= 0)
+   {
+      zc = g_smc_cache[warm].zone_cnt;
+      for(int z = 0; z < zc; z++)
+         if(g_smc_cache[warm].zones[z].prd_valid && !g_smc_cache[warm].zones[z].is_mitigated) pv++;
+   }
+   PrintFormat("[HICTSMC] OnInit %s tester=%d point=%.5f spread=%I64d maxSpread=%d SMC_valid=%s zones=%d prd_live=%d (chart TF bebas; zona=%s)",
+               _Symbol, (int)g_is_tester, SymbolInfoDouble(_Symbol, SYMBOL_POINT), CurrentSpreadPoints(), InpMaxSpreadPoints,
+               (warm >= 0 && g_smc_cache[warm].valid) ? "Y" : "N", zc, pv, EnumToString(InpZoneTimeframe));
    CreateDashboardUI(); UpdateDashboardUI();
    EventSetTimer(1);
    return INIT_SUCCEEDED;

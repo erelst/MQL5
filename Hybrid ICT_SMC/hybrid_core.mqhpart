@@ -22,7 +22,8 @@ enum ENUM_SMC_ENGINE_MODE { SMC_ENGINE_INCREMENTAL = 0, SMC_ENGINE_FULL = 1 };
 input group "=== GENERAL ==="
 input ulong               InpMagicNumber            = 20261217;
 input int                 InpSlippage               = 30;
-input int                 InpMaxSpreadPoints        = 20;
+input int                 InpMaxSpreadPoints        = 80;              // Max spread (points); 20 sering memblok XAU/index
+input bool                InpLogEntryDiagnostics    = false;           // Log gate entry 1x per bar M5 (Journal)
 input string              InpTradeSessionStart      = "01:00";
 input string              InpTradeSessionEnd        = "22:00";
 input double              InpMaxADX_Filter          = 30.0;
@@ -150,6 +151,7 @@ datetime       g_last_m5_bar = 0;
 double         g_peak_basket_profit = 0.0;
 double         g_trailing_floor = 0.0;
 bool           g_trailing_active = false;
+datetime       g_last_entry_diag_m5 = 0;
 
 // Forward declarations (SMC + trading)
 int  GetOrBuildSMCBaseCache(const string sym, const ENUM_TIMEFRAMES tf, const int shift);
