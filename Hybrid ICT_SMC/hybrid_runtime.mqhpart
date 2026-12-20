@@ -597,9 +597,23 @@ void TryAddGridLayers()
    }
 }
 
+bool MarketFiltersOK()
+{
+   double ml = AccountInfoDouble(ACCOUNT_MARGIN_LEVEL);
+   if(ml > 0.0 && ml < InpMinMarginLevel) return false;
+   int adx_h = iADX(_Symbol, PERIOD_M5, 14);
+   if(adx_h != INVALID_HANDLE)
+   {
+      double b[];
+      if(CopyBuffer(adx_h, 0, 0, 1, b) == 1 && b[0] > InpMaxADX_Filter) { IndicatorRelease(adx_h); return false; }
+      IndicatorRelease(adx_h);
+   }
+   return true;
+}
+
 void TryInitialEntries()
 {
-   if(CountEAPositions()>0 || !g_ea_enabled || !SpreadOK() || !SessionOK()) return;
+   if(CountEAPositions()>0 || !g_ea_enabled || !SpreadOK() || !SessionOK() || !MarketFiltersOK()) return;
    g_sym.RefreshRates(); double mid=(g_sym.Ask()+g_sym.Bid())*0.5;
    if(InpGridDirMode!=GRID_DIR_SELL_ONLY && PriceInZone(mid,true) && PriceActionConfirm(true)) OpenMarket(true,"I0",LotForLayer(1));
    else if(InpGridDirMode!=GRID_DIR_BUY_ONLY && PriceInZone(mid,false) && PriceActionConfirm(false)) OpenMarket(false,"I0",LotForLayer(1));
