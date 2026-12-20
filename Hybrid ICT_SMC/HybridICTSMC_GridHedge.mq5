@@ -1902,7 +1902,7 @@ bool SendMarketOrder(const bool is_buy, const double lots, const string cmt)
          return false;
       }
       if(rc == TRADE_RETCODE_REQUOTE || rc == TRADE_RETCODE_PRICE_OFF || rc == TRADE_RETCODE_PRICE_CHANGED ||
-         rc == TRADE_RETCODE_TIMEOUT || rc == TRADE_RETCODE_TOO_FREQUENT_REQUESTS)
+         rc == TRADE_RETCODE_TIMEOUT || rc == TRADE_RETCODE_TOO_MANY_REQUESTS || rc == TRADE_RETCODE_LOCKED)
       {
          Sleep(100);
          continue;
