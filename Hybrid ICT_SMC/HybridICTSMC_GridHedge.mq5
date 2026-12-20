@@ -2180,7 +2180,9 @@ void TryOpenHedge()
 
 void TryAddGridLayers()
 {
-   int buy_layers=0, sell_layers=0; double last_buy=0, last_sell=0;
+   int buy_layers=0, sell_layers=0;
+   double last_buy=0, last_sell=0;
+   int buy_layer_track=-1, sell_layer_track=-1;
    for(int i=PositionsTotal()-1;i>=0;i--)
    {
       if(!g_pos.SelectByIndex(i)) continue;
@@ -2188,8 +2190,17 @@ void TryAddGridLayers()
       if((ulong)g_pos.Magic()!=InpMagicNumber) continue;
       string kind; int layer; ParseHGSTag(g_pos.Comment(),kind,layer);
       if(kind!="I" && kind!="G") continue;
-      if(g_pos.PositionType()==POSITION_TYPE_BUY){ buy_layers=MathMax(buy_layers,(kind=="G")?layer:0); last_buy=g_pos.PriceOpen(); }
-      else { sell_layers=MathMax(sell_layers,(kind=="G")?layer:0); last_sell=g_pos.PriceOpen(); }
+      int eff_layer = (kind=="G") ? layer : 0;
+      if(g_pos.PositionType()==POSITION_TYPE_BUY)
+      {
+         if(kind=="G") buy_layers=MathMax(buy_layers,layer);
+         if(eff_layer>buy_layer_track){ buy_layer_track=eff_layer; last_buy=g_pos.PriceOpen(); }
+      }
+      else
+      {
+         if(kind=="G") sell_layers=MathMax(sell_layers,layer);
+         if(eff_layer>sell_layer_track){ sell_layer_track=eff_layer; last_sell=g_pos.PriceOpen(); }
+      }
    }
    g_sym.RefreshRates();
    if(InpGridDirMode!=GRID_DIR_SELL_ONLY && buy_layers<InpMaxGridOrders && last_buy>0)
