@@ -67,6 +67,7 @@ required = [
     "InpMaxSpreadATR_Ratio", "InpMaxCandleATR_Multiple", "STATS_SCHEMA 2",
     "IsPinBarM1", "IsMicroMssM1", "ManageHedgePositions", "DrawActiveZones",
     "SMC_ImpulseBreaksStructure", "leg_start_time",
+    "InpExperimentalFlipEntry", "ExecBuy", "BasketLockedSide",
 ]
 for tok in required:
     check(tok in code, f"Missing required token: {tok}")
@@ -82,6 +83,7 @@ check("TRADE_RETCODE_TRADE_CONTEXT_BUSY" not in code and "TRADE_RETCODE_TOO_FREQ
       "Use official MQL5 retry retcodes only")
 check("TRADE_RETCODE_TOO_MANY_REQUESTS" in code, "Too many requests retcode")
 check("StringToUpper(_Symbol)" not in code, "StringToUpper needs mutable string copy")
+check("ExecBuy(is_buy)" in code, "Experimental flip at OpenMarket only")
 
 defined_funcs = set(re.findall(r"^\s*(?:void|int|bool|double|string|ulong)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(", clean, re.M))
 for fn in ["OnInit", "OnDeinit", "OnTick", "OnTimer", "CountEAPositions", "CalcBasketNetProfit"]:

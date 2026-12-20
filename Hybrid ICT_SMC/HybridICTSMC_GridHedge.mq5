@@ -3,7 +3,7 @@
 //|        Hybrid ICT/SMC Grid-Hedge Scalper EA (PRD V2)               |
 //+------------------------------------------------------------------+
 #property copyright "Hybrid ICT/SMC Grid-Hedge"
-#property version   "2.10"
+#property version   "2.11"
 #property description "Grid + Dynamic Hedging berbasis ICT/SMC. Dashboard statistik persisten per akun."
 #property strict
 
@@ -86,6 +86,10 @@ input double              InpMaxMarginUsagePercent  = 20.0;
 input double              InpMinMarginLevel_Index   = 800.0;
 input double              InpMinMarginLevel_Crypto  = 1000.0;
 input double              InpDailyLossLimitMoney    = 0.0;
+
+input group "=== EXPERIMENTAL (diagnosa arah) ==="
+input bool                InpExperimentalFlipEntry  = false;  // true: hanya balik BUY/SELL di OpenMarket; logika sinyal tetap
+input bool                InpPauseGridWhenHedged     = true;   // non-experimental: jangan tambah layer saat hedge aktif
 
 #define CLR_PANEL_BG   C'8,10,14'
 #define CLR_CARD_BG    C'16,19,27'
@@ -197,6 +201,9 @@ void DestroyZoneDraw();
 void ReconstructTrailingOnInit();
 void ManageHedgePositions();
 void AddDailyRealizedLoss(const double pnl);
+bool ExecFlipActive();
+bool ExecBuy(const bool signal_buy);
+int  BasketLockedSide(); // 1=buy basket, -1=sell, 0=flat
 
 struct SSMCStructureCache
 {
@@ -1463,7 +1470,8 @@ void UpdateDashboardUI()
       if(g_pos.PositionType() == POSITION_TYPE_BUY) bv += g_pos.Volume(); else sv += g_pos.Volume();
    }
    ObjectSetString(0, g_prefix + "V10", OBJPROP_TEXT, StringFormat("Spread %I64d / %d | Net %.2f / %.2f | Hedge %s", spr_d, InpMaxSpreadPoints, bv, sv, (act_hedge > 0 ? "ON" : "OFF")));
-   ObjectSetString(0, g_prefix + "V9", OBJPROP_TEXT, g_ea_enabled ? "ACTIVE" : "PAUSED");
+   string st = g_ea_enabled ? (InpExperimentalFlipEntry ? "ACTIVE|FLIP" : "ACTIVE") : "PAUSED";
+   ObjectSetString(0, g_prefix + "V9", OBJPROP_TEXT, st);
    if(g_is_tester)
       ObjectSetString(0, g_prefix + "VF", OBJPROP_TEXT, "STRATEGY TESTER: persistensi OFF");
    else
@@ -1593,6 +1601,7 @@ void ProcessDealStats(const ulong deal_ticket)
    if(PositionSelectByTicket(pos_id)) return;
    double net = PositionNetClosed(pos_id);
    RegisterClosedTrade(net);
+   AddDailyRealizedLoss(net);
    if(g_closed_pos_cnt < 256)
    {
       g_closed_pos_ids[g_closed_pos_cnt] = pos_id;
@@ -2104,11 +2113,45 @@ bool PriceInZone(const double price, const bool want_buy)
    return false;
 }
 
+bool ExecFlipActive() { return InpExperimentalFlipEntry; }
+
+bool ExecBuy(const bool signal_buy)
+{
+   return InpExperimentalFlipEntry ? !signal_buy : signal_buy;
+}
+
+int BasketLockedSide()
+{
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      if(!g_pos.SelectByIndex(i)) continue;
+      if(g_pos.Symbol() != _Symbol) continue;
+      if((ulong)g_pos.Magic() != InpMagicNumber) continue;
+      string kind; int layer; ParseHGSTag(g_pos.Comment(), kind, layer);
+      if(kind != "I") continue;
+      return (g_pos.PositionType() == POSITION_TYPE_BUY) ? 1 : -1;
+   }
+   double bv = 0.0, sv = 0.0;
+   for(int j = PositionsTotal() - 1; j >= 0; j--)
+   {
+      if(!g_pos.SelectByIndex(j)) continue;
+      if(g_pos.Symbol() != _Symbol) continue;
+      if((ulong)g_pos.Magic() != InpMagicNumber) continue;
+      string k2; int l2; ParseHGSTag(g_pos.Comment(), k2, l2);
+      if(k2 != "I" && k2 != "G") continue;
+      if(g_pos.PositionType() == POSITION_TYPE_BUY) bv += g_pos.Volume(); else sv += g_pos.Volume();
+   }
+   if(bv > sv + 1e-12) return 1;
+   if(sv > bv + 1e-12) return -1;
+   return 0;
+}
+
 bool OpenMarket(const bool is_buy, const string tag, const double lots, const bool new_cycle = false)
 {
-   if(!ExecutionPreflight(is_buy, lots, new_cycle)) return false;
+   bool exec_buy = ExecBuy(is_buy);
+   if(!ExecutionPreflight(exec_buy, lots, new_cycle)) return false;
    string cmt = HGS_COMMENT_PREFIX + tag;
-   return SendMarketOrder(is_buy, lots, cmt);
+   return SendMarketOrder(exec_buy, lots, cmt);
 }
 
 void CloseAllBasket(const string reason)
@@ -2180,6 +2223,13 @@ void TryOpenHedge()
 
 void TryAddGridLayers()
 {
+   if(!InpExperimentalFlipEntry)
+   {
+      int gl_pause = 0, hc_pause = 0;
+      CountActiveLayers(gl_pause, hc_pause);
+      if(InpPauseGridWhenHedged && hc_pause > 0) return;
+   }
+   int lock_side = InpExperimentalFlipEntry ? 0 : BasketLockedSide();
    int buy_layers=0, sell_layers=0;
    double last_buy=0, last_sell=0;
    int buy_layer_track=-1, sell_layer_track=-1;
@@ -2203,12 +2253,16 @@ void TryAddGridLayers()
       }
    }
    g_sym.RefreshRates();
-   if(InpGridDirMode!=GRID_DIR_SELL_ONLY && buy_layers<InpMaxGridOrders && last_buy>0)
+   bool allow_buy_grid = (InpGridDirMode != GRID_DIR_SELL_ONLY);
+   bool allow_sell_grid = (InpGridDirMode != GRID_DIR_BUY_ONLY);
+   if(!InpExperimentalFlipEntry && lock_side == 1) allow_sell_grid = false;
+   if(!InpExperimentalFlipEntry && lock_side == -1) allow_buy_grid = false;
+   if(allow_buy_grid && buy_layers<InpMaxGridOrders && last_buy>0)
    {
       double dist=GetGridStepPrice(buy_layers+1);
       if(g_sym.Bid()<=last_buy-dist) OpenMarket(true,"G"+IntegerToString(buy_layers+1),LotForLayer(buy_layers+2));
    }
-   if(InpGridDirMode!=GRID_DIR_BUY_ONLY && sell_layers<InpMaxGridOrders && last_sell>0)
+   if(allow_sell_grid && sell_layers<InpMaxGridOrders && last_sell>0)
    {
       double dist=GetGridStepPrice(sell_layers+1);
       if(g_sym.Ask()>=last_sell+dist) OpenMarket(false,"G"+IntegerToString(sell_layers+1),LotForLayer(sell_layers+2));
@@ -2299,8 +2353,8 @@ int OnInit()
       for(int z = 0; z < zc; z++)
          if(g_smc_cache[warm].zones[z].prd_valid && !g_smc_cache[warm].zones[z].is_mitigated) pv++;
    }
-   PrintFormat("[HICTSMC] OnInit %s tester=%d point=%.5f spread=%I64d maxSpread=%d SMC_valid=%s zones=%d prd_live=%d (chart TF bebas; zona=%s)",
-               _Symbol, (int)g_is_tester, SymbolInfoDouble(_Symbol, SYMBOL_POINT), CurrentSpreadPoints(), InpMaxSpreadPoints,
+   PrintFormat("[HICTSMC] OnInit %s tester=%d experimental_flip=%d spread=%I64d maxSpread=%d SMC_valid=%s zones=%d prd_live=%d (zona=%s)",
+               _Symbol, (int)g_is_tester, (int)InpExperimentalFlipEntry, CurrentSpreadPoints(), InpMaxSpreadPoints,
                (warm >= 0 && g_smc_cache[warm].valid) ? "Y" : "N", zc, pv, EnumToString(InpZoneTimeframe));
    CreateDashboardUI(); UpdateDashboardUI();
    EventSetTimer(1);
