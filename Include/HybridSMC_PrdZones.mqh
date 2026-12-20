@@ -1,5 +1,5 @@
 //+------------------------------------------------------------------+
-//| HybridSMC_PrdZones.mqh — PRD-baku ICT/SMC zone mapping + gates v2.01 |
+//| HybridSMC_PrdZones.mqh — PRD-baku ICT/SMC zone mapping + gates v2.02 |
 //+------------------------------------------------------------------+
 #ifndef HYBRID_SMC_PRD_ZONES_MQH
 #define HYBRID_SMC_PRD_ZONES_MQH
@@ -81,7 +81,8 @@ bool SMC_HasImpulseFvgAfter(const MqlRates &rates[], const int from_idx, const i
 {
    for(int j = from_idx + 1; j <= end_idx && j < ArraySize(rates); j++)
    {
-      if(SMC_IsFvg3Candle(rates, j, is_bull, t, b, sym)) return true;
+      double fvg_top = 0.0, fvg_bot = 0.0;
+      if(SMC_IsFvg3Candle(rates, j, is_bull, fvg_top, fvg_bot, sym)) return true;
    }
    return false;
 }
@@ -190,8 +191,9 @@ void MapSMCLegPOIs(const MqlRates &rates[], const int start_idx, const int end_i
 
    for(int i = s + 2; i <= e; i++)
    {
-      if(SMC_IsFvg3Candle(rates, i, is_bull, t, b, sym))
-         AddSMCPoiZone(zones, zone_cnt, t, b, is_bull, rates[i - 1].time, 2, true);
+      double fvg_top = 0.0, fvg_bot = 0.0;
+      if(SMC_IsFvg3Candle(rates, i, is_bull, fvg_top, fvg_bot, sym))
+         AddSMCPoiZone(zones, zone_cnt, fvg_top, fvg_bot, is_bull, rates[i - 1].time, 2, true);
    }
 
    for(int i = s + 1; i <= e - 2; i++)
