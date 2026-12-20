@@ -1,5 +1,5 @@
 //+------------------------------------------------------------------+
-//| HybridSMC_PrdZones.mqh — PRD-baku ICT/SMC zone mapping + gates v2.02 |
+//| HybridSMC_PrdZones.mqh — PRD-baku ICT/SMC zone mapping + gates v2.03 |
 //+------------------------------------------------------------------+
 #ifndef HYBRID_SMC_PRD_ZONES_MQH
 #define HYBRID_SMC_PRD_ZONES_MQH

@@ -1581,16 +1581,15 @@ bool BrokerSymbolSessionOK()
    MqlDateTime dt;
    TimeToStruct(TimeCurrent(), dt);
    int now_sec = TimeOfDaySeconds(dt);
+   bool found_any = false;
    for(int sess = 0; sess < 32; sess++)
    {
-      datetime from_dt, to_dt;
+      datetime from_dt = 0, to_dt = 0;
       if(!SymbolInfoSessionTrade(_Symbol, (ENUM_DAY_OF_WEEK)dt.day_of_week, sess, from_dt, to_dt))
          break;
-      MqlDateTime fd, td;
-      TimeToStruct(from_dt, fd);
-      TimeToStruct(to_dt, td);
-      int from_sec = TimeOfDaySeconds(fd);
-      int to_sec   = TimeOfDaySeconds(td);
+      found_any = true;
+      int from_sec = (int)((long)from_dt % 86400);
+      int to_sec   = (int)((long)to_dt % 86400);
       if(from_sec <= to_sec)
       {
          if(now_sec >= from_sec && now_sec <= to_sec) return true;
@@ -1598,7 +1597,8 @@ bool BrokerSymbolSessionOK()
       else if(now_sec >= from_sec || now_sec <= to_sec)
          return true;
    }
-   return false;
+   // Jika simbol tidak menyediakan jadwal sesi, jangan blokir (mis. simbol 24/7).
+   return !found_any;
 }
 
 bool SessionOK()
@@ -1661,11 +1661,14 @@ bool OpenMarket(const bool is_buy, const string tag, const double lots)
    string cmt = HGS_COMMENT_PREFIX + tag;
    g_trade.SetExpertMagicNumber(InpMagicNumber); g_trade.SetDeviationInPoints(InpSlippage);
    bool ok = is_buy ? g_trade.Buy(lots,_Symbol,0,0,0,cmt) : g_trade.Sell(lots,_Symbol,0,0,0,cmt);
-   if(!ok)
+   uint rc = g_trade.ResultRetcode();
+   bool done = (rc == TRADE_RETCODE_DONE || rc == TRADE_RETCODE_DONE_PARTIAL || rc == TRADE_RETCODE_PLACED);
+   if(!ok || !done)
    {
-      uint rc = g_trade.ResultRetcode();
-      if(rc == TRADE_RETCODE_MARKET_CLOSED || rc == TRADE_RETCODE_TRADE_DISABLED)
+      if(rc == TRADE_RETCODE_MARKET_CLOSED || rc == TRADE_RETCODE_TRADE_DISABLED ||
+         rc == TRADE_RETCODE_CLIENT_DISABLES_AT || rc == TRADE_RETCODE_CONNECTION)
          g_entry_blocked_until = TimeCurrent() + 60;
+      if(!done) ok = false;
    }
    return ok;
 }
