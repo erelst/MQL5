@@ -26,6 +26,7 @@ input int                 InpMaxSpreadPoints        = 80;              // Max sp
 input bool                InpLogEntryDiagnostics    = false;           // Log gate entry 1x per bar M5 (Journal)
 input string              InpTradeSessionStart      = "01:00";
 input string              InpTradeSessionEnd        = "22:00";
+input bool                InpUseSymbolTradeSessions = true;           // Ikuti sesi TRADE simbol di broker (hindari market closed)
 input double              InpMaxADX_Filter          = 30.0;
 
 input group "=== ICT/SMC ZONES ==="
@@ -152,6 +153,7 @@ double         g_peak_basket_profit = 0.0;
 double         g_trailing_floor = 0.0;
 bool           g_trailing_active = false;
 datetime       g_last_entry_diag_m5 = 0;
+datetime       g_entry_blocked_until = 0;
 
 // Forward declarations (SMC + trading)
 int  GetOrBuildSMCBaseCache(const string sym, const ENUM_TIMEFRAMES tf, const int shift);

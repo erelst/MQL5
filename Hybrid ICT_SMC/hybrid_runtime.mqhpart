@@ -478,15 +478,47 @@ bool SpreadOK()
    return (spr <= (long)InpMaxSpreadPoints);
 }
 
+int TimeOfDaySeconds(const MqlDateTime &dt) { return dt.hour * 3600 + dt.min * 60 + dt.sec; }
+
+bool BrokerSymbolSessionOK()
+{
+   if(!InpUseSymbolTradeSessions) return true;
+   long mode = SymbolInfoInteger(_Symbol, SYMBOL_TRADE_MODE);
+   if(mode == SYMBOL_TRADE_MODE_DISABLED || mode == SYMBOL_TRADE_MODE_CLOSEONLY) return false;
+   MqlDateTime dt;
+   TimeToStruct(TimeCurrent(), dt);
+   int now_sec = TimeOfDaySeconds(dt);
+   for(int sess = 0; sess < 32; sess++)
+   {
+      datetime from_dt, to_dt;
+      if(!SymbolInfoSessionTrade(_Symbol, (ENUM_DAY_OF_WEEK)dt.day_of_week, sess, from_dt, to_dt))
+         break;
+      MqlDateTime fd, td;
+      TimeToStruct(from_dt, fd);
+      TimeToStruct(to_dt, td);
+      int from_sec = TimeOfDaySeconds(fd);
+      int to_sec   = TimeOfDaySeconds(td);
+      if(from_sec <= to_sec)
+      {
+         if(now_sec >= from_sec && now_sec <= to_sec) return true;
+      }
+      else if(now_sec >= from_sec || now_sec <= to_sec)
+         return true;
+   }
+   return false;
+}
+
 bool SessionOK()
 {
+   if(TimeCurrent() < g_entry_blocked_until) return false;
    MqlDateTime dt; TimeToStruct(TimeCurrent(), dt); int cur = dt.hour*60+dt.min;
    int sh=1,sm=0,eh=22,em=0;
    int c1=StringFind(InpTradeSessionStart,":"); if(c1>0){sh=(int)StringToInteger(StringSubstr(InpTradeSessionStart,0,c1)); sm=(int)StringToInteger(StringSubstr(InpTradeSessionStart,c1+1));}
    int c2=StringFind(InpTradeSessionEnd,":"); if(c2>0){eh=(int)StringToInteger(StringSubstr(InpTradeSessionEnd,0,c2)); em=(int)StringToInteger(StringSubstr(InpTradeSessionEnd,c2+1));}
    int st=sh*60+sm, en=eh*60+em;
-   if(st<=en) return (cur>=st && cur<=en);
-   return (cur>=st || cur<=en);
+   bool in_user = (st<=en) ? (cur>=st && cur<=en) : (cur>=st || cur<=en);
+   if(!in_user) return false;
+   return BrokerSymbolSessionOK();
 }
 
 bool IsStrongBullishEngulfingBreak(const string sym, const ENUM_TIMEFRAMES tf, const int shift, double &a, double &b)
@@ -530,9 +562,19 @@ bool PriceInZone(const double price, const bool want_buy)
 
 bool OpenMarket(const bool is_buy, const string tag, const double lots)
 {
+   if(TimeCurrent() < g_entry_blocked_until) return false;
+   if(!TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) || !MQLInfoInteger(MQL_TRADE_ALLOWED)) return false;
+   if(!BrokerSymbolSessionOK()) return false;
    string cmt = HGS_COMMENT_PREFIX + tag;
    g_trade.SetExpertMagicNumber(InpMagicNumber); g_trade.SetDeviationInPoints(InpSlippage);
-   return is_buy ? g_trade.Buy(lots,_Symbol,0,0,0,cmt) : g_trade.Sell(lots,_Symbol,0,0,0,cmt);
+   bool ok = is_buy ? g_trade.Buy(lots,_Symbol,0,0,0,cmt) : g_trade.Sell(lots,_Symbol,0,0,0,cmt);
+   if(!ok)
+   {
+      uint rc = g_trade.ResultRetcode();
+      if(rc == TRADE_RETCODE_MARKET_CLOSED || rc == TRADE_RETCODE_TRADE_DISABLED)
+         g_entry_blocked_until = TimeCurrent() + 60;
+   }
+   return ok;
 }
 
 void CloseAllBasket(const string reason)
@@ -645,9 +687,9 @@ void LogEntryDiagnostics()
    g_sym.RefreshRates();
    double mid = (g_sym.Ask() + g_sym.Bid()) * 0.5;
    long spr = CurrentSpreadPoints();
-   PrintFormat("[HICTSMC DIAG] spread=%I64d/%d spr_ok=%s sess=%s filt=%s smc_valid=%s zones=%d prd_live=%d inZ_buy=%s inZ_sell=%s PA_buy=%s PA_sell=%s",
+   PrintFormat("[HICTSMC DIAG] spread=%I64d/%d spr_ok=%s sess=%s brk_sess=%s filt=%s smc_valid=%s zones=%d prd_live=%d inZ_buy=%s inZ_sell=%s PA_buy=%s PA_sell=%s",
                spr, InpMaxSpreadPoints,
-               SpreadOK() ? "Y" : "N", SessionOK() ? "Y" : "N", MarketFiltersOK() ? "Y" : "N",
+               SpreadOK() ? "Y" : "N", SessionOK() ? "Y" : "N", BrokerSymbolSessionOK() ? "Y" : "N", MarketFiltersOK() ? "Y" : "N",
                smc_valid ? "Y" : "N", zc, pv,
                PriceInZone(mid, true) ? "Y" : "N", PriceInZone(mid, false) ? "Y" : "N",
                PriceActionConfirm(true) ? "Y" : "N", PriceActionConfirm(false) ? "Y" : "N");
