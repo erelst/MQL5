@@ -1,4 +1,4 @@
-// ThrustGrid/CyclePolicy.mqh — keputusan tunggal (prioritas PRD §2)
+// ThrustGrid/CyclePolicy.mqh — keputusan tunggal (prioritas PRD §2 / §3.6)
 #ifndef THRUSTGRID_CYCLEPOLICY_MQH
 #define THRUSTGRID_CYCLEPOLICY_MQH
 
@@ -13,6 +13,30 @@ SCycleDecision TG_EvaluateCycle(const SScoreboard &sb, const int block_reversal_
    if(!sb.guards_ok)
    {
       d.reason = TG_REASON_GUARD_EQUITY;
+      return d;
+   }
+
+   if(!sb.has_positions)
+   {
+      if(sb.thrust.state >= TG_THRUST_BUILDING && sb.thrust.strength >= 25)
+      {
+         d.action = TG_ACT_OPEN_CYCLE;
+         d.reason = TG_REASON_THRUST_BUILD;
+         return d;
+      }
+      if(sb.zone_valid && sb.zone_near)
+      {
+         d.action = TG_ACT_OPEN_CYCLE;
+         d.reason = TG_REASON_ZONE_TAP;
+         return d;
+      }
+      return d;
+   }
+
+   if(!sb.zone_valid && sb.zone_near && !sb.thesis_alive)
+   {
+      d.action = TG_ACT_CLOSE_CYCLE;
+      d.reason = TG_REASON_HTF_INVALID;
       return d;
    }
 

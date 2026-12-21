@@ -21,4 +21,4 @@ python3 ThrustGrid_EA/test_thrustgrid.py
 
 ## Status
 
-Fase 0–1: kerangka modul + guards; logika zona/grid di PRD fase 2+.
+Fase 2: ZoneEngine HTF (OB/FVG + gate BOS/sweep + audit). Fase 3 awal: grid ATR + layer (`InpEnableTrade` default off). Berikutnya: trailing basket & recovery E1–E4.

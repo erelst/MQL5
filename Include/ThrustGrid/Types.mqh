@@ -14,6 +14,7 @@ enum ENUM_TG_THRUST_STATE
 enum ENUM_TG_CYCLE_ACTION
 {
    TG_ACT_HOLD = 0,
+   TG_ACT_OPEN_CYCLE,
    TG_ACT_ADD_LAYER,
    TG_ACT_HEDGE_PARTIAL,
    TG_ACT_TRIM_FAR,
@@ -33,7 +34,8 @@ enum ENUM_TG_REASON
    TG_REASON_THESIS_DEAD,
    TG_REASON_REVERSAL_STRONG,
    TG_REASON_TRAIL_FLOOR,
-   TG_REASON_BASKET_TP
+   TG_REASON_BASKET_TP,
+   TG_REASON_HTF_INVALID
 };
 
 struct SThrustSnapshot
@@ -51,12 +53,15 @@ struct SScoreboard
    bool                  guards_ok;
    int                   htf_bias;
    bool                  thesis_alive;
+   bool                  has_positions;
+   bool                  zone_valid;
    SThrustSnapshot       thrust;
    double                basket_net;
    int                   buy_layers;
    int                   sell_layers;
    bool                  grid_step_hit;
    bool                  zone_near;
+   int                   cycle_dir; // +1 buy, -1 sell
    double                margin_level;
 };
 
