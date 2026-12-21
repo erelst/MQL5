@@ -55,6 +55,8 @@ struct SScoreboard
    bool                  thesis_alive;
    bool                  has_positions;
    bool                  zone_valid;
+   bool                  idm_valid;
+   bool                  idm_taken;
    SThrustSnapshot       thrust;
    double                basket_net;
    int                   buy_layers;

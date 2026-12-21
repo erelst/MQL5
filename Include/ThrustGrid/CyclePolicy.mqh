@@ -40,9 +40,17 @@ SCycleDecision TG_EvaluateCycle(const SScoreboard &sb, const int block_reversal_
       return d;
    }
 
-   if(sb.thrust.reversal_score >= 75 && !sb.thesis_alive)
+  if(sb.thrust.reversal_score >= 75 && !sb.thesis_alive)
+  {
+     d.action = TG_ACT_CLOSE_CYCLE;
+     d.reason = TG_REASON_REVERSAL_STRONG;
+     return d;
+  }
+
+   if(sb.has_positions && sb.thrust.reversal_score >= block_reversal_score
+      && sb.thrust.reversal_score < 75 && !sb.thesis_alive)
    {
-      d.action = TG_ACT_CLOSE_CYCLE;
+      d.action = TG_ACT_HEDGE_PARTIAL;
       d.reason = TG_REASON_REVERSAL_STRONG;
       return d;
    }

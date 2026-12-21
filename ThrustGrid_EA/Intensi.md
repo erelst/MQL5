@@ -46,6 +46,17 @@ Struktur pasar dan pemetaan zona ICT/SMC **selalu** di HTF yang ditetapkan dari 
 
 ---
 
+## 3.1 IDM (inducement) di HTF
+
+Aturan diskusi (bukan implementasi Hybrid):
+
+- **Uptrend / leg naik:** dari **Low valid** ke **calon High**; pullback IDM minimal **15%** retrace leg (dari low valid ke high kandidat).
+- **Downtrend / leg turun:** dari **High valid** ke **calon Low**; retrace IDM minimal **15%** dari low kandidat ke high valid.
+- IDM harus **pivot** (opsional konfig) dan **intact** sampai disapu; setelah **tersapu** baru gate OB/zona lanjutan dianggap selaras struktur.
+- Parameter default: `InpIdmMinRetracePercent = 15`.
+
+---
+
 ## 4. Dorongan (thrust) dan penyebab
 
 **Dorongan** = leg pergerakan satu arah yang dapat diukur (extreme, durasi/bar ITM, displacement vs ATR), bukan satu candle acak.

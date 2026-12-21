@@ -2,7 +2,7 @@
 //| ThrustGrid_EA.mq5 — greenfield grid + thrust (PRD v1)              |
 //+------------------------------------------------------------------+
 #property copyright "ThrustGrid EA"
-#property version   "0.2.0"
+#property version   "0.3.0"
 #property description "Grid terkontrol + mesin dorongan + CyclePolicy. Lihat ThrustGrid_EA/PRD.md"
 #property strict
 
@@ -12,6 +12,8 @@
 #include <ThrustGrid/Types.mqh>
 #include <ThrustGrid/ThrustEngine.mqh>
 #include <ThrustGrid/ZoneEngine.mqh>
+#include <ThrustGrid/IdmEngine.mqh>
+#include <ThrustGrid/BasketExit.mqh>
 #include <ThrustGrid/CyclePolicy.mqh>
 
 input group "=== GENERAL ==="
@@ -26,12 +28,23 @@ input double  InpImpulseAtrMult      = 0.60;
 input int     InpMinFVGPoints        = 30;
 input int     InpZoneLookback        = 80;
 input bool    InpZoneAuditLog        = true;
+input bool    InpRequireIdmTakenForOB = false;
+
+input group "=== IDM (HTF) ==="
+input double  InpIdmMinRetracePercent = 15.0;
+input bool    InpIdmRequirePivot     = true;
 
 input group "=== GRID ==="
 input double  InpInitialLot          = 0.01;
 input double  InpLotMultiplier       = 1.40;
 input int     InpMaxGridOrders       = 8;
 input double  InpGridStepAtrMult     = 0.50;
+
+input group "=== BASKET EXIT ==="
+input double  InpBasketTP            = 5.0;
+input double  InpTrailStartMoney     = 3.0;
+input double  InpTrailStepMoney      = 1.5;
+input double  InpThrustHoldMult      = 2.5;
 
 input group "=== POLICY ==="
 input int     InpBlockLayerReversalScore = 55;
@@ -42,12 +55,15 @@ CTrade         g_trade;
 CPositionInfo  g_pos;
 CThrustEngine  g_thrust;
 CZoneEngine    g_zone;
+CIdmEngine     g_idm;
+CBasketExit    g_basket_exit;
 
 ENUM_TIMEFRAMES g_ltf = PERIOD_CURRENT;
 ENUM_TIMEFRAMES g_htf = PERIOD_CURRENT;
 double         g_equity_peak = 0.0;
 int            g_cycle_dir = 0;
 double         g_last_grid_price = 0.0;
+datetime       g_last_idm_htf_bar = 0;
 
 bool GuardsOK()
 {
@@ -118,6 +134,10 @@ string ReasonTag(const ENUM_TG_REASON r)
       case TG_REASON_ZONE_TAP: return "ZT";
       case TG_REASON_GRID_STEP: return "GS";
       case TG_REASON_THRUST_BUILD: return "TB";
+      case TG_REASON_TRAIL_FLOOR: return "TF";
+      case TG_REASON_BASKET_TP: return "TP";
+      case TG_REASON_HTF_INVALID: return "HI";
+      case TG_REASON_REVERSAL_STRONG: return "RV";
       default: return "R";
    }
 }
@@ -150,6 +170,7 @@ void CloseAllCycle()
    }
    g_cycle_dir = 0;
    g_last_grid_price = 0.0;
+   g_basket_exit.Reset();
 }
 
 bool GridStepHit(const double price)
@@ -158,22 +179,39 @@ bool GridStepHit(const double price)
    return MathAbs(price - g_last_grid_price) >= GridStepDistance();
 }
 
-int ResolveCycleDir(const STGZone &z, const int htf_bias, const SThrustSnapshot &th)
+int ResolveCycleDir(const STGZone &z, const int htf_bias, const SThrustSnapshot &th, const STGIdmState &idm)
 {
    if(z.valid && z.is_bull) return 1;
    if(z.valid && !z.is_bull) return -1;
+   if(idm.valid && idm.taken && idm.trend_dir != 0) return idm.trend_dir;
    if(th.direction != 0) return th.direction;
    if(htf_bias != 0) return htf_bias;
    return 0;
 }
 
+void UpdateIdmHtf()
+{
+   datetime t = iTime(_Symbol, g_htf, 1);
+   if(t <= 0 || t == g_last_idm_htf_bar) return;
+   g_last_idm_htf_bar = t;
+   MqlRates r[];
+   if(CopyRates(_Symbol, g_htf, 1, InpZoneLookback, r) < 30) return;
+   ArraySetAsSeries(r, true);
+   g_idm.ScanLeg(r, InpZoneLookback);
+   g_idm.UpdateTaken(r);
+   const STGIdmState st = g_idm.State();
+   if(InpZoneAuditLog && st.valid)
+      PrintFormat("[ThrustGrid][IDM] %s taken=%d level=%.5f", st.audit, st.taken, st.level);
+}
+
 void LogDecision(const SCycleDecision &d)
 {
    if(!InpVerboseJournal) return;
-   PrintFormat("[ThrustGrid] action=%d reason=%d net=%.2f thrust=%d rev=%d zones=%d",
+   const STGIdmState idm = g_idm.State();
+   PrintFormat("[ThrustGrid] action=%d reason=%d net=%.2f thrust=%d rev=%d idm=%d/%d",
                (int)d.action, (int)d.reason, BasketNetProfit(),
                g_thrust.Snapshot().strength, g_thrust.Snapshot().reversal_score,
-               g_zone.ZoneCount());
+               idm.valid, idm.taken);
 }
 
 int OnInit()
@@ -187,19 +225,30 @@ int OnInit()
    g_htf = TG_StructureTF(g_ltf);
    g_zone.SetHTF(g_htf);
    g_zone.Configure(InpImpulseAtrMult, InpMinFVGPoints, false, InpZoneLookback, 0.35);
+   g_idm.Configure(InpIdmMinRetracePercent, InpIdmRequirePivot);
+   g_basket_exit.Configure(InpBasketTP, InpTrailStartMoney, InpTrailStepMoney, InpThrustHoldMult);
    g_trade.SetExpertMagicNumber(InpMagicNumber);
    g_trade.SetDeviationInPoints(InpSlippage);
-   PrintFormat("ThrustGrid v0.2 LTF=%s HTF=%s trade=%s",
+   PrintFormat("ThrustGrid v0.3 LTF=%s HTF=%s trade=%s IDMmin=%.0f%%",
                TG_TimeframeToTag(g_ltf), TG_TimeframeToTag(g_htf),
-               InpEnableTrade ? "on" : "off");
+               InpEnableTrade ? "on" : "off", InpIdmMinRetracePercent);
    return INIT_SUCCEEDED;
 }
 
-void OnDeinit(const int reason) { g_zone.Reset(); }
+void OnDeinit(const int reason)
+{
+   g_zone.Reset();
+   g_idm.Reset();
+   g_basket_exit.Reset();
+}
 
 void OnTick()
 {
    const bool guards = GuardsOK();
+   UpdateIdmHtf();
+   const STGIdmState idm = g_idm.State();
+   g_zone.SetIdmContext(idm.valid, idm.taken, InpRequireIdmTakenForOB);
+
    const int htf_bias = g_zone.HTFBias(_Symbol);
    g_thrust.UpdateOnNewBar(_Symbol, g_ltf, htf_bias);
 
@@ -215,6 +264,8 @@ void OnTick()
       if(buy_l > sell_l) g_cycle_dir = 1;
       else if(sell_l > buy_l) g_cycle_dir = -1;
    }
+   else
+      g_cycle_dir = 0;
 
    SScoreboard sb;
    ZeroMemory(sb);
@@ -227,12 +278,30 @@ void OnTick()
    sb.has_positions = (total_l > 0);
    sb.zone_valid = near_z.valid;
    sb.zone_near = near_z.valid;
+   sb.idm_valid = idm.valid;
+   sb.idm_taken = idm.taken;
    sb.grid_step_hit = GridStepHit(bid);
    sb.cycle_dir = g_cycle_dir;
    sb.margin_level = AccountInfoDouble(ACCOUNT_MARGIN_LEVEL);
    sb.thesis_alive = sb.has_positions
-      ? ((g_cycle_dir == 0) || g_cycle_dir == htf_bias || htf_bias == 0 || sb.thrust.state == TG_THRUST_BUILDING)
-      : (htf_bias == 0 || sb.thrust.direction == htf_bias || near_z.valid);
+      ? ((g_cycle_dir == 0) || g_cycle_dir == htf_bias || htf_bias == 0 || sb.thrust.state == TG_THRUST_BUILDING
+         || (idm.valid && idm.taken && idm.trend_dir == g_cycle_dir))
+      : (htf_bias == 0 || sb.thrust.direction == htf_bias || near_z.valid || (idm.valid && idm.taken));
+
+   if(sb.has_positions)
+   {
+      ENUM_TG_REASON exit_reason = TG_REASON_NONE;
+      if(g_basket_exit.Evaluate(sb.basket_net, sb.thrust, g_cycle_dir, exit_reason))
+      {
+         if(InpVerboseJournal)
+            PrintFormat("[ThrustGrid] basket exit reason=%d net=%.2f", (int)exit_reason, sb.basket_net);
+         if(InpEnableTrade && guards)
+         {
+            CloseAllCycle();
+            return;
+         }
+      }
+   }
 
    SCycleDecision decision = TG_EvaluateCycle(sb, InpBlockLayerReversalScore);
    if(decision.action != TG_ACT_HOLD || decision.reason != TG_REASON_NONE)
@@ -244,7 +313,7 @@ void OnTick()
    {
       case TG_ACT_OPEN_CYCLE:
       {
-         const int dir = ResolveCycleDir(near_z, htf_bias, sb.thrust);
+         const int dir = ResolveCycleDir(near_z, htf_bias, sb.thrust, idm);
          if(dir == 0) break;
          g_cycle_dir = dir;
          OpenLayer(dir, 1, decision.reason);
@@ -258,6 +327,10 @@ void OnTick()
          OpenLayer(g_cycle_dir, layers + 1, decision.reason);
          break;
       }
+      case TG_ACT_HEDGE_PARTIAL:
+         if(InpVerboseJournal)
+            Print("[ThrustGrid] recovery E2 hedge_partial (stub — fase berikutnya: lot parsial berlawanan)");
+         break;
       case TG_ACT_CLOSE_CYCLE:
          CloseAllCycle();
          break;

@@ -39,6 +39,9 @@ private:
    int             m_lookback;
    double          m_tap_atr_mult;
    datetime        m_last_htf_bar;
+   bool            m_require_idm_taken;
+   bool            m_idm_valid;
+   bool            m_idm_taken;
    STGZone         m_zones[TG_MAX_ZONES];
    int             m_zone_count;
 
@@ -139,14 +142,22 @@ private:
                PushZone(z);
                continue;
             }
-            if(BullMitigated(r, i, z.bottom))
+           if(BullMitigated(r, i, z.bottom))
+           {
+              z.status = TG_ZONE_MITIGATED;
+              z.reject_reason = "mitigated";
+              PushZone(z);
+              continue;
+           }
+            if(m_require_idm_taken && (!m_idm_valid || !m_idm_taken))
             {
-               z.status = TG_ZONE_MITIGATED;
-               z.reject_reason = "mitigated";
+               z.status = TG_ZONE_REJECTED;
+               z.reject_reason = "no_idm_taken";
+               z.audit_note = "OB bull menunggu IDM HTF tersapu";
                PushZone(z);
                continue;
             }
-            z.valid = true;
+           z.valid = true;
             z.status = TG_ZONE_VALID;
             z.audit_note = StringFormat("OB bull sh=%d disp=%.2f bos=%d sw=%d",
                                         sh, z.displacement_atr, z.bos_flag, z.sweep_flag);
@@ -179,14 +190,22 @@ private:
                PushZone(z);
                continue;
             }
-            if(BearMitigated(r, i, z.top))
+           if(BearMitigated(r, i, z.top))
+           {
+              z.status = TG_ZONE_MITIGATED;
+              z.reject_reason = "mitigated";
+              PushZone(z);
+              continue;
+           }
+            if(m_require_idm_taken && (!m_idm_valid || !m_idm_taken))
             {
-               z.status = TG_ZONE_MITIGATED;
-               z.reject_reason = "mitigated";
+               z.status = TG_ZONE_REJECTED;
+               z.reject_reason = "no_idm_taken";
+               z.audit_note = "OB bear menunggu IDM HTF tersapu";
                PushZone(z);
                continue;
             }
-            z.valid = true;
+           z.valid = true;
             z.status = TG_ZONE_VALID;
             z.audit_note = StringFormat("OB bear sl=%d disp=%.2f bos=%d sw=%d",
                                         sl, z.displacement_atr, z.bos_flag, z.sweep_flag);
@@ -260,7 +279,10 @@ public:
       m_require_imbalance = false;
       m_lookback = 80;
       m_tap_atr_mult = 0.35;
-      m_last_htf_bar = 0;
+     m_last_htf_bar = 0;
+      m_require_idm_taken = false;
+      m_idm_valid = false;
+      m_idm_taken = false;
       m_zone_count = 0;
    }
 
@@ -275,6 +297,13 @@ public:
    }
 
    void SetHTF(const ENUM_TIMEFRAMES htf) { m_htf = htf; }
+
+   void SetIdmContext(const bool valid, const bool taken, const bool require_taken_for_ob)
+   {
+      m_idm_valid = valid;
+      m_idm_taken = taken;
+      m_require_idm_taken = require_taken_for_ob;
+   }
 
    void Reset() { m_zone_count = 0; m_last_htf_bar = 0; }
 
