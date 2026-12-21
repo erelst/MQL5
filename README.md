@@ -12,6 +12,7 @@ Koleksi EA dan indikator MQL5 untuk trader yang ingin **aturan jelas di chart**,
 | Stop-Reverse v1 | [`StopReverse/StopReverse_v1_user_manual.md`](StopReverse/StopReverse_v1_user_manual.md) |
 | Stop-Reverse ExpV2 | [`StopReverse/StopReverse_ExpV2_user_manual.md`](StopReverse/StopReverse_ExpV2_user_manual.md) |
 | Hybrid ICT/SMC Grid-Hedge | [`Hybrid ICT_SMC/HybridICTSMC_user_manual.md`](Hybrid%20ICT_SMC/HybridICTSMC_user_manual.md) |
+ | **ThrustGrid EA (greenfield)** | [`ThrustGrid_EA/README.md`](ThrustGrid_EA/README.md) — [`Intensi.md`](ThrustGrid_EA/Intensi.md), [`PRD.md`](ThrustGrid_EA/PRD.md) |
 | SMC + POI Indicator | [`SMC_POI_Indicator/README.md`](SMC_POI_Indicator/README.md) |
 
 Spesifikasi teknis: `RANCANGAN_*.md`, `PRD`, dan `DifferenceBetweenVersion.md`.
