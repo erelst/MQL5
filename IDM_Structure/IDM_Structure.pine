@@ -1,5 +1,5 @@
 //@version=5
-indicator("IDM Structure v3.3", shorttitle="IDM v3", overlay=true, max_lines_count=500, max_labels_count=500, max_bars_back=10000)
+indicator("IDM Structure v3.3", shorttitle="IDM v3", overlay=true, max_lines_count=500, max_labels_count=500, max_bars_back=5000)
 
 swLen    = input.int(2, "Swing length (CHoCH init)", minval=1)
 showCand = input.bool(true, "Tampilkan calon (dashed)")
@@ -50,7 +50,7 @@ f_body_break_dn(float lvl) =>
 
 f_t_at(int bi) =>
     int off = bar_index - bi
-    off >= 0 and off <= 9999 ? time[off] : na
+    off >= 0 and off <= 4999 ? time[off] : na
 
 f_seg_off(int offStart, int offEnd) =>
     int span = offStart - offEnd
