@@ -14,24 +14,24 @@ colChoch = input.color(color.new(color.purple, 0), "Label CHoCH")
 var int   trend = 0
 var int   anchorIdx = 0
 var float legHigh = na
-var float legHighT = na
+var int   legHighT = na
 var float legLow = na
-var float legLowT = na
+var int   legLowT = na
 var float protHigh = na
-var float protHighT = na
+var int   protHighT = na
 var float protLow = na
-var float protLowT = na
+var int   protLowT = na
 var float candHigh = na
-var float candHighT = na
+var int   candHighT = na
 var float candLow = na
-var float candLowT = na
+var int   candLowT = na
 var float idmLevel = na
-var float idmT = na
+var int   idmT = na
 var bool  idmTaken = false
 var float lastPH = na
-var float lastPHT = na
+var int   lastPHT = na
 var float lastPL = na
-var float lastPLT = na
+var int   lastPLT = na
 
 // Handle gambar "calon" digambar ulang tiap bar (hapus dulu, jadi tidak menumpuk)
 var line[]  dLines = array.new<line>()
@@ -44,21 +44,21 @@ f_body_break_dn(float lvl) =>
     math.max(open, close) < lvl
 
 // t1..t2 dalam ms (time). Kembalikan [tA, tB, tMid, tLe, tRs, g]
-f_seg_time(float t1, float t2) =>
-    float tA = math.min(t1, t2)
-    float tB = math.max(t1, t2)
-    float barMs = timeframe.in_seconds() * 1000.0
+f_seg_time(int t1, int t2) =>
+    int tA = int(math.min(t1, t2))
+    int tB = int(math.max(t1, t2))
+    int barMs = int(math.round(timeframe.in_seconds() * 1000.0))
     if barMs <= 0
-        barMs := 60000.0
-    int spanBars = int(math.round((tB - tA) / barMs))
+        barMs := 60000
+    int spanBars = int(math.round((tB - tA) / float(barMs)))
     if spanBars < 1
         tB := tA + barMs
         spanBars := 1
     int g = spanBars <= 3 ? 0 : math.min(lblGap, int(math.floor(spanBars * 0.35)))
-    float tMid = spanBars <= 3 ? tA : (tA + tB) / 2.0
-    float gapMs = g * barMs
-    float tLe = tMid - gapMs
-    float tRs = tMid + gapMs
+    int tMid = spanBars <= 3 ? tA : tA + int(math.round((tB - tA) / 2.0))
+    int gapMs = g * barMs
+    int tLe = tMid - gapMs
+    int tRs = tMid + gapMs
     if tLe < tA
         tLe := tA
     if tRs > tB
@@ -69,7 +69,7 @@ f_seg_time(float t1, float t2) =>
         tRs := tMid
     [tA, tB, tMid, tLe, tRs, g]
 
-f_solid(float t1, float y, float t2, string txt, color col) =>
+f_solid(int t1, float y, int t2, string txt, color col) =>
     [tA, tB, tMid, tLe, tRs, g] = f_seg_time(t1, t2)
     if g == 0
         line.new(tA, y, tB, y, xloc=xloc.bar_time, color=col, style=line.style_solid, width=2)
@@ -78,7 +78,7 @@ f_solid(float t1, float y, float t2, string txt, color col) =>
         line.new(tRs, y, tB, y, xloc=xloc.bar_time, color=col, style=line.style_solid, width=2)
     label.new(tMid, y, txt, xloc=xloc.bar_time, style=label.style_label_center, color=color.new(color.black, 100), textcolor=col, size=size.small)
 
-f_dash(float t1, float y, float t2, string txt, color col) =>
+f_dash(int t1, float y, int t2, string txt, color col) =>
     [tA, tB, tMid, tLe, tRs, g] = f_seg_time(t1, t2)
     if g == 0
         array.push(dLines, line.new(tA, y, tB, y, xloc=xloc.bar_time, color=col, style=line.style_dashed, width=1))
