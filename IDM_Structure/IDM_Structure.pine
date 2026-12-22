@@ -1,5 +1,5 @@
 //@version=5
-indicator("IDM Structure v3", shorttitle="IDM v3", overlay=true, max_lines_count=500, max_labels_count=500)
+indicator("IDM Structure v3.1", shorttitle="IDM v3", overlay=true, max_lines_count=500, max_labels_count=500)
 
 swLen    = input.int(2, "Swing length (CHoCH init)", minval=1)
 showCand = input.bool(true, "Tampilkan calon (dashed)")
@@ -10,11 +10,6 @@ colCandC = input.color(color.new(color.purple, 30), "Calon CHoCH")
 colIdm   = input.color(color.new(color.orange, 10), "Calon IDM")
 colIdmTk = input.color(color.new(color.green, 10), "IDM taken")
 colChoch = input.color(color.new(color.purple, 0), "Label CHoCH")
-
-var float[] hiArr = array.new_float()
-var float[] loArr = array.new_float()
-array.push(hiArr, high)
-array.push(loArr, low)
 
 var int   trend = 0
 var int   anchorIdx = 0
@@ -53,31 +48,56 @@ f_body_break_up(float lvl) =>
 f_body_break_dn(float lvl) =>
     math.max(open, close) < lvl
 
+f_seg_x(int x1, int x2) =>
+    int xR = math.max(x1 + 1, x2)
+    int mid = int(math.round((x1 + xR) / 2.0))
+    int span = xR - x1
+    int g = span <= 3 ? 0 : math.min(lblGap, int(math.floor(span * 0.35)))
+    int xLe = math.max(x1, mid - g)
+    int xRs = math.min(xR, mid + g)
+    if xRs <= xLe + 1
+        g := 0
+        xLe := mid
+        xRs := mid
+    [xLe, mid, xRs, xR, g]
+
 f_draw_seg_valid(int x1, float y, int x2, string txt, color col) =>
-    int mid = int(math.round((x1 + x2) / 2.0))
-    int g = lblGap
-    line.new(x1, y, mid - g, y, color=col, style=line.style_solid, width=2)
-    line.new(mid + g, y, x2, y, color=col, style=line.style_solid, width=2)
+    [xLe, mid, xRs, xR, g] = f_seg_x(x1, x2)
+    if g == 0
+        line.new(x1, y, xR, y, color=col, style=line.style_solid, width=2)
+    else
+        line.new(x1, y, xLe, y, color=col, style=line.style_solid, width=2)
+        line.new(xRs, y, xR, y, color=col, style=line.style_solid, width=2)
     label.new(mid, y, txt, style=label.style_label_center, color=color.new(color.black, 100), textcolor=col, size=size.small)
 
 f_update_dash_lbl(line lnL, line lnR, label lb, int x1, float y, int x2, string txt, color col) =>
-    int mid = int(math.round((x1 + x2) / 2.0))
-    int g = lblGap
+    [xLe, mid, xRs, xR, g] = f_seg_x(x1, x2)
     line lL = lnL
     line lR = lnR
     label lB = lb
-    if na(lL)
-        lL := line.new(x1, y, mid - g, y, color=col, style=line.style_dashed, width=1)
+    if g == 0
+        if not na(lR)
+            line.delete(lR)
+            lR := na
+        if na(lL)
+            lL := line.new(x1, y, xR, y, color=col, style=line.style_dashed, width=1)
+        else
+            line.set_xy1(lL, x1, y)
+            line.set_xy2(lL, xR, y)
+            line.set_color(lL, col)
     else
-        line.set_xy1(lL, x1, y)
-        line.set_xy2(lL, mid - g, y)
-        line.set_color(lL, col)
-    if na(lR)
-        lR := line.new(mid + g, y, x2, y, color=col, style=line.style_dashed, width=1)
-    else
-        line.set_xy1(lR, mid + g, y)
-        line.set_xy2(lR, x2, y)
-        line.set_color(lR, col)
+        if na(lL)
+            lL := line.new(x1, y, xLe, y, color=col, style=line.style_dashed, width=1)
+        else
+            line.set_xy1(lL, x1, y)
+            line.set_xy2(lL, xLe, y)
+            line.set_color(lL, col)
+        if na(lR)
+            lR := line.new(xRs, y, xR, y, color=col, style=line.style_dashed, width=1)
+        else
+            line.set_xy1(lR, xRs, y)
+            line.set_xy2(lR, xR, y)
+            line.set_color(lR, col)
     if na(lB)
         lB := label.new(mid, y, txt, style=label.style_label_center, color=color.new(color.black, 100), textcolor=col, size=size.tiny)
     else
@@ -86,29 +106,31 @@ f_update_dash_lbl(line lnL, line lnR, label lb, int x1, float y, int x2, string 
         label.set_textcolor(lB, col)
     [lL, lR, lB]
 
-f_sheltered(int pIdx, bool bearLeg) =>
+f_sheltered(int pvOff, bool bearLeg) =>
+    // pvOff = bar_index jarak ke candle pivot IDM (biasanya 1)
     bool inside = false
-    int lo = math.max(0, anchorIdx)
-    if pIdx > lo + 1
-        int parent = pIdx - 2
-        while parent >= lo
-            if array.get(hiArr, parent) >= array.get(hiArr, pIdx) and array.get(loArr, parent) <= array.get(loArr, pIdx)
+    int ancOff = bar_index - anchorIdx
+    if pvOff > 0 and pvOff > ancOff + 1 and bar_index > pvOff + 2
+        int parentOff = pvOff + 1
+        int maxOff = math.min(ancOff, pvOff + 35)
+        while parentOff <= maxOff
+            if high[parentOff] >= high[pvOff] and low[parentOff] <= low[pvOff]
                 bool exc = false
-                int mid = parent + 1
-                while mid < pIdx
+                int mOff = parentOff - 1
+                while mOff > pvOff
                     if bearLeg
-                        if array.get(loArr, mid) < array.get(loArr, parent)
+                        if low[mOff] < low[parentOff]
                             exc := true
                             break
                     else
-                        if array.get(hiArr, mid) > array.get(hiArr, parent)
+                        if high[mOff] > high[parentOff]
                             exc := true
                             break
-                    mid += 1
+                    mOff -= 1
                 if not exc
                     inside := true
                     break
-            parent -= 1
+            parentOff += 1
     inside
 
 phVal = ta.pivothigh(high, swLen, swLen)
@@ -158,7 +180,8 @@ if trend == 0
 else if trend == 1
     if not na(idmPLVal) and not idmTaken
         int pIdx = bar_index - 1
-        if pIdx > anchorIdx and not f_sheltered(pIdx, false)
+        int pvOff = 1
+        if pIdx > anchorIdx and not f_sheltered(pvOff, false)
             idmLevel := idmPLVal
             idmIdx := pIdx
     if not idmTaken and not na(idmLevel) and low <= idmLevel
@@ -238,7 +261,8 @@ else if trend == 1
 else if trend == -1
     if not na(idmPHVal) and not idmTaken
         int pIdx = bar_index - 1
-        if pIdx > anchorIdx and not f_sheltered(pIdx, true)
+        int pvOff = 1
+        if pIdx > anchorIdx and not f_sheltered(pvOff, true)
             idmLevel := idmPHVal
             idmIdx := pIdx
     if not idmTaken and not na(idmLevel) and high >= idmLevel
