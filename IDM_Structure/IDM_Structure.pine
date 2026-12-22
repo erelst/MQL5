@@ -1,5 +1,5 @@
 //@version=6
-indicator("IDM Structure v3.11", shorttitle="IDM v3", overlay=true, max_lines_count=500, max_labels_count=500, max_bars_back=500)
+indicator("IDM Structure v3.12", shorttitle="IDM v3", overlay=true, max_lines_count=500, max_labels_count=500, max_bars_back=500)
 
 swLen    = input.int(2, "Swing length (CHoCH init)", minval=1)
 showCand = input.bool(true, "Tampilkan calon (dashed)")
@@ -182,12 +182,13 @@ else if trend == 1
             idmT := time[1]
     if not idmTaken and not na(idmLevel) and low <= idmLevel
         idmTaken := true
-    if low < protLow and not f_body_break_dn(protLow)
-        protLow := low
-        protLowT := time
-    if high > candHigh and not (idmTaken and f_body_break_up(candHigh))
-        candHigh := high
-        candHighT := time
+    if not idmTaken
+        if low < protLow and not f_body_break_dn(protLow)
+            protLow := low
+            protLowT := time
+        if high > candHigh and not f_body_break_up(candHigh)
+            candHigh := high
+            candHighT := time
     if f_body_break_dn(protLow)
         trend := -1
         f_solid(protLowT, protLow, time, "CHoCH↓", colValid)
@@ -233,12 +234,13 @@ else if trend == -1
             idmT := time[1]
     if not idmTaken and not na(idmLevel) and high >= idmLevel
         idmTaken := true
-    if high > protHigh and not f_body_break_up(protHigh)
-        protHigh := high
-        protHighT := time
-    if low < candLow and not (idmTaken and f_body_break_dn(candLow))
-        candLow := low
-        candLowT := time
+    if not idmTaken
+        if high > protHigh and not f_body_break_up(protHigh)
+            protHigh := high
+            protHighT := time
+        if low < candLow and not f_body_break_dn(candLow)
+            candLow := low
+            candLowT := time
     if f_body_break_up(protHigh)
         trend := 1
         f_solid(protHighT, protHigh, time, "CHoCH↑", colValid)
@@ -293,12 +295,3 @@ if showCand and trend != 0 and barstate.islast
         if not na(idmLevel) and not na(idmT)
             f_dash(idmT, idmLevel, time, idmTaken ? "IDM+" : "IDM", idmTaken ? colIdmTk : colIdm)
 
-// Diagnostik: satu label saja (var) supaya tidak menumpuk saat realtime
-var label diagLbl = na
-if barstate.islast
-    string diagTxt = "v3.11 trend=" + str.tostring(trend) + " cav=" + str.tostring(candHigh) + "/" + str.tostring(candLow) + " pv=" + str.tostring(protHigh) + "/" + str.tostring(protLow) + " idm=" + str.tostring(idmLevel)
-    if na(diagLbl)
-        diagLbl := label.new(time, low, diagTxt, xloc=xloc.bar_time, style=label.style_label_up, color=color.new(color.yellow, 20), textcolor=color.black, size=size.tiny)
-    else
-        label.set_xy(diagLbl, time, low)
-        label.set_text(diagLbl, diagTxt)

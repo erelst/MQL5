@@ -15,12 +15,13 @@ Indikator visual **full struktur** di TF chart.
 - **CHoCH?** (ungu dashed): uptrend = `protLow`; downtrend = `protHigh`. Wick sweep tanpa break body → level pindah.
 - **IDM** (oranye dashed): pivot 1-kiri-1-kanan + lolos `f_sheltered`. Belum taken bisa diganti pivot baru.
 
-**Valid (tetap, solid putih)**
+- **Calon membeku setelah IDM taken**: level BOS?/CHoCH? tidak lagi bergeser (mencegah struktur 1 candle).
+- **Valid (tetap, solid putih)**
 
-- **BOS** / **CHoCH** hanya jika **seluruh body** menembus level (`min(O,C)` / `max(O,C)`).
+- **BOS** valid hanya jika **IDM taken** + **body break** pada BOS? (tepi body: `max(O,C)` up / `min(O,C)` dn).
+- **CHoCH** valid cukup **body break** pada CHoCH?, tanpa syarat IDM taken.
 - Garis solid dari candle extreme calon → candle konfirmasi, **berakhir di candle kanan** (bukan ray).
 - Teks di tengah; **garis tidak menembus teks** (celah `lblGap` bar, sisi kanan lanjut ke ujung).
-- Uptrend: High valid = IDM taken + body break **BOS?**. Downtrend: Low valid = IDM taken + body break **BOS?**.
 
 ## 3. IDM
 
