@@ -39,4 +39,4 @@ Indikator visual **full struktur** di TF chart.
 | IDM / IDM✓ | Dashed oranye / hijau + label tengah |
 | CHoCH event | Label ungu di candle + garis valid segmented |
 
-*Pine v3 — diskusi 2026-12-22.*
+*Pine v6 — diskusi 2026-12-22.*
