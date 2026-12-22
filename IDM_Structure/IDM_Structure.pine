@@ -319,19 +319,19 @@ else if trend == -1
 if showCand and trend != 0
     if trend == 1
         if not na(candHigh)
-            [bosLL, bosLR, bosLb] := f_update_dash_lbl(bosLL, bosLR, bosLb, candHighIdx, candHigh, bar_index, "BOS?", colCandB)
+            [bosLL, bosLR, bosLb] = f_update_dash_lbl(bosLL, bosLR, bosLb, candHighIdx, candHigh, bar_index, "BOS?", colCandB)
         if not na(protLow)
-            [chochLL, chochLR, chochLb] := f_update_dash_lbl(chochLL, chochLR, chochLb, protLowIdx, protLow, bar_index, "CHoCH?", colCandC)
+            [chochLL, chochLR, chochLb] = f_update_dash_lbl(chochLL, chochLR, chochLb, protLowIdx, protLow, bar_index, "CHoCH?", colCandC)
         if not na(idmLevel)
-            colIdmUse = idmTaken ? colIdmTk : colIdm
-            txtIdm = idmTaken ? "IDM✓" : "IDM"
-            [idmLineL, idmLineR, idmLbl] := f_update_dash_lbl(idmLineL, idmLineR, idmLbl, idmIdx, idmLevel, bar_index, txtIdm, colIdmUse)
+            color colIdmUse = idmTaken ? colIdmTk : colIdm
+            string txtIdm = idmTaken ? "IDM+" : "IDM"
+            [idmLineL, idmLineR, idmLbl] = f_update_dash_lbl(idmLineL, idmLineR, idmLbl, idmIdx, idmLevel, bar_index, txtIdm, colIdmUse)
     else if trend == -1
         if not na(candLow)
-            [bosLL, bosLR, bosLb] := f_update_dash_lbl(bosLL, bosLR, bosLb, candLowIdx, candLow, bar_index, "BOS?", colCandB)
+            [bosLL, bosLR, bosLb] = f_update_dash_lbl(bosLL, bosLR, bosLb, candLowIdx, candLow, bar_index, "BOS?", colCandB)
         if not na(protHigh)
-            [chochLL, chochLR, chochLb] := f_update_dash_lbl(chochLL, chochLR, chochLb, protHighIdx, protHigh, bar_index, "CHoCH?", colCandC)
+            [chochLL, chochLR, chochLb] = f_update_dash_lbl(chochLL, chochLR, chochLb, protHighIdx, protHigh, bar_index, "CHoCH?", colCandC)
         if not na(idmLevel)
-            colIdmUse = idmTaken ? colIdmTk : colIdm
-            txtIdm = idmTaken ? "IDM✓" : "IDM"
-            [idmLineL, idmLineR, idmLbl] := f_update_dash_lbl(idmLineL, idmLineR, idmLbl, idmIdx, idmLevel, bar_index, txtIdm, colIdmUse)
+            color colIdmUse = idmTaken ? colIdmTk : colIdm
+            string txtIdm = idmTaken ? "IDM+" : "IDM"
+            [idmLineL, idmLineR, idmLbl] = f_update_dash_lbl(idmLineL, idmLineR, idmLbl, idmIdx, idmLevel, bar_index, txtIdm, colIdmUse)
