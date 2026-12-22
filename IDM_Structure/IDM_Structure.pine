@@ -1,5 +1,5 @@
 //@version=5
-indicator("IDM Structure v3.2", shorttitle="IDM v3", overlay=true, max_lines_count=500, max_labels_count=500, max_bars_back=500)
+indicator("IDM Structure v3.3", shorttitle="IDM v3", overlay=true, max_lines_count=500, max_labels_count=500, max_bars_back=10000)
 
 swLen    = input.int(2, "Swing length (CHoCH init)", minval=1)
 showCand = input.bool(true, "Tampilkan calon (dashed)")
@@ -48,34 +48,59 @@ f_body_break_up(float lvl) =>
 f_body_break_dn(float lvl) =>
     math.max(open, close) < lvl
 
-f_seg_x(int x1, int x2) =>
-    int xR = math.max(x1 + 1, x2)
-    int mid = int(math.round((x1 + xR) / 2.0))
-    int span = xR - x1
+f_t_at(int bi) =>
+    int off = bar_index - bi
+    off >= 0 and off <= 9999 ? time[off] : na
+
+f_seg_off(int offStart, int offEnd) =>
+    int span = offStart - offEnd
+    float midOff = (offStart + offEnd) / 2.0
     int g = span <= 3 ? 0 : math.min(lblGap, int(math.floor(span * 0.35)))
-    int xLe = math.max(x1, mid - g)
-    int xRs = math.min(xR, mid + g)
-    if xRs <= xLe + 1
+    int offLe = int(math.round(midOff - g))
+    int offRs = int(math.round(midOff + g))
+    offLe := math.max(offEnd, math.min(offStart, offLe))
+    offRs := math.max(offEnd, math.min(offStart, offRs))
+    if offRs <= offLe
         g := 0
-        xLe := mid
-        xRs := mid
-    [xLe, mid, xRs, xR, g]
+        offLe := int(midOff)
+        offRs := int(midOff)
+    [offLe, int(math.round(midOff)), offRs, g]
 
-f_draw_seg_valid(int x1, float y, int x2, string txt, color col) =>
-    [xLe, mid, xRs, xR, g] = f_seg_x(x1, x2)
+f_draw_seg_valid(int x1Bi, float y, int x2Bi, string txt, color col) =>
+    int offS = bar_index - x1Bi
+    int offE = bar_index - x2Bi
+    if offS < 0 or offE < 0
+        na
+    int tS = f_t_at(x1Bi)
+    int tE = f_t_at(x2Bi)
+    if na(tS) or na(tE)
+        na
+    [offLe, midOff, offRs, g] = f_seg_off(offS, offE)
+    int tMid = time[int(midOff)]
     if g == 0
-        line.new(x1, y, xR, y, color=col, style=line.style_solid, width=2)
+        line.new(tS, y, tE, y, xloc=xloc.bar_time, color=col, style=line.style_solid, width=2)
     else
-        line.new(x1, y, xLe, y, color=col, style=line.style_solid, width=2)
-        line.new(xRs, y, xR, y, color=col, style=line.style_solid, width=2)
-    label.new(mid, y, txt, style=label.style_label_center, color=color.new(color.black, 100), textcolor=col, size=size.small)
+        int tLe = time[offLe]
+        int tRs = time[offRs]
+        line.new(tS, y, tLe, y, xloc=xloc.bar_time, color=col, style=line.style_solid, width=2)
+        line.new(tRs, y, tE, y, xloc=xloc.bar_time, color=col, style=line.style_solid, width=2)
+    label.new(tMid, y, txt, xloc=xloc.bar_time, style=label.style_label_center, color=color.new(color.black, 100), textcolor=col, size=size.small)
 
-f_update_dash_lbl(line lnL, line lnR, label lb, int x1, float y, int x2, string txt, color col) =>
-    if na(x1) or na(x2) or na(y)
+f_update_dash_lbl(line lnL, line lnR, label lb, int x1Bi, float y, int x2Bi, string txt, color col) =>
+    if na(x1Bi) or na(x2Bi) or na(y)
         [lnL, lnR, lb]
-    int xLft = math.min(x1, x2)
-    int xRt = math.max(x1, x2)
-    [xLe, mid, xRs, xRseg, g] = f_seg_x(xLft, xRt)
+    int offS = bar_index - x1Bi
+    int offE = bar_index - x2Bi
+    if offS < 0 or offE < 0
+        [lnL, lnR, lb]
+    int tS = f_t_at(x1Bi)
+    int tE = f_t_at(x2Bi)
+    if na(tS) or na(tE)
+        [lnL, lnR, lb]
+    [offLe, midOff, offRs, g] = f_seg_off(offS, offE)
+    int tMid = time[int(midOff)]
+    int tLe = time[offLe]
+    int tRs = time[offRs]
     line lL = lnL
     line lR = lnR
     label lB = lb
@@ -84,40 +109,38 @@ f_update_dash_lbl(line lnL, line lnR, label lb, int x1, float y, int x2, string 
             line.delete(lR)
             lR := na
         if na(lL)
-            lL := line.new(xLft, y, xRseg, y, color=col, style=line.style_dashed, width=1)
+            lL := line.new(tS, y, tE, y, xloc=xloc.bar_time, color=col, style=line.style_dashed, width=1)
         else
-            line.set_xy1(lL, xLft, y)
-            line.set_xy2(lL, xRseg, y)
+            line.set_xy1(lL, tS, y)
+            line.set_xy2(lL, tE, y)
             line.set_color(lL, col)
     else
         if na(lL)
-            lL := line.new(xLft, y, xLe, y, color=col, style=line.style_dashed, width=1)
+            lL := line.new(tS, y, tLe, y, xloc=xloc.bar_time, color=col, style=line.style_dashed, width=1)
         else
-            line.set_xy1(lL, xLft, y)
-            line.set_xy2(lL, xLe, y)
+            line.set_xy1(lL, tS, y)
+            line.set_xy2(lL, tLe, y)
             line.set_color(lL, col)
         if na(lR)
-            lR := line.new(xRs, y, xRseg, y, color=col, style=line.style_dashed, width=1)
+            lR := line.new(tRs, y, tE, y, xloc=xloc.bar_time, color=col, style=line.style_dashed, width=1)
         else
-            line.set_xy1(lR, xRs, y)
-            line.set_xy2(lR, xRseg, y)
+            line.set_xy1(lR, tRs, y)
+            line.set_xy2(lR, tE, y)
             line.set_color(lR, col)
     if na(lB)
-        lB := label.new(mid, y, txt, style=label.style_label_center, color=color.new(color.black, 100), textcolor=col, size=size.tiny)
+        lB := label.new(tMid, y, txt, xloc=xloc.bar_time, style=label.style_label_center, color=color.new(color.black, 100), textcolor=col, size=size.tiny)
     else
-        label.set_xy(lB, mid, y)
+        label.set_xy(lB, tMid, y)
         label.set_text(lB, txt)
         label.set_textcolor(lB, col)
     [lL, lR, lB]
 
 f_sheltered(int pvOff, bool bearLeg) =>
-    // pvOff = bar_index jarak ke candle pivot IDM (biasanya 1)
     bool inside = false
     int ancOff = bar_index - anchorIdx
-    int histMax = bar_index
     if pvOff > 0 and pvOff > ancOff + 1 and bar_index > pvOff + 2 and ancOff >= 0
         int parentOff = pvOff + 1
-        int maxOff = math.min(math.min(ancOff, pvOff + 35), histMax)
+        int maxOff = math.min(math.min(ancOff, pvOff + 35), bar_index)
         while parentOff <= maxOff
             if high[parentOff] >= high[pvOff] and low[parentOff] <= low[pvOff]
                 bool exc = false
@@ -169,7 +192,7 @@ if trend == 0
         idmIdx := na
         idmTaken := false
         f_draw_seg_valid(protLowIdx, protLow, bar_index, "CHoCH↑", colChoch)
-        label.new(bar_index, low, "CHoCH↑", style=label.style_label_up, color=colChoch, textcolor=color.white, size=size.small)
+        label.new(time, low, "CHoCH↑", xloc=xloc.bar_time, style=label.style_label_up, color=colChoch, textcolor=color.white, size=size.small)
     else if not na(lastPL) and f_body_break_dn(lastPL)
         trend := -1
         anchorIdx := bar_index
@@ -181,7 +204,7 @@ if trend == 0
         idmIdx := na
         idmTaken := false
         f_draw_seg_valid(protHighIdx, protHigh, bar_index, "CHoCH↓", colChoch)
-        label.new(bar_index, high, "CHoCH↓", style=label.style_label_down, color=colChoch, textcolor=color.white, size=size.small)
+        label.new(time, high, "CHoCH↓", xloc=xloc.bar_time, style=label.style_label_down, color=colChoch, textcolor=color.white, size=size.small)
 else if trend == 1
     if not na(idmPLVal) and not idmTaken
         int pIdx = bar_index - 1
@@ -200,7 +223,7 @@ else if trend == 1
     if f_body_break_dn(protLow)
         trend := -1
         f_draw_seg_valid(protLowIdx, protLow, bar_index, "CHoCH↓", colValid)
-        label.new(bar_index, high, "CHoCH↓", style=label.style_label_down, color=colChoch, textcolor=color.white, size=size.small)
+        label.new(time, high, "CHoCH↓", xloc=xloc.bar_time, style=label.style_label_down, color=colChoch, textcolor=color.white, size=size.small)
         protHigh := legHigh
         protHighIdx := legHighIdx
         anchorIdx := bar_index
@@ -281,7 +304,7 @@ else if trend == -1
     if f_body_break_up(protHigh)
         trend := 1
         f_draw_seg_valid(protHighIdx, protHigh, bar_index, "CHoCH↑", colValid)
-        label.new(bar_index, low, "CHoCH↑", style=label.style_label_up, color=colChoch, textcolor=color.white, size=size.small)
+        label.new(time, low, "CHoCH↑", xloc=xloc.bar_time, style=label.style_label_up, color=colChoch, textcolor=color.white, size=size.small)
         protLow := legLow
         protLowIdx := legLowIdx
         anchorIdx := bar_index
@@ -346,39 +369,40 @@ else if trend == -1
             idmLbl := na
 
 if showCand and trend != 0
+    int xNow = bar_index
     if trend == 1
         if not na(candHigh) and not na(candHighIdx)
-            [bL, bR, bLb] = f_update_dash_lbl(bosLL, bosLR, bosLb, candHighIdx, candHigh, bar_index, "BOS?", colCandB)
+            [bL, bR, bLb] = f_update_dash_lbl(bosLL, bosLR, bosLb, candHighIdx, candHigh, xNow, "BOS?", colCandB)
             bosLL := bL
             bosLR := bR
             bosLb := bLb
         if not na(protLow) and not na(protLowIdx)
-            [cL, cR, cLb] = f_update_dash_lbl(chochLL, chochLR, chochLb, protLowIdx, protLow, bar_index, "CHoCH?", colCandC)
+            [cL, cR, cLb] = f_update_dash_lbl(chochLL, chochLR, chochLb, protLowIdx, protLow, xNow, "CHoCH?", colCandC)
             chochLL := cL
             chochLR := cR
             chochLb := cLb
         if not na(idmLevel) and not na(idmIdx)
             color colIdmUse = idmTaken ? colIdmTk : colIdm
             string txtIdm = idmTaken ? "IDM+" : "IDM"
-            [iL, iR, iLb] = f_update_dash_lbl(idmLineL, idmLineR, idmLbl, idmIdx, idmLevel, bar_index, txtIdm, colIdmUse)
+            [iL, iR, iLb] = f_update_dash_lbl(idmLineL, idmLineR, idmLbl, idmIdx, idmLevel, xNow, txtIdm, colIdmUse)
             idmLineL := iL
             idmLineR := iR
             idmLbl := iLb
     else if trend == -1
         if not na(candLow) and not na(candLowIdx)
-            [bL, bR, bLb] = f_update_dash_lbl(bosLL, bosLR, bosLb, candLowIdx, candLow, bar_index, "BOS?", colCandB)
+            [bL, bR, bLb] = f_update_dash_lbl(bosLL, bosLR, bosLb, candLowIdx, candLow, xNow, "BOS?", colCandB)
             bosLL := bL
             bosLR := bR
             bosLb := bLb
         if not na(protHigh) and not na(protHighIdx)
-            [cL, cR, cLb] = f_update_dash_lbl(chochLL, chochLR, chochLb, protHighIdx, protHigh, bar_index, "CHoCH?", colCandC)
+            [cL, cR, cLb] = f_update_dash_lbl(chochLL, chochLR, chochLb, protHighIdx, protHigh, xNow, "CHoCH?", colCandC)
             chochLL := cL
             chochLR := cR
             chochLb := cLb
         if not na(idmLevel) and not na(idmIdx)
             color colIdmUse = idmTaken ? colIdmTk : colIdm
             string txtIdm = idmTaken ? "IDM+" : "IDM"
-            [iL, iR, iLb] = f_update_dash_lbl(idmLineL, idmLineR, idmLbl, idmIdx, idmLevel, bar_index, txtIdm, colIdmUse)
+            [iL, iR, iLb] = f_update_dash_lbl(idmLineL, idmLineR, idmLbl, idmIdx, idmLevel, xNow, txtIdm, colIdmUse)
             idmLineL := iL
             idmLineR := iR
             idmLbl := iLb
