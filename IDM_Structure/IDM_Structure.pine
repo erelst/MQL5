@@ -1,5 +1,5 @@
 //@version=5
-indicator("IDM Structure v3.1", shorttitle="IDM v3", overlay=true, max_lines_count=500, max_labels_count=500)
+indicator("IDM Structure v3.2", shorttitle="IDM v3", overlay=true, max_lines_count=500, max_labels_count=500, max_bars_back=500)
 
 swLen    = input.int(2, "Swing length (CHoCH init)", minval=1)
 showCand = input.bool(true, "Tampilkan calon (dashed)")
@@ -71,7 +71,11 @@ f_draw_seg_valid(int x1, float y, int x2, string txt, color col) =>
     label.new(mid, y, txt, style=label.style_label_center, color=color.new(color.black, 100), textcolor=col, size=size.small)
 
 f_update_dash_lbl(line lnL, line lnR, label lb, int x1, float y, int x2, string txt, color col) =>
-    [xLe, mid, xRs, xR, g] = f_seg_x(x1, x2)
+    if na(x1) or na(x2) or na(y)
+        [lnL, lnR, lb]
+    int xLft = math.min(x1, x2)
+    int xRt = math.max(x1, x2)
+    [xLe, mid, xRs, xRseg, g] = f_seg_x(xLft, xRt)
     line lL = lnL
     line lR = lnR
     label lB = lb
@@ -80,23 +84,23 @@ f_update_dash_lbl(line lnL, line lnR, label lb, int x1, float y, int x2, string 
             line.delete(lR)
             lR := na
         if na(lL)
-            lL := line.new(x1, y, xR, y, color=col, style=line.style_dashed, width=1)
+            lL := line.new(xLft, y, xRseg, y, color=col, style=line.style_dashed, width=1)
         else
-            line.set_xy1(lL, x1, y)
-            line.set_xy2(lL, xR, y)
+            line.set_xy1(lL, xLft, y)
+            line.set_xy2(lL, xRseg, y)
             line.set_color(lL, col)
     else
         if na(lL)
-            lL := line.new(x1, y, xLe, y, color=col, style=line.style_dashed, width=1)
+            lL := line.new(xLft, y, xLe, y, color=col, style=line.style_dashed, width=1)
         else
-            line.set_xy1(lL, x1, y)
+            line.set_xy1(lL, xLft, y)
             line.set_xy2(lL, xLe, y)
             line.set_color(lL, col)
         if na(lR)
-            lR := line.new(xRs, y, xR, y, color=col, style=line.style_dashed, width=1)
+            lR := line.new(xRs, y, xRseg, y, color=col, style=line.style_dashed, width=1)
         else
             line.set_xy1(lR, xRs, y)
-            line.set_xy2(lR, xR, y)
+            line.set_xy2(lR, xRseg, y)
             line.set_color(lR, col)
     if na(lB)
         lB := label.new(mid, y, txt, style=label.style_label_center, color=color.new(color.black, 100), textcolor=col, size=size.tiny)
@@ -110,9 +114,10 @@ f_sheltered(int pvOff, bool bearLeg) =>
     // pvOff = bar_index jarak ke candle pivot IDM (biasanya 1)
     bool inside = false
     int ancOff = bar_index - anchorIdx
-    if pvOff > 0 and pvOff > ancOff + 1 and bar_index > pvOff + 2
+    int histMax = bar_index
+    if pvOff > 0 and pvOff > ancOff + 1 and bar_index > pvOff + 2 and ancOff >= 0
         int parentOff = pvOff + 1
-        int maxOff = math.min(ancOff, pvOff + 35)
+        int maxOff = math.min(math.min(ancOff, pvOff + 35), histMax)
         while parentOff <= maxOff
             if high[parentOff] >= high[pvOff] and low[parentOff] <= low[pvOff]
                 bool exc = false
@@ -342,20 +347,38 @@ else if trend == -1
 
 if showCand and trend != 0
     if trend == 1
-        if not na(candHigh)
-            [bosLL, bosLR, bosLb] = f_update_dash_lbl(bosLL, bosLR, bosLb, candHighIdx, candHigh, bar_index, "BOS?", colCandB)
-        if not na(protLow)
-            [chochLL, chochLR, chochLb] = f_update_dash_lbl(chochLL, chochLR, chochLb, protLowIdx, protLow, bar_index, "CHoCH?", colCandC)
-        if not na(idmLevel)
+        if not na(candHigh) and not na(candHighIdx)
+            [bL, bR, bLb] = f_update_dash_lbl(bosLL, bosLR, bosLb, candHighIdx, candHigh, bar_index, "BOS?", colCandB)
+            bosLL := bL
+            bosLR := bR
+            bosLb := bLb
+        if not na(protLow) and not na(protLowIdx)
+            [cL, cR, cLb] = f_update_dash_lbl(chochLL, chochLR, chochLb, protLowIdx, protLow, bar_index, "CHoCH?", colCandC)
+            chochLL := cL
+            chochLR := cR
+            chochLb := cLb
+        if not na(idmLevel) and not na(idmIdx)
             color colIdmUse = idmTaken ? colIdmTk : colIdm
             string txtIdm = idmTaken ? "IDM+" : "IDM"
-            [idmLineL, idmLineR, idmLbl] = f_update_dash_lbl(idmLineL, idmLineR, idmLbl, idmIdx, idmLevel, bar_index, txtIdm, colIdmUse)
+            [iL, iR, iLb] = f_update_dash_lbl(idmLineL, idmLineR, idmLbl, idmIdx, idmLevel, bar_index, txtIdm, colIdmUse)
+            idmLineL := iL
+            idmLineR := iR
+            idmLbl := iLb
     else if trend == -1
-        if not na(candLow)
-            [bosLL, bosLR, bosLb] = f_update_dash_lbl(bosLL, bosLR, bosLb, candLowIdx, candLow, bar_index, "BOS?", colCandB)
-        if not na(protHigh)
-            [chochLL, chochLR, chochLb] = f_update_dash_lbl(chochLL, chochLR, chochLb, protHighIdx, protHigh, bar_index, "CHoCH?", colCandC)
-        if not na(idmLevel)
+        if not na(candLow) and not na(candLowIdx)
+            [bL, bR, bLb] = f_update_dash_lbl(bosLL, bosLR, bosLb, candLowIdx, candLow, bar_index, "BOS?", colCandB)
+            bosLL := bL
+            bosLR := bR
+            bosLb := bLb
+        if not na(protHigh) and not na(protHighIdx)
+            [cL, cR, cLb] = f_update_dash_lbl(chochLL, chochLR, chochLb, protHighIdx, protHigh, bar_index, "CHoCH?", colCandC)
+            chochLL := cL
+            chochLR := cR
+            chochLb := cLb
+        if not na(idmLevel) and not na(idmIdx)
             color colIdmUse = idmTaken ? colIdmTk : colIdm
             string txtIdm = idmTaken ? "IDM+" : "IDM"
-            [idmLineL, idmLineR, idmLbl] = f_update_dash_lbl(idmLineL, idmLineR, idmLbl, idmIdx, idmLevel, bar_index, txtIdm, colIdmUse)
+            [iL, iR, iLb] = f_update_dash_lbl(idmLineL, idmLineR, idmLbl, idmIdx, idmLevel, bar_index, txtIdm, colIdmUse)
+            idmLineL := iL
+            idmLineR := iR
+            idmLbl := iLb
