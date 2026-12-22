@@ -1,5 +1,5 @@
 //@version=6
-indicator("IDM Structure v3.10", shorttitle="IDM v3", overlay=true, max_lines_count=500, max_labels_count=500, max_bars_back=500)
+indicator("IDM Structure v3.11", shorttitle="IDM v3", overlay=true, max_lines_count=500, max_labels_count=500, max_bars_back=500)
 
 swLen    = input.int(2, "Swing length (CHoCH init)", minval=1)
 showCand = input.bool(true, "Tampilkan calon (dashed)")
@@ -94,7 +94,7 @@ f_dash(int t1, float y, int t2, string txt, color col) =>
 f_sheltered(int pvOff, bool bearLeg) =>
     bool inside = false
     int ancOff = bar_index - anchorIdx
-    if pvOff > 0 and pvOff > ancOff + 1 and bar_index > pvOff + 2 and ancOff >= 0
+    if pvOff > 0 and pvOff < ancOff and bar_index > pvOff + 2 and ancOff >= 0
         int parentOff = pvOff + 1
         int maxOff = math.min(math.min(ancOff, pvOff + 35), bar_index)
         while parentOff <= maxOff
@@ -296,7 +296,7 @@ if showCand and trend != 0 and barstate.islast
 // Diagnostik: satu label saja (var) supaya tidak menumpuk saat realtime
 var label diagLbl = na
 if barstate.islast
-    string diagTxt = "v3.10 trend=" + str.tostring(trend) + " cav=" + str.tostring(candHigh) + "/" + str.tostring(candLow) + " pv=" + str.tostring(protHigh) + "/" + str.tostring(protLow) + " idm=" + str.tostring(idmLevel)
+    string diagTxt = "v3.11 trend=" + str.tostring(trend) + " cav=" + str.tostring(candHigh) + "/" + str.tostring(candLow) + " pv=" + str.tostring(protHigh) + "/" + str.tostring(protLow) + " idm=" + str.tostring(idmLevel)
     if na(diagLbl)
         diagLbl := label.new(time, low, diagTxt, xloc=xloc.bar_time, style=label.style_label_up, color=color.new(color.yellow, 20), textcolor=color.black, size=size.tiny)
     else
