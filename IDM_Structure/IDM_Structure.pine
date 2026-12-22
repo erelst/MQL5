@@ -1,139 +1,274 @@
 //@version=5
-indicator("IDM Structure (Chart TF)", shorttitle="IDM", overlay=true, max_lines_count=100, max_labels_count=100)
+indicator("IDM Structure v2", shorttitle="IDM v2", overlay=true, max_lines_count=500, max_labels_count=500)
 
-pivSwing   = input.int(2, "Swing pivot length (CHoCH)", minval=1)
-maxLines   = input.int(8, "Max IDM lines", minval=1)
-colPending = input.color(color.orange, "IDM belum taken")
-colTaken   = input.color(color.green, "IDM taken")
-colChoch   = input.color(color.purple, "CHoCH")
-colValid   = input.color(color.blue, "Extreme valid")
+swLen       = input.int(2, "Swing length (CHoCH init)", minval=1)
+showCand    = input.bool(true, "Tampilkan calon (dashed)")
+colValid    = input.color(color.white, "Valid / BOS")
+colCand     = input.color(color.new(color.blue, 40), "Calon High/Low")
+colIdm      = input.color(color.new(color.orange, 10), "Calon IDM")
+colIdmTaken = input.color(color.new(color.green, 10), "IDM taken")
+colChoch    = input.color(color.new(color.purple, 0), "CHoCH")
 
 var float[] hiArr = array.new_float()
 var float[] loArr = array.new_float()
 array.push(hiArr, high)
 array.push(loArr, low)
 
-var int    trend = 0
-var float  protHigh = na
-var float  protLow = na
-var float  candExt = na
-var float  idmLevel = na
-var bool   idmTaken = false
-var int    legStart = 0
-var line   idmLine = na
-var line[] allLines = array.new_line()
+var int   trend = 0
+var int   anchorIdx = 0
+var float legHigh = na
+var int   legHighIdx = na
+var float legLow = na
+var int   legLowIdx = na
+var float protHigh = na
+var int   protHighIdx = na
+var float protLow = na
+var int   protLowIdx = na
+var float candHigh = na
+var int   candHighIdx = na
+var float candLow = na
+var int   candLowIdx = na
+var float idmLevel = na
+var int   idmIdx = na
+var bool  idmTaken = false
+var float lastPH = na
+var int   lastPHIdx = na
+var float lastPL = na
+var int   lastPLIdx = na
+var line  candHighLine = na
+var line  candLowLine = na
+var line  idmLine = na
 
-f_newLine(int idx, float lvl, color col, bool solid) =>
-    l = line.new(idx, lvl, bar_index, lvl, color=col, style=solid ? line.style_solid : line.style_dashed, width=2, extend=extend.right)
-    array.push(allLines, l)
-    if array.size(allLines) > maxLines
-        line.delete(array.shift(allLines))
-    l
-
-// Aturan naungan/inside: IDM tidak boleh terkurung candle lama,
-// kecuali ada candle perantara yang break low (downtrend) / high (uptrend).
-f_sheltered(int pIdx, bool bearLeg, int startIdx) =>
-    bool res = false
-    if pIdx > 0 and pIdx < array.size(hiArr)
-        int parent = pIdx - 1
-        int lower = math.max(0, startIdx)
-        while parent >= lower and parent >= 0
+// Aturan naungan: IDM tidak boleh terkurung candle lain sejak anchor;
+// kecuali ada perantara yang break low (downtrend) / high (uptrend).
+f_sheltered(int pIdx, bool bearLeg) =>
+    bool inside = false
+    int lo = math.max(0, anchorIdx)
+    if pIdx > lo + 1
+        int parent = pIdx - 2
+        while parent >= lo
             if array.get(hiArr, parent) >= array.get(hiArr, pIdx) and array.get(loArr, parent) <= array.get(loArr, pIdx)
-                bool exception = false
+                bool exc = false
                 int mid = parent + 1
                 while mid < pIdx
-                    if bearLeg and array.get(loArr, mid) < array.get(loArr, parent)
-                        exception := true
-                        break
-                    if not bearLeg and array.get(hiArr, mid) > array.get(hiArr, parent)
-                        exception := true
-                        break
+                    if bearLeg
+                        if array.get(loArr, mid) < array.get(loArr, parent)
+                            exc := true
+                            break
+                    else
+                        if array.get(hiArr, mid) > array.get(hiArr, parent)
+                            exc := true
+                            break
                     mid += 1
-                if not exception
-                    res := true
+                if not exc
+                    inside := true
                     break
             parent -= 1
-    res
+    inside
 
-// Swings untuk CHoCH
-ph = ta.pivothigh(high, pivSwing, pivSwing)
-pl = ta.pivotlow(low, pivSwing, pivSwing)
-if not na(ph)
-    protHigh := ph
-if not na(pl)
-    protLow := pl
+// Pivot swing untuk inisiasi CHoCH
+phVal = ta.pivothigh(high, swLen, swLen)
+plVal = ta.pivotlow(low, swLen, swLen)
+if not na(phVal)
+    lastPH := phVal
+    lastPHIdx := bar_index - swLen
+if not na(plVal)
+    lastPL := plVal
+    lastPLIdx := bar_index - swLen
 
-// Pivot IDM 1 kiri-1 kanan (nilai pada bar_index-1)
-idmLow  = ta.pivotlow(low, 1, 1)
-idmHigh = ta.pivothigh(high, 1, 1)
+// Pivot IDM 1 kiri-1 kanan
+idmPLVal = ta.pivotlow(low, 1, 1)
+idmPHVal = ta.pivothigh(high, 1, 1)
 
-// CHoCH: inisiasi struktur; CHoCH dari downtrend -> mulai uptrend, dst.
-if trend == -1 and not na(protHigh) and close > protHigh
-    trend := 1
-    legStart := bar_index
-    candExt := high
-    idmLevel := na
-    idmTaken := false
-    label.new(bar_index, low, "CHoCH↑", style=label.style_label_up, color=color.new(colChoch, 0), textcolor=color.white, size=size.small)
-else if trend == 1 and not na(protLow) and close < protLow
-    trend := -1
-    legStart := bar_index
-    candExt := low
-    idmLevel := na
-    idmTaken := false
-    label.new(bar_index, high, "CHoCH↓", style=label.style_label_down, color=color.new(colChoch, 0), textcolor=color.white, size=size.small)
-else if trend == 0
-    if not na(protHigh) and close > protHigh
+// Leg extremes sejak anchor
+if na(legHigh) or high > legHigh
+    legHigh := high
+    legHighIdx := bar_index
+if na(legLow) or low < legLow
+    legLow := low
+    legLowIdx := bar_index
+
+// ===== STATE TRANSITIONS =====
+if trend == 0
+    if not na(lastPH) and close > lastPH
         trend := 1
-        legStart := bar_index
-        candExt := high
-    else if not na(protLow) and close < protLow
+        anchorIdx := bar_index
+        protLow := not na(lastPL) ? lastPL : legLow
+        protLowIdx := not na(lastPL) ? lastPLIdx : legLowIdx
+        legHigh := high
+        legHighIdx := bar_index
+        legLow := low
+        legLowIdx := bar_index
+        candHigh := high
+        candHighIdx := bar_index
+        idmLevel := na
+        idmIdx := na
+        idmTaken := false
+        label.new(bar_index, low, "CHoCH↑", style=label.style_label_up, color=colChoch, textcolor=color.white, size=size.small)
+    else if not na(lastPL) and close < lastPL
         trend := -1
-        legStart := bar_index
-        candExt := low
+        anchorIdx := bar_index
+        protHigh := not na(lastPH) ? lastPH : legHigh
+        protHighIdx := not na(lastPH) ? lastPHIdx : legHighIdx
+        legHigh := high
+        legHighIdx := bar_index
+        legLow := low
+        legLowIdx := bar_index
+        candLow := low
+        candLowIdx := bar_index
+        idmLevel := na
+        idmIdx := na
+        idmTaken := false
+        label.new(bar_index, high, "CHoCH↓", style=label.style_label_down, color=colChoch, textcolor=color.white, size=size.small)
+else if trend == 1
+    if not na(idmPLVal) and not idmTaken
+        int pIdx = bar_index - 1
+        if pIdx > anchorIdx and not f_sheltered(pIdx, false)
+            idmLevel := idmPLVal
+            idmIdx := pIdx
+            idmTaken := false
+    if not idmTaken and not na(idmLevel) and low <= idmLevel
+        idmTaken := true
+    if close < protLow
+        // CHoCH turun
+        trend := -1
+        label.new(bar_index, high, "CHoCH↓", style=label.style_label_down, color=colChoch, textcolor=color.white, size=size.small)
+        protHigh := legHigh
+        protHighIdx := legHighIdx
+        anchorIdx := bar_index
+        legHigh := high
+        legHighIdx := bar_index
+        legLow := low
+        legLowIdx := bar_index
+        candLow := low
+        candLowIdx := bar_index
+        candHigh := na
+        candHighIdx := na
+        idmLevel := na
+        idmIdx := na
+        idmTaken := false
+        if not na(candHighLine)
+            line.delete(candHighLine)
+            candHighLine := na
+        if not na(idmLine)
+            line.delete(idmLine)
+            idmLine := na
+    else if idmTaken and close > candHigh
+        // BOS atas → High valid
+        line.new(candHighIdx, candHigh, bar_index, candHigh, color=colValid, style=line.style_solid, width=2)
+        int mid = int(math.round((candHighIdx + bar_index) / 2.0))
+        label.new(mid, candHigh, "BOS", style=label.style_label_center, color=color.new(color.black, 100), textcolor=colValid, size=size.small)
+        protLow := legLow
+        protLowIdx := legLowIdx
+        anchorIdx := bar_index
+        legHigh := high
+        legHighIdx := bar_index
+        legLow := low
+        legLowIdx := bar_index
+        candHigh := high
+        candHighIdx := bar_index
+        idmLevel := na
+        idmIdx := na
+        idmTaken := false
+        if not na(candHighLine)
+            line.delete(candHighLine)
+            candHighLine := na
+        if not na(idmLine)
+            line.delete(idmLine)
+            idmLine := na
+    else if high > candHigh
+        candHigh := high
+        candHighIdx := bar_index
+else if trend == -1
+    if not na(idmPHVal) and not idmTaken
+        int pIdx = bar_index - 1
+        if pIdx > anchorIdx and not f_sheltered(pIdx, true)
+            idmLevel := idmPHVal
+            idmIdx := pIdx
+            idmTaken := false
+    if not idmTaken and not na(idmLevel) and high >= idmLevel
+        idmTaken := true
+    if close > protHigh
+        // CHoCH naik
+        trend := 1
+        label.new(bar_index, low, "CHoCH↑", style=label.style_label_up, color=colChoch, textcolor=color.white, size=size.small)
+        protLow := legLow
+        protLowIdx := legLowIdx
+        anchorIdx := bar_index
+        legHigh := high
+        legHighIdx := bar_index
+        legLow := low
+        legLowIdx := bar_index
+        candHigh := high
+        candHighIdx := bar_index
+        candLow := na
+        candLowIdx := na
+        idmLevel := na
+        idmIdx := na
+        idmTaken := false
+        if not na(candLowLine)
+            line.delete(candLowLine)
+            candLowLine := na
+        if not na(idmLine)
+            line.delete(idmLine)
+            idmLine := na
+    else if idmTaken and close < candLow
+        // BOS bawah → Low valid
+        line.new(candLowIdx, candLow, bar_index, candLow, color=colValid, style=line.style_solid, width=2)
+        int mid = int(math.round((candLowIdx + bar_index) / 2.0))
+        label.new(mid, candLow, "BOS", style=label.style_label_center, color=color.new(color.black, 100), textcolor=colValid, size=size.small)
+        protHigh := legHigh
+        protHighIdx := legHighIdx
+        anchorIdx := bar_index
+        legHigh := high
+        legHighIdx := bar_index
+        legLow := low
+        legLowIdx := bar_index
+        candLow := low
+        candLowIdx := bar_index
+        idmLevel := na
+        idmIdx := na
+        idmTaken := false
+        if not na(candLowLine)
+            line.delete(candLowLine)
+            candLowLine := na
+        if not na(idmLine)
+            line.delete(idmLine)
+            idmLine := na
+    else if low < candLow
+        candLow := low
+        candLowIdx := bar_index
 
-// Uptrend: IDM = pivot low menonjol; calon high valid setelah IDM taken + BOS
-if trend == 1
-    if not na(candExt) and high > candExt
-        candExt := high
-    if na(idmLevel) and not na(idmLow)
-        int pidx = bar_index - 1
-        if not f_sheltered(pidx, false, legStart)
-            idmLevel := idmLow
-            idmTaken := false
-            idmLine := f_newLine(pidx, idmLow, colPending, false)
-    if not na(idmLevel)
-        if not idmTaken and low <= idmLevel
-            idmTaken := true
-            if not na(idmLine)
-                line.set_color(idmLine, colTaken)
-                line.set_style(idmLine, line.style_solid)
-        if idmTaken and not na(candExt) and close > candExt
-            label.new(bar_index, candExt, "High valid", style=label.style_label_down, color=color.new(colValid, 0), textcolor=color.white, size=size.tiny)
-            idmLevel := na
-            idmTaken := false
-            candExt := high
-            legStart := bar_index
+// IDM taken menandai garis hijau, tetapi hanya calon IDM yang boleh berpindah
+// sebelum level diambil; setelah taken, tidak berpindah sampai BOS/CHoCH.
 
-// Downtrend: IDM = pivot high menonjol; calon low valid setelah IDM taken + BOS
-if trend == -1
-    if not na(candExt) and low < candExt
-        candExt := low
-    if na(idmLevel) and not na(idmHigh)
-        int pidx = bar_index - 1
-        if not f_sheltered(pidx, true, legStart)
-            idmLevel := idmHigh
-            idmTaken := false
-            idmLine := f_newLine(pidx, idmHigh, colPending, false)
-    if not na(idmLevel)
-        if not idmTaken and high >= idmLevel
-            idmTaken := true
-            if not na(idmLine)
-                line.set_color(idmLine, colTaken)
-                line.set_style(idmLine, line.style_solid)
-        if idmTaken and not na(candExt) and close < candExt
-            label.new(bar_index, candExt, "Low valid", style=label.style_label_up, color=color.new(colValid, 0), textcolor=color.white, size=size.tiny)
-            idmLevel := na
-            idmTaken := false
-            candExt := low
-            legStart := bar_index
+// ===== CANDIDATE DRAWINGS (moved each bar, dashed) =====
+if showCand
+    if trend == 1
+        if not na(candHigh)
+            if na(candHighLine)
+                candHighLine := line.new(candHighIdx, candHigh, bar_index, candHigh, color=colCand, style=line.style_dashed, width=1)
+            else
+                line.set_xy1(candHighLine, candHighIdx, candHigh)
+                line.set_xy2(candHighLine, bar_index, candHigh)
+        if not na(idmLevel)
+            if na(idmLine)
+                idmLine := line.new(idmIdx, idmLevel, bar_index, idmLevel, color=idmTaken ? colIdmTaken : colIdm, style=line.style_dashed, width=1)
+            else
+                line.set_xy1(idmLine, idmIdx, idmLevel)
+                line.set_xy2(idmLine, bar_index, idmLevel)
+                line.set_color(idmLine, idmTaken ? colIdmTaken : colIdm)
+    else if trend == -1
+        if not na(candLow)
+            if na(candLowLine)
+                candLowLine := line.new(candLowIdx, candLow, bar_index, candLow, color=colCand, style=line.style_dashed, width=1)
+            else
+                line.set_xy1(candLowLine, candLowIdx, candLow)
+                line.set_xy2(candLowLine, bar_index, candLow)
+        if not na(idmLevel)
+            if na(idmLine)
+                idmLine := line.new(idmIdx, idmLevel, bar_index, idmLevel, color=idmTaken ? colIdmTaken : colIdm, style=line.style_dashed, width=1)
+            else
+                line.set_xy1(idmLine, idmIdx, idmLevel)
+                line.set_xy2(idmLine, bar_index, idmLevel)
+                line.set_color(idmLine, idmTaken ? colIdmTaken : colIdm)
