@@ -1,5 +1,5 @@
 //@version=6
-indicator("IDM Structure v3.7", shorttitle="IDM v3", overlay=true, max_lines_count=500, max_labels_count=500, max_bars_back=500)
+indicator("IDM Structure v3.8", shorttitle="IDM v3", overlay=true, max_lines_count=500, max_labels_count=500, max_bars_back=500)
 
 swLen    = input.int(2, "Swing length (CHoCH init)", minval=1)
 showCand = input.bool(true, "Tampilkan calon (dashed)")
@@ -149,6 +149,10 @@ if trend == 0
         idmTaken := false
         f_solid(protLowT, protLow, time, "CHoCH↑", colChoch)
         label.new(time, low, "CHoCH↑", xloc=xloc.bar_time, style=label.style_label_up, color=colChoch, textcolor=color.white, size=size.small)
+        legHigh := high
+        legHighT := time
+        legLow := low
+        legLowT := time
     else if not na(lastPL) and f_body_break_dn(lastPL)
         trend := -1
         anchorIdx := bar_index
@@ -161,6 +165,10 @@ if trend == 0
         idmTaken := false
         f_solid(protHighT, protHigh, time, "CHoCH↓", colChoch)
         label.new(time, high, "CHoCH↓", xloc=xloc.bar_time, style=label.style_label_down, color=colChoch, textcolor=color.white, size=size.small)
+        legHigh := high
+        legHighT := time
+        legLow := low
+        legLowT := time
 else if trend == 1
     if not na(idmPLVal) and not idmTaken
         if bar_index - 1 > anchorIdx and not f_sheltered(1, false)
@@ -188,6 +196,10 @@ else if trend == 1
         idmLevel := na
         idmT := na
         idmTaken := false
+        legHigh := high
+        legHighT := time
+        legLow := low
+        legLowT := time
     else if idmTaken and f_body_break_up(candHigh)
         f_solid(candHighT, candHigh, time, "BOS", colValid)
         protLow := legLow
@@ -198,6 +210,10 @@ else if trend == 1
         idmLevel := na
         idmT := na
         idmTaken := false
+        legHigh := high
+        legHighT := time
+        legLow := low
+        legLowT := time
 else if trend == -1
     if not na(idmPHVal) and not idmTaken
         if bar_index - 1 > anchorIdx and not f_sheltered(1, true)
@@ -225,6 +241,10 @@ else if trend == -1
         idmLevel := na
         idmT := na
         idmTaken := false
+        legHigh := high
+        legHighT := time
+        legLow := low
+        legLowT := time
     else if idmTaken and f_body_break_dn(candLow)
         f_solid(candLowT, candLow, time, "BOS", colValid)
         protHigh := legHigh
@@ -235,6 +255,10 @@ else if trend == -1
         idmLevel := na
         idmT := na
         idmTaken := false
+        legHigh := high
+        legHighT := time
+        legLow := low
+        legLowT := time
 
 while array.size(dLines) > 0
     line.delete(array.pop(dLines))
@@ -259,4 +283,4 @@ if showCand and trend != 0 and barstate.islast
 
 // Diagnostik ringan: membuktikan skrip jalan di bar terakhir (hapus bila sudah beres)
 if barstate.islast
-    label.new(time, low, "v3.6 trend=" + str.tostring(trend) + " cav=" + str.tostring(candHigh) + "/" + str.tostring(candLow) + " pv=" + str.tostring(protHigh) + "/" + str.tostring(protLow) + " idm=" + str.tostring(idmLevel), xloc=xloc.bar_time, style=label.style_label_up, color=color.new(color.yellow, 20), textcolor=color.black, size=size.tiny)
+    label.new(time, low, "v3.8 trend=" + str.tostring(trend) + " cav=" + str.tostring(candHigh) + "/" + str.tostring(candLow) + " pv=" + str.tostring(protHigh) + "/" + str.tostring(protLow) + " idm=" + str.tostring(idmLevel), xloc=xloc.bar_time, style=label.style_label_up, color=color.new(color.yellow, 20), textcolor=color.black, size=size.tiny)
