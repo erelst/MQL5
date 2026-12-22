@@ -1,5 +1,5 @@
 //@version=6
-indicator("IDM Structure v3.6", shorttitle="IDM v3", overlay=true, max_lines_count=500, max_labels_count=500, max_bars_back=500)
+indicator("IDM Structure v3.7", shorttitle="IDM v3", overlay=true, max_lines_count=500, max_labels_count=500, max_bars_back=500)
 
 swLen    = input.int(2, "Swing length (CHoCH init)", minval=1)
 showCand = input.bool(true, "Tampilkan calon (dashed)")
@@ -38,11 +38,12 @@ var int   lastPLT = na
 var line[]  dLines = array.new<line>()
 var label[] dLbls  = array.new<label>()
 
+// Break body: tepi body (bukan wick) melampaui level
 f_body_break_up(float lvl) =>
-    math.min(open, close) > lvl
+    math.max(open, close) > lvl
 
 f_body_break_dn(float lvl) =>
-    math.max(open, close) < lvl
+    math.min(open, close) < lvl
 
 // t1..t2 dalam ms (time). Kembalikan [tA, tB, tMid, tLe, tRs, g]
 f_seg_time(int t1, int t2) =>
