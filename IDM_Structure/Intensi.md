@@ -1,41 +1,42 @@
 # Intensi — Indikator IDM Structure (Pine Script, TradingView)
 
-Indikator visual **full struktur** (bukan hanya IDM) di TF chart.
+Indikator visual **full struktur** di TF chart.
 
 ## 1. Inisiasi tren
-- **CHoCH terakhir** dipakai hanya untuk menentukan arah tren awal.
-- CHoCH = close menembus swing lawan (`swLen` pivot). Setelah tren terbentuk, struktur dikelola penuh (valid high/low, BOS, CHoCH).
 
-## 2. Konsep calon vs valid
-- **Calon** dapat **berpindah** setiap saat sebelum diambil:
-  - *Calon High* (uptrend) = high tertinggi sejak anchor; ikut naik saat high baru.
-  - *Calon Low* (downtrend) = low terendah sejak anchor; ikut turun saat low baru.
-  - *Calon IDM* = pivot menonjol (low di uptrend, high di downtrend) yang lolos aturan naungan; bisa diganti pivot yang lebih baru selama **belum taken**.
-- **Valid** tidak berpindah lagi dan digambar permanen:
-  - Garis **solid** dari candle extreme (calon high/low) sampai candle BOS (bukan ray).
-  - Teks **BOS** di tengah garis.
-  - High valid (uptrend) = IDM taken + close > calon High.
-  - Low valid (downtrend) = IDM taken + close < calon Low.
+- **CHoCH terakhir** hanya untuk **arah awal** (`swLen` pivot + **break body**).
+- Setelah itu struktur dikelola penuh (calon vs valid).
 
-## 3. Aturan IDM
-- Uptrend: pivot **low** menonjol (lebih rendah dari kiri & kanan).
-- Downtrend: pivot **high** menonjol (lebih tinggi dari kiri & kanan).
-- **Taken**: harga setara/melebihi level IDM (`low <= level` uptrend, `high >= level` downtrend).
-- **Inside/naungan**: IDM tidak boleh terkurung candle lain sejak anchor, kecuali ada perantara yang break low (downtrend) / high (uptrend).
-- **Tanpa filter 15%.**
+## 2. Calon vs valid
 
-## 4. Warna
+**Calon (bisa berpindah)**
+
+- **BOS?** (biru, dashed, teks di tengah, garis putus di teks): uptrend = high tertinggi (`candHigh`); downtrend = low terendah (`candLow`). Wick sweep **tanpa** break body → level pindah ke ekstrem wick.
+- **CHoCH?** (ungu dashed): uptrend = `protLow`; downtrend = `protHigh`. Wick sweep tanpa break body → level pindah.
+- **IDM** (oranye dashed): pivot 1-kiri-1-kanan + lolos `f_sheltered`. Belum taken bisa diganti pivot baru.
+
+**Valid (tetap, solid putih)**
+
+- **BOS** / **CHoCH** hanya jika **seluruh body** menembus level (`min(O,C)` / `max(O,C)`).
+- Garis solid dari candle extreme calon → candle konfirmasi, **berakhir di candle kanan** (bukan ray).
+- Teks di tengah; **garis tidak menembus teks** (celah `lblGap` bar, sisi kanan lanjut ke ujung).
+- Uptrend: High valid = IDM taken + body break **BOS?**. Downtrend: Low valid = IDM taken + body break **BOS?**.
+
+## 3. IDM
+
+- Uptrend: pivot **low** menonjol (pivot 1-1).
+- Downtrend: pivot **high** menonjol.
+- **Taken**: `low <= level` (uptrend) / `high >= level` (downtrend).
+- **Inside/naungan** (`f_sheltered`): candle IDM tidak boleh terkurung candle lain sejak anchor, kecuali perantara break low (downtrend) / high (uptrend).
+- **Tanpa** filter retrace 15%.
+
+## 4. Visual
+
 | Elemen | Style |
-|--------|-------|
-| Garis valid / BOS | Solid putih + teks **BOS** di tengah |
-| Calon High/Low | Dashed biru |
-| Calon IDM (belum taken) | Dashed oranye |
-| IDM taken | Dashed hijau |
-| CHoCH | Label ungu |
+|--------|--------|
+| Valid BOS/CHoCH | Solid putih, celah + label tengah |
+| BOS? / CHoCH? | Dashed + label tengah |
+| IDM / IDM✓ | Dashed oranye / hijau + label tengah |
+| CHoCH event | Label ungu di candle + garis valid segmented |
 
-## 5. Batas v1 (v2 ini)
-- Hanya TF chart.
-- Tidak ada sinyal entry/exit.
-- Deteksi CHoCH memakai pivot swing `swLen` (default 2).
-
-*Selaras diskusi: 2026-12-22.*
+*Pine v3 — diskusi 2026-12-22.*

@@ -1,13 +1,15 @@
 //@version=5
-indicator("IDM Structure v2", shorttitle="IDM v2", overlay=true, max_lines_count=500, max_labels_count=500)
+indicator("IDM Structure v3", shorttitle="IDM v3", overlay=true, max_lines_count=500, max_labels_count=500)
 
-swLen       = input.int(2, "Swing length (CHoCH init)", minval=1)
-showCand    = input.bool(true, "Tampilkan calon (dashed)")
-colValid    = input.color(color.white, "Valid / BOS")
-colCand     = input.color(color.new(color.blue, 40), "Calon High/Low")
-colIdm      = input.color(color.new(color.orange, 10), "Calon IDM")
-colIdmTaken = input.color(color.new(color.green, 10), "IDM taken")
-colChoch    = input.color(color.new(color.purple, 0), "CHoCH")
+swLen    = input.int(2, "Swing length (CHoCH init)", minval=1)
+showCand = input.bool(true, "Tampilkan calon (dashed)")
+lblGap   = input.int(4, "Celah garis di teks (bar)", minval=2, maxval=20)
+colValid = input.color(color.white, "Valid BOS/CHoCH garis")
+colCandB = input.color(color.new(color.blue, 30), "Calon BOS")
+colCandC = input.color(color.new(color.purple, 30), "Calon CHoCH")
+colIdm   = input.color(color.new(color.orange, 10), "Calon IDM")
+colIdmTk = input.color(color.new(color.green, 10), "IDM taken")
+colChoch = input.color(color.new(color.purple, 0), "Label CHoCH")
 
 var float[] hiArr = array.new_float()
 var float[] loArr = array.new_float()
@@ -35,12 +37,55 @@ var float lastPH = na
 var int   lastPHIdx = na
 var float lastPL = na
 var int   lastPLIdx = na
-var line  candHighLine = na
-var line  candLowLine = na
-var line  idmLine = na
+var line  bosLL = na
+var line  bosLR = na
+var label bosLb = na
+var line  chochLL = na
+var line  chochLR = na
+var label chochLb = na
+var line  idmLineL = na
+var line  idmLineR = na
+var label idmLbl = na
 
-// Aturan naungan: IDM tidak boleh terkurung candle lain sejak anchor;
-// kecuali ada perantara yang break low (downtrend) / high (uptrend).
+f_body_break_up(float lvl) =>
+    math.min(open, close) > lvl
+
+f_body_break_dn(float lvl) =>
+    math.max(open, close) < lvl
+
+f_draw_seg_valid(int x1, float y, int x2, string txt, color col) =>
+    int mid = int(math.round((x1 + x2) / 2.0))
+    int g = lblGap
+    line.new(x1, y, mid - g, y, color=col, style=line.style_solid, width=2)
+    line.new(mid + g, y, x2, y, color=col, style=line.style_solid, width=2)
+    label.new(mid, y, txt, style=label.style_label_center, color=color.new(color.black, 100), textcolor=col, size=size.small)
+
+f_update_dash_lbl(line lnL, line lnR, label lb, int x1, float y, int x2, string txt, color col) =>
+    int mid = int(math.round((x1 + x2) / 2.0))
+    int g = lblGap
+    line lL = lnL
+    line lR = lnR
+    label lB = lb
+    if na(lL)
+        lL := line.new(x1, y, mid - g, y, color=col, style=line.style_dashed, width=1)
+    else
+        line.set_xy1(lL, x1, y)
+        line.set_xy2(lL, mid - g, y)
+        line.set_color(lL, col)
+    if na(lR)
+        lR := line.new(mid + g, y, x2, y, color=col, style=line.style_dashed, width=1)
+    else
+        line.set_xy1(lR, mid + g, y)
+        line.set_xy2(lR, x2, y)
+        line.set_color(lR, col)
+    if na(lB)
+        lB := label.new(mid, y, txt, style=label.style_label_center, color=color.new(color.black, 100), textcolor=col, size=size.tiny)
+    else
+        label.set_xy(lB, mid, y)
+        label.set_text(lB, txt)
+        label.set_textcolor(lB, col)
+    [lL, lR, lB]
+
 f_sheltered(int pIdx, bool bearLeg) =>
     bool inside = false
     int lo = math.max(0, anchorIdx)
@@ -66,7 +111,6 @@ f_sheltered(int pIdx, bool bearLeg) =>
             parent -= 1
     inside
 
-// Pivot swing untuk inisiasi CHoCH
 phVal = ta.pivothigh(high, swLen, swLen)
 plVal = ta.pivotlow(low, swLen, swLen)
 if not na(phVal)
@@ -76,11 +120,9 @@ if not na(plVal)
     lastPL := plVal
     lastPLIdx := bar_index - swLen
 
-// Pivot IDM 1 kiri-1 kanan
 idmPLVal = ta.pivotlow(low, 1, 1)
 idmPHVal = ta.pivothigh(high, 1, 1)
 
-// Leg extremes sejak anchor
 if na(legHigh) or high > legHigh
     legHigh := high
     legHighIdx := bar_index
@@ -88,37 +130,30 @@ if na(legLow) or low < legLow
     legLow := low
     legLowIdx := bar_index
 
-// ===== STATE TRANSITIONS =====
 if trend == 0
-    if not na(lastPH) and close > lastPH
+    if not na(lastPH) and f_body_break_up(lastPH)
         trend := 1
         anchorIdx := bar_index
         protLow := not na(lastPL) ? lastPL : legLow
         protLowIdx := not na(lastPL) ? lastPLIdx : legLowIdx
-        legHigh := high
-        legHighIdx := bar_index
-        legLow := low
-        legLowIdx := bar_index
         candHigh := high
         candHighIdx := bar_index
         idmLevel := na
         idmIdx := na
         idmTaken := false
+        f_draw_seg_valid(protLowIdx, protLow, bar_index, "CHoCH↑", colChoch)
         label.new(bar_index, low, "CHoCH↑", style=label.style_label_up, color=colChoch, textcolor=color.white, size=size.small)
-    else if not na(lastPL) and close < lastPL
+    else if not na(lastPL) and f_body_break_dn(lastPL)
         trend := -1
         anchorIdx := bar_index
         protHigh := not na(lastPH) ? lastPH : legHigh
         protHighIdx := not na(lastPH) ? lastPHIdx : legHighIdx
-        legHigh := high
-        legHighIdx := bar_index
-        legLow := low
-        legLowIdx := bar_index
         candLow := low
         candLowIdx := bar_index
         idmLevel := na
         idmIdx := na
         idmTaken := false
+        f_draw_seg_valid(protHighIdx, protHigh, bar_index, "CHoCH↓", colChoch)
         label.new(bar_index, high, "CHoCH↓", style=label.style_label_down, color=colChoch, textcolor=color.white, size=size.small)
 else if trend == 1
     if not na(idmPLVal) and not idmTaken
@@ -126,149 +161,177 @@ else if trend == 1
         if pIdx > anchorIdx and not f_sheltered(pIdx, false)
             idmLevel := idmPLVal
             idmIdx := pIdx
-            idmTaken := false
     if not idmTaken and not na(idmLevel) and low <= idmLevel
         idmTaken := true
-    if close < protLow
-        // CHoCH turun
+    if low < protLow and not f_body_break_dn(protLow)
+        protLow := low
+        protLowIdx := bar_index
+    if high > candHigh and not (idmTaken and f_body_break_up(candHigh))
+        candHigh := high
+        candHighIdx := bar_index
+    if f_body_break_dn(protLow)
         trend := -1
+        f_draw_seg_valid(protLowIdx, protLow, bar_index, "CHoCH↓", colValid)
         label.new(bar_index, high, "CHoCH↓", style=label.style_label_down, color=colChoch, textcolor=color.white, size=size.small)
         protHigh := legHigh
         protHighIdx := legHighIdx
         anchorIdx := bar_index
-        legHigh := high
-        legHighIdx := bar_index
-        legLow := low
-        legLowIdx := bar_index
         candLow := low
         candLowIdx := bar_index
         candHigh := na
-        candHighIdx := na
         idmLevel := na
-        idmIdx := na
         idmTaken := false
-        if not na(candHighLine)
-            line.delete(candHighLine)
-            candHighLine := na
-        if not na(idmLine)
-            line.delete(idmLine)
-            idmLine := na
-    else if idmTaken and close > candHigh
-        // BOS atas → High valid
-        line.new(candHighIdx, candHigh, bar_index, candHigh, color=colValid, style=line.style_solid, width=2)
-        int mid = int(math.round((candHighIdx + bar_index) / 2.0))
-        label.new(mid, candHigh, "BOS", style=label.style_label_center, color=color.new(color.black, 100), textcolor=colValid, size=size.small)
+        if not na(bosLL)
+            line.delete(bosLL)
+            bosLL := na
+        if not na(bosLR)
+            line.delete(bosLR)
+            bosLR := na
+        if not na(bosLb)
+            label.delete(bosLb)
+            bosLb := na
+        if not na(chochLL)
+            line.delete(chochLL)
+            chochLL := na
+        if not na(chochLR)
+            line.delete(chochLR)
+            chochLR := na
+        if not na(chochLb)
+            label.delete(chochLb)
+            chochLb := na
+        if not na(idmLineL)
+            line.delete(idmLineL)
+            idmLineL := na
+        if not na(idmLineR)
+            line.delete(idmLineR)
+            idmLineR := na
+        if not na(idmLbl)
+            label.delete(idmLbl)
+            idmLbl := na
+    else if idmTaken and f_body_break_up(candHigh)
+        f_draw_seg_valid(candHighIdx, candHigh, bar_index, "BOS", colValid)
         protLow := legLow
         protLowIdx := legLowIdx
         anchorIdx := bar_index
-        legHigh := high
-        legHighIdx := bar_index
-        legLow := low
-        legLowIdx := bar_index
         candHigh := high
         candHighIdx := bar_index
         idmLevel := na
-        idmIdx := na
         idmTaken := false
-        if not na(candHighLine)
-            line.delete(candHighLine)
-            candHighLine := na
-        if not na(idmLine)
-            line.delete(idmLine)
-            idmLine := na
-    else if high > candHigh
-        candHigh := high
-        candHighIdx := bar_index
+        if not na(bosLL)
+            line.delete(bosLL)
+            bosLL := na
+        if not na(bosLR)
+            line.delete(bosLR)
+            bosLR := na
+        if not na(bosLb)
+            label.delete(bosLb)
+            bosLb := na
+        if not na(idmLineL)
+            line.delete(idmLineL)
+            idmLineL := na
+        if not na(idmLineR)
+            line.delete(idmLineR)
+            idmLineR := na
+        if not na(idmLbl)
+            label.delete(idmLbl)
+            idmLbl := na
 else if trend == -1
     if not na(idmPHVal) and not idmTaken
         int pIdx = bar_index - 1
         if pIdx > anchorIdx and not f_sheltered(pIdx, true)
             idmLevel := idmPHVal
             idmIdx := pIdx
-            idmTaken := false
     if not idmTaken and not na(idmLevel) and high >= idmLevel
         idmTaken := true
-    if close > protHigh
-        // CHoCH naik
+    if high > protHigh and not f_body_break_up(protHigh)
+        protHigh := high
+        protHighIdx := bar_index
+    if low < candLow and not (idmTaken and f_body_break_dn(candLow))
+        candLow := low
+        candLowIdx := bar_index
+    if f_body_break_up(protHigh)
         trend := 1
+        f_draw_seg_valid(protHighIdx, protHigh, bar_index, "CHoCH↑", colValid)
         label.new(bar_index, low, "CHoCH↑", style=label.style_label_up, color=colChoch, textcolor=color.white, size=size.small)
         protLow := legLow
         protLowIdx := legLowIdx
         anchorIdx := bar_index
-        legHigh := high
-        legHighIdx := bar_index
-        legLow := low
-        legLowIdx := bar_index
         candHigh := high
         candHighIdx := bar_index
         candLow := na
-        candLowIdx := na
         idmLevel := na
-        idmIdx := na
         idmTaken := false
-        if not na(candLowLine)
-            line.delete(candLowLine)
-            candLowLine := na
-        if not na(idmLine)
-            line.delete(idmLine)
-            idmLine := na
-    else if idmTaken and close < candLow
-        // BOS bawah → Low valid
-        line.new(candLowIdx, candLow, bar_index, candLow, color=colValid, style=line.style_solid, width=2)
-        int mid = int(math.round((candLowIdx + bar_index) / 2.0))
-        label.new(mid, candLow, "BOS", style=label.style_label_center, color=color.new(color.black, 100), textcolor=colValid, size=size.small)
+        if not na(bosLL)
+            line.delete(bosLL)
+            bosLL := na
+        if not na(bosLR)
+            line.delete(bosLR)
+            bosLR := na
+        if not na(bosLb)
+            label.delete(bosLb)
+            bosLb := na
+        if not na(chochLL)
+            line.delete(chochLL)
+            chochLL := na
+        if not na(chochLR)
+            line.delete(chochLR)
+            chochLR := na
+        if not na(chochLb)
+            label.delete(chochLb)
+            chochLb := na
+        if not na(idmLineL)
+            line.delete(idmLineL)
+            idmLineL := na
+        if not na(idmLineR)
+            line.delete(idmLineR)
+            idmLineR := na
+        if not na(idmLbl)
+            label.delete(idmLbl)
+            idmLbl := na
+    else if idmTaken and f_body_break_dn(candLow)
+        f_draw_seg_valid(candLowIdx, candLow, bar_index, "BOS", colValid)
         protHigh := legHigh
         protHighIdx := legHighIdx
         anchorIdx := bar_index
-        legHigh := high
-        legHighIdx := bar_index
-        legLow := low
-        legLowIdx := bar_index
         candLow := low
         candLowIdx := bar_index
         idmLevel := na
-        idmIdx := na
         idmTaken := false
-        if not na(candLowLine)
-            line.delete(candLowLine)
-            candLowLine := na
-        if not na(idmLine)
-            line.delete(idmLine)
-            idmLine := na
-    else if low < candLow
-        candLow := low
-        candLowIdx := bar_index
+        if not na(bosLL)
+            line.delete(bosLL)
+            bosLL := na
+        if not na(bosLR)
+            line.delete(bosLR)
+            bosLR := na
+        if not na(bosLb)
+            label.delete(bosLb)
+            bosLb := na
+        if not na(idmLineL)
+            line.delete(idmLineL)
+            idmLineL := na
+        if not na(idmLineR)
+            line.delete(idmLineR)
+            idmLineR := na
+        if not na(idmLbl)
+            label.delete(idmLbl)
+            idmLbl := na
 
-// IDM taken menandai garis hijau, tetapi hanya calon IDM yang boleh berpindah
-// sebelum level diambil; setelah taken, tidak berpindah sampai BOS/CHoCH.
-
-// ===== CANDIDATE DRAWINGS (moved each bar, dashed) =====
-if showCand
+if showCand and trend != 0
     if trend == 1
         if not na(candHigh)
-            if na(candHighLine)
-                candHighLine := line.new(candHighIdx, candHigh, bar_index, candHigh, color=colCand, style=line.style_dashed, width=1)
-            else
-                line.set_xy1(candHighLine, candHighIdx, candHigh)
-                line.set_xy2(candHighLine, bar_index, candHigh)
+            [bosLL, bosLR, bosLb] := f_update_dash_lbl(bosLL, bosLR, bosLb, candHighIdx, candHigh, bar_index, "BOS?", colCandB)
+        if not na(protLow)
+            [chochLL, chochLR, chochLb] := f_update_dash_lbl(chochLL, chochLR, chochLb, protLowIdx, protLow, bar_index, "CHoCH?", colCandC)
         if not na(idmLevel)
-            if na(idmLine)
-                idmLine := line.new(idmIdx, idmLevel, bar_index, idmLevel, color=idmTaken ? colIdmTaken : colIdm, style=line.style_dashed, width=1)
-            else
-                line.set_xy1(idmLine, idmIdx, idmLevel)
-                line.set_xy2(idmLine, bar_index, idmLevel)
-                line.set_color(idmLine, idmTaken ? colIdmTaken : colIdm)
+            colIdmUse = idmTaken ? colIdmTk : colIdm
+            txtIdm = idmTaken ? "IDM✓" : "IDM"
+            [idmLineL, idmLineR, idmLbl] := f_update_dash_lbl(idmLineL, idmLineR, idmLbl, idmIdx, idmLevel, bar_index, txtIdm, colIdmUse)
     else if trend == -1
         if not na(candLow)
-            if na(candLowLine)
-                candLowLine := line.new(candLowIdx, candLow, bar_index, candLow, color=colCand, style=line.style_dashed, width=1)
-            else
-                line.set_xy1(candLowLine, candLowIdx, candLow)
-                line.set_xy2(candLowLine, bar_index, candLow)
+            [bosLL, bosLR, bosLb] := f_update_dash_lbl(bosLL, bosLR, bosLb, candLowIdx, candLow, bar_index, "BOS?", colCandB)
+        if not na(protHigh)
+            [chochLL, chochLR, chochLb] := f_update_dash_lbl(chochLL, chochLR, chochLb, protHighIdx, protHigh, bar_index, "CHoCH?", colCandC)
         if not na(idmLevel)
-            if na(idmLine)
-                idmLine := line.new(idmIdx, idmLevel, bar_index, idmLevel, color=idmTaken ? colIdmTaken : colIdm, style=line.style_dashed, width=1)
-            else
-                line.set_xy1(idmLine, idmIdx, idmLevel)
-                line.set_xy2(idmLine, bar_index, idmLevel)
-                line.set_color(idmLine, idmTaken ? colIdmTaken : colIdm)
+            colIdmUse = idmTaken ? colIdmTk : colIdm
+            txtIdm = idmTaken ? "IDM✓" : "IDM"
+            [idmLineL, idmLineR, idmLbl] := f_update_dash_lbl(idmLineL, idmLineR, idmLbl, idmIdx, idmLevel, bar_index, txtIdm, colIdmUse)
