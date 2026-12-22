@@ -1,0 +1,139 @@
+//@version=5
+indicator("IDM Structure (Chart TF)", shorttitle="IDM", overlay=true, max_lines_count=100, max_labels_count=100)
+
+pivSwing   = input.int(2, "Swing pivot length (CHoCH)", minval=1)
+maxLines   = input.int(8, "Max IDM lines", minval=1)
+colPending = input.color(color.orange, "IDM belum taken")
+colTaken   = input.color(color.green, "IDM taken")
+colChoch   = input.color(color.purple, "CHoCH")
+colValid   = input.color(color.blue, "Extreme valid")
+
+var float[] hiArr = array.new_float()
+var float[] loArr = array.new_float()
+array.push(hiArr, high)
+array.push(loArr, low)
+
+var int    trend = 0
+var float  protHigh = na
+var float  protLow = na
+var float  candExt = na
+var float  idmLevel = na
+var bool   idmTaken = false
+var int    legStart = 0
+var line   idmLine = na
+var line[] allLines = array.new_line()
+
+f_newLine(int idx, float lvl, color col, bool solid) =>
+    l = line.new(idx, lvl, bar_index, lvl, color=col, style=solid ? line.style_solid : line.style_dashed, width=2, extend=extend.right)
+    array.push(allLines, l)
+    if array.size(allLines) > maxLines
+        line.delete(array.shift(allLines))
+    l
+
+// Aturan naungan/inside: IDM tidak boleh terkurung candle lama,
+// kecuali ada candle perantara yang break low (downtrend) / high (uptrend).
+f_sheltered(int pIdx, bool bearLeg, int startIdx) =>
+    bool res = false
+    if pIdx > 0 and pIdx < array.size(hiArr)
+        int parent = pIdx - 1
+        int lower = math.max(0, startIdx)
+        while parent >= lower and parent >= 0
+            if array.get(hiArr, parent) >= array.get(hiArr, pIdx) and array.get(loArr, parent) <= array.get(loArr, pIdx)
+                bool exception = false
+                int mid = parent + 1
+                while mid < pIdx
+                    if bearLeg and array.get(loArr, mid) < array.get(loArr, parent)
+                        exception := true
+                        break
+                    if not bearLeg and array.get(hiArr, mid) > array.get(hiArr, parent)
+                        exception := true
+                        break
+                    mid += 1
+                if not exception
+                    res := true
+                    break
+            parent -= 1
+    res
+
+// Swings untuk CHoCH
+ph = ta.pivothigh(high, pivSwing, pivSwing)
+pl = ta.pivotlow(low, pivSwing, pivSwing)
+if not na(ph)
+    protHigh := ph
+if not na(pl)
+    protLow := pl
+
+// Pivot IDM 1 kiri-1 kanan (nilai pada bar_index-1)
+idmLow  = ta.pivotlow(low, 1, 1)
+idmHigh = ta.pivothigh(high, 1, 1)
+
+// CHoCH: inisiasi struktur; CHoCH dari downtrend -> mulai uptrend, dst.
+if trend == -1 and not na(protHigh) and close > protHigh
+    trend := 1
+    legStart := bar_index
+    candExt := high
+    idmLevel := na
+    idmTaken := false
+    label.new(bar_index, low, "CHoCH↑", style=label.style_label_up, color=color.new(colChoch, 0), textcolor=color.white, size=size.small)
+else if trend == 1 and not na(protLow) and close < protLow
+    trend := -1
+    legStart := bar_index
+    candExt := low
+    idmLevel := na
+    idmTaken := false
+    label.new(bar_index, high, "CHoCH↓", style=label.style_label_down, color=color.new(colChoch, 0), textcolor=color.white, size=size.small)
+else if trend == 0
+    if not na(protHigh) and close > protHigh
+        trend := 1
+        legStart := bar_index
+        candExt := high
+    else if not na(protLow) and close < protLow
+        trend := -1
+        legStart := bar_index
+        candExt := low
+
+// Uptrend: IDM = pivot low menonjol; calon high valid setelah IDM taken + BOS
+if trend == 1
+    if not na(candExt) and high > candExt
+        candExt := high
+    if na(idmLevel) and not na(idmLow)
+        int pidx = bar_index - 1
+        if not f_sheltered(pidx, false, legStart)
+            idmLevel := idmLow
+            idmTaken := false
+            idmLine := f_newLine(pidx, idmLow, colPending, false)
+    if not na(idmLevel)
+        if not idmTaken and low <= idmLevel
+            idmTaken := true
+            if not na(idmLine)
+                line.set_color(idmLine, colTaken)
+                line.set_style(idmLine, line.style_solid)
+        if idmTaken and not na(candExt) and close > candExt
+            label.new(bar_index, candExt, "High valid", style=label.style_label_down, color=color.new(colValid, 0), textcolor=color.white, size=size.tiny)
+            idmLevel := na
+            idmTaken := false
+            candExt := high
+            legStart := bar_index
+
+// Downtrend: IDM = pivot high menonjol; calon low valid setelah IDM taken + BOS
+if trend == -1
+    if not na(candExt) and low < candExt
+        candExt := low
+    if na(idmLevel) and not na(idmHigh)
+        int pidx = bar_index - 1
+        if not f_sheltered(pidx, true, legStart)
+            idmLevel := idmHigh
+            idmTaken := false
+            idmLine := f_newLine(pidx, idmHigh, colPending, false)
+    if not na(idmLevel)
+        if not idmTaken and high >= idmLevel
+            idmTaken := true
+            if not na(idmLine)
+                line.set_color(idmLine, colTaken)
+                line.set_style(idmLine, line.style_solid)
+        if idmTaken and not na(candExt) and close < candExt
+            label.new(bar_index, candExt, "Low valid", style=label.style_label_up, color=color.new(colValid, 0), textcolor=color.white, size=size.tiny)
+            idmLevel := na
+            idmTaken := false
+            candExt := low
+            legStart := bar_index
