@@ -1,5 +1,5 @@
 //@version=6
-indicator("IDM Structure v3.4", shorttitle="IDM v3", overlay=true, max_lines_count=500, max_labels_count=500, max_bars_back=500)
+indicator("IDM Structure v3.6", shorttitle="IDM v3", overlay=true, max_lines_count=500, max_labels_count=500, max_bars_back=500)
 
 swLen    = input.int(2, "Swing length (CHoCH init)", minval=1)
 showCand = input.bool(true, "Tampilkan calon (dashed)")
@@ -33,7 +33,8 @@ var int   lastPHT = na
 var float lastPL = na
 var int   lastPLT = na
 
-// Handle gambar "calon" digambar ulang tiap bar (hapus dulu, jadi tidak menumpuk)
+// Handle gambar "calon": hanya digambar di bar terakhir (hapus dulu, gambar ulang)
+// agar tidak menghabiskan jatah max_lines_count/labels (penyebab chart kosong)
 var line[]  dLines = array.new<line>()
 var label[] dLbls  = array.new<label>()
 
@@ -70,22 +71,24 @@ f_seg_time(int t1, int t2) =>
     [tA, tB, tMid, tLe, tRs, g]
 
 f_solid(int t1, float y, int t2, string txt, color col) =>
-    [tA, tB, tMid, tLe, tRs, g] = f_seg_time(t1, t2)
-    if g == 0
-        line.new(tA, y, tB, y, xloc=xloc.bar_time, color=col, style=line.style_solid, width=2)
-    else
-        line.new(tA, y, tLe, y, xloc=xloc.bar_time, color=col, style=line.style_solid, width=2)
-        line.new(tRs, y, tB, y, xloc=xloc.bar_time, color=col, style=line.style_solid, width=2)
-    label.new(tMid, y, txt, xloc=xloc.bar_time, style=label.style_label_center, color=color.new(color.black, 100), textcolor=col, size=size.small)
+    if not na(t1) and not na(t2) and not na(y)
+        [tA, tB, tMid, tLe, tRs, g] = f_seg_time(t1, t2)
+        if g == 0
+            line.new(tA, y, tB, y, xloc=xloc.bar_time, color=col, style=line.style_solid, width=2)
+        else
+            line.new(tA, y, tLe, y, xloc=xloc.bar_time, color=col, style=line.style_solid, width=2)
+            line.new(tRs, y, tB, y, xloc=xloc.bar_time, color=col, style=line.style_solid, width=2)
+        label.new(tMid, y, txt, xloc=xloc.bar_time, style=label.style_label_center, color=color.new(color.black, 100), textcolor=col, size=size.small)
 
 f_dash(int t1, float y, int t2, string txt, color col) =>
-    [tA, tB, tMid, tLe, tRs, g] = f_seg_time(t1, t2)
-    if g == 0
-        array.push(dLines, line.new(tA, y, tB, y, xloc=xloc.bar_time, color=col, style=line.style_dashed, width=1))
-    else
-        array.push(dLines, line.new(tA, y, tLe, y, xloc=xloc.bar_time, color=col, style=line.style_dashed, width=1))
-        array.push(dLines, line.new(tRs, y, tB, y, xloc=xloc.bar_time, color=col, style=line.style_dashed, width=1))
-    array.push(dLbls, label.new(tMid, y, txt, xloc=xloc.bar_time, style=label.style_label_center, color=color.new(color.black, 100), textcolor=col, size=size.tiny))
+    if not na(t1) and not na(t2) and not na(y)
+        [tA, tB, tMid, tLe, tRs, g] = f_seg_time(t1, t2)
+        if g == 0
+            array.push(dLines, line.new(tA, y, tB, y, xloc=xloc.bar_time, color=col, style=line.style_dashed, width=1))
+        else
+            array.push(dLines, line.new(tA, y, tLe, y, xloc=xloc.bar_time, color=col, style=line.style_dashed, width=1))
+            array.push(dLines, line.new(tRs, y, tB, y, xloc=xloc.bar_time, color=col, style=line.style_dashed, width=1))
+        array.push(dLbls, label.new(tMid, y, txt, xloc=xloc.bar_time, style=label.style_label_center, color=color.new(color.black, 100), textcolor=col, size=size.tiny))
 
 f_sheltered(int pvOff, bool bearLeg) =>
     bool inside = false
@@ -237,7 +240,7 @@ while array.size(dLines) > 0
 while array.size(dLbls) > 0
     label.delete(array.pop(dLbls))
 
-if showCand and trend != 0
+if showCand and trend != 0 and barstate.islast
     if trend == 1
         if not na(candHigh) and not na(candHighT)
             f_dash(candHighT, candHigh, time, "BOS?", colCandB)
@@ -252,3 +255,7 @@ if showCand and trend != 0
             f_dash(protHighT, protHigh, time, "CHoCH?", colCandC)
         if not na(idmLevel) and not na(idmT)
             f_dash(idmT, idmLevel, time, idmTaken ? "IDM+" : "IDM", idmTaken ? colIdmTk : colIdm)
+
+// Diagnostik ringan: membuktikan skrip jalan di bar terakhir (hapus bila sudah beres)
+if barstate.islast
+    label.new(time, low, "v3.6 trend=" + str.tostring(trend) + " cav=" + str.tostring(candHigh) + "/" + str.tostring(candLow) + " pv=" + str.tostring(protHigh) + "/" + str.tostring(protLow) + " idm=" + str.tostring(idmLevel), xloc=xloc.bar_time, style=label.style_label_up, color=color.new(color.yellow, 20), textcolor=color.black, size=size.tiny)
