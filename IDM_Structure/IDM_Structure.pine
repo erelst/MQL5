@@ -281,6 +281,12 @@ if showCand and trend != 0 and barstate.islast
         if not na(idmLevel) and not na(idmT)
             f_dash(idmT, idmLevel, time, idmTaken ? "IDM+" : "IDM", idmTaken ? colIdmTk : colIdm)
 
-// Diagnostik ringan: membuktikan skrip jalan di bar terakhir (hapus bila sudah beres)
+// Diagnostik: satu label saja (var) supaya tidak menumpuk saat realtime
+var label diagLbl = na
 if barstate.islast
-    label.new(time, low, "v3.8 trend=" + str.tostring(trend) + " cav=" + str.tostring(candHigh) + "/" + str.tostring(candLow) + " pv=" + str.tostring(protHigh) + "/" + str.tostring(protLow) + " idm=" + str.tostring(idmLevel), xloc=xloc.bar_time, style=label.style_label_up, color=color.new(color.yellow, 20), textcolor=color.black, size=size.tiny)
+    string diagTxt = "v3.8 trend=" + str.tostring(trend) + " cav=" + str.tostring(candHigh) + "/" + str.tostring(candLow) + " pv=" + str.tostring(protHigh) + "/" + str.tostring(protLow) + " idm=" + str.tostring(idmLevel)
+    if na(diagLbl)
+        diagLbl := label.new(time, low, diagTxt, xloc=xloc.bar_time, style=label.style_label_up, color=color.new(color.yellow, 20), textcolor=color.black, size=size.tiny)
+    else
+        label.set_xy(diagLbl, time, low)
+        label.set_text(diagLbl, diagTxt)
