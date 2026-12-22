@@ -1,5 +1,5 @@
 //@version=6
-indicator("IDM Structure v3.8", shorttitle="IDM v3", overlay=true, max_lines_count=500, max_labels_count=500, max_bars_back=500)
+indicator("IDM Structure v3.9", shorttitle="IDM v3", overlay=true, max_lines_count=500, max_labels_count=500, max_bars_back=500)
 
 swLen    = input.int(2, "Swing length (CHoCH init)", minval=1)
 showCand = input.bool(true, "Tampilkan calon (dashed)")
@@ -140,8 +140,12 @@ if trend == 0
     if not na(lastPH) and f_body_break_up(lastPH)
         trend := 1
         anchorIdx := bar_index
-        protLow := not na(lastPL) ? lastPL : legLow
-        protLowT := not na(lastPL) ? lastPLT : legLowT
+        legHigh := high
+        legHighT := time
+        legLow := low
+        legLowT := time
+        protLow := not na(lastPL) ? lastPL : low
+        protLowT := not na(lastPL) ? lastPLT : time
         candHigh := high
         candHighT := time
         idmLevel := na
@@ -149,15 +153,15 @@ if trend == 0
         idmTaken := false
         f_solid(protLowT, protLow, time, "CHoCH↑", colChoch)
         label.new(time, low, "CHoCH↑", xloc=xloc.bar_time, style=label.style_label_up, color=colChoch, textcolor=color.white, size=size.small)
+    else if not na(lastPL) and f_body_break_dn(lastPL)
+        trend := -1
+        anchorIdx := bar_index
         legHigh := high
         legHighT := time
         legLow := low
         legLowT := time
-    else if not na(lastPL) and f_body_break_dn(lastPL)
-        trend := -1
-        anchorIdx := bar_index
-        protHigh := not na(lastPH) ? lastPH : legHigh
-        protHighT := not na(lastPH) ? lastPHT : legHighT
+        protHigh := not na(lastPH) ? lastPH : high
+        protHighT := not na(lastPH) ? lastPHT : time
         candLow := low
         candLowT := time
         idmLevel := na
@@ -165,10 +169,6 @@ if trend == 0
         idmTaken := false
         f_solid(protHighT, protHigh, time, "CHoCH↓", colChoch)
         label.new(time, high, "CHoCH↓", xloc=xloc.bar_time, style=label.style_label_down, color=colChoch, textcolor=color.white, size=size.small)
-        legHigh := high
-        legHighT := time
-        legLow := low
-        legLowT := time
 else if trend == 1
     if not na(idmPLVal) and not idmTaken
         if bar_index - 1 > anchorIdx and not f_sheltered(1, false)
@@ -284,7 +284,7 @@ if showCand and trend != 0 and barstate.islast
 // Diagnostik: satu label saja (var) supaya tidak menumpuk saat realtime
 var label diagLbl = na
 if barstate.islast
-    string diagTxt = "v3.8 trend=" + str.tostring(trend) + " cav=" + str.tostring(candHigh) + "/" + str.tostring(candLow) + " pv=" + str.tostring(protHigh) + "/" + str.tostring(protLow) + " idm=" + str.tostring(idmLevel)
+    string diagTxt = "v3.9 trend=" + str.tostring(trend) + " cav=" + str.tostring(candHigh) + "/" + str.tostring(candLow) + " pv=" + str.tostring(protHigh) + "/" + str.tostring(protLow) + " idm=" + str.tostring(idmLevel)
     if na(diagLbl)
         diagLbl := label.new(time, low, diagTxt, xloc=xloc.bar_time, style=label.style_label_up, color=color.new(color.yellow, 20), textcolor=color.black, size=size.tiny)
     else
