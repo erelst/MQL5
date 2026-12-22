@@ -1,5 +1,5 @@
 //@version=6
-indicator("IDM Structure v3.9", shorttitle="IDM v3", overlay=true, max_lines_count=500, max_labels_count=500, max_bars_back=500)
+indicator("IDM Structure v3.10", shorttitle="IDM v3", overlay=true, max_lines_count=500, max_labels_count=500, max_bars_back=500)
 
 swLen    = input.int(2, "Swing length (CHoCH init)", minval=1)
 showCand = input.bool(true, "Tampilkan calon (dashed)")
@@ -170,6 +170,12 @@ if trend == 0
         f_solid(protHighT, protHigh, time, "CHoCH↓", colChoch)
         label.new(time, high, "CHoCH↓", xloc=xloc.bar_time, style=label.style_label_down, color=colChoch, textcolor=color.white, size=size.small)
 else if trend == 1
+    if na(candHigh)
+        candHigh := high
+        candHighT := time
+    if na(protLow)
+        protLow := low
+        protLowT := time
     if not na(idmPLVal) and not idmTaken
         if bar_index - 1 > anchorIdx and not f_sheltered(1, false)
             idmLevel := idmPLVal
@@ -215,6 +221,12 @@ else if trend == 1
         legLow := low
         legLowT := time
 else if trend == -1
+    if na(candLow)
+        candLow := low
+        candLowT := time
+    if na(protHigh)
+        protHigh := high
+        protHighT := time
     if not na(idmPHVal) and not idmTaken
         if bar_index - 1 > anchorIdx and not f_sheltered(1, true)
             idmLevel := idmPHVal
@@ -284,7 +296,7 @@ if showCand and trend != 0 and barstate.islast
 // Diagnostik: satu label saja (var) supaya tidak menumpuk saat realtime
 var label diagLbl = na
 if barstate.islast
-    string diagTxt = "v3.9 trend=" + str.tostring(trend) + " cav=" + str.tostring(candHigh) + "/" + str.tostring(candLow) + " pv=" + str.tostring(protHigh) + "/" + str.tostring(protLow) + " idm=" + str.tostring(idmLevel)
+    string diagTxt = "v3.10 trend=" + str.tostring(trend) + " cav=" + str.tostring(candHigh) + "/" + str.tostring(candLow) + " pv=" + str.tostring(protHigh) + "/" + str.tostring(protLow) + " idm=" + str.tostring(idmLevel)
     if na(diagLbl)
         diagLbl := label.new(time, low, diagTxt, xloc=xloc.bar_time, style=label.style_label_up, color=color.new(color.yellow, 20), textcolor=color.black, size=size.tiny)
     else
