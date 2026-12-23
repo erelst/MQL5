@@ -1850,6 +1850,7 @@ def check_detected_mode_manual_pending():
     assert "DetectedSelectOrderPoolIndex" in src
     assert "OnTradeTransaction" in src and "TRADE_TRANSACTION_ORDER_ADD" in src
     assert "DetectedDeleteManualPending" in src
+    assert "penanda" in src and "DetectedRemoveChildRule" in src and "penanda #%I64u hilang" in src
     assert "detected_parent_idx >= 0) return false" in src
     assert "DetectedHandoffToMarker" in src and "0.5 * atr_full" in src
     assert "2.0 * atr_full" in src

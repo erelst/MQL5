@@ -2514,11 +2514,23 @@ void DetectedTryAdoptManualPending(const int parent_idx, const ulong order_ticke
 
 void DetectedCleanupChild(const int child_idx)
 {
-   bool marker = DetectedOrderAlive(g_rules[child_idx].detected_marker_ticket);
    int pos_cnt = DetectedCountOpenForRule(child_idx);
    if(pos_cnt > 0) return;
-   if(marker) return;
-   if(g_rules[child_idx].detected_source_id > 0 && g_rules[child_idx].detected_marker_price > 0.0)
+
+   ulong mk = g_rules[child_idx].detected_marker_ticket;
+   if(mk > 0 && DetectedOrderAlive(mk)) return;
+
+   if(mk > 0)
+   {
+      g_rules[child_idx].detected_marker_ticket = 0;
+      DetectedRemoveChildRule(child_idx);
+      SaveStateToFile();
+      UpdateDashboardUI();
+      PrintFormat("Detected: child rule dihapus (penanda #%I64u hilang).", mk);
+      return;
+   }
+
+   if(g_rules[child_idx].detected_marker_price > 0.0)
    {
       if(DetectedPlaceMarkerPending(child_idx))
       {
@@ -2527,6 +2539,7 @@ void DetectedCleanupChild(const int child_idx)
       }
       return;
    }
+
    DetectedRemoveChildRule(child_idx);
    SaveStateToFile();
    UpdateDashboardUI();
