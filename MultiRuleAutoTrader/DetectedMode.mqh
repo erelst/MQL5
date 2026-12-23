@@ -339,6 +339,7 @@ void DetectedTryAdoptManualPending(const int parent_idx, const ulong order_ticke
    if(!OrderSelect(order_ticket)) return;
    if(OrderGetInteger(ORDER_MAGIC) != 0) return;
    string sym = OrderGetString(ORDER_SYMBOL);
+   SymbolSelect(sym, true);
    if(!DetectedParentSymbolMatch(parent_idx, sym)) return;
    ENUM_ORDER_TYPE ot = (ENUM_ORDER_TYPE)OrderGetInteger(ORDER_TYPE);
    if(!DetectedOrderTypeOk(ot)) return;
