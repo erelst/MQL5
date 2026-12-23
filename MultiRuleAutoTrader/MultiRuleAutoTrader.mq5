@@ -2039,6 +2039,23 @@ void DetectedOnChildSignalEntry(const int child_idx)
 }
 
 
+bool DetectedDeleteManualPending(const ulong ticket)
+{
+   if(!DetectedOrderInfoSelectByTicket(ticket)) return false;
+   m_trade.SetExpertMagicNumber(InpMagicNumber);
+   if(m_trade.OrderDelete(ticket))
+      return true;
+   MqlTradeRequest req;
+   MqlTradeResult res;
+   ZeroMemory(req);
+   ZeroMemory(res);
+   req.action = TRADE_ACTION_REMOVE;
+   req.order  = ticket;
+   if(OrderSend(req, res) && res.retcode == TRADE_RETCODE_DONE)
+      return true;
+   return false;
+}
+
 bool DetectedOrderInfoSelectByTicket(const ulong ticket)
 {
    if(ticket == 0) return false;
@@ -2054,6 +2071,12 @@ bool DetectedIsManualPendingMagic(const ulong mag)
    return (mag != InpMagicNumber);
 }
 
+bool DetectedIsOurMarkerPending()
+{
+   if(m_order.Magic() != InpMagicNumber) return false;
+   return (StringFind(m_order.Comment(), MR_DET_COMMENT_TAG) >= 0);
+}
+
 bool DetectedOrderTypeOk(const ENUM_ORDER_TYPE t)
 {
    return (t == ORDER_TYPE_BUY_LIMIT || t == ORDER_TYPE_SELL_LIMIT ||
@@ -2062,7 +2085,9 @@ bool DetectedOrderTypeOk(const ENUM_ORDER_TYPE t)
 
 bool IsDetectedParentRule(const int r)
 {
-   return (r >= 0 && r < ArraySize(g_rules) && (g_rules[r].detected_mode || g_rules[r].direction == TRADE_DIR_DETECTED));
+   if(r < 0 || r >= ArraySize(g_rules)) return false;
+   if(g_rules[r].detected_parent_idx >= 0) return false;
+   return (g_rules[r].detected_mode || g_rules[r].direction == TRADE_DIR_DETECTED);
 }
 
 bool IsDetectedChildRule(const int r)
@@ -2097,7 +2122,11 @@ bool DetectedParentSymbolMatch(const int parent, const string sym)
    string o_fix = FindExactOrMarketWatchSymbol(sym);
    if(o_fix == "") o_fix = sym;
    if(StringCompare(p_fix, o_fix, false) == 0) return true;
-   return (StringCompare(g_rules[parent].symbol, sym, false) == 0);
+   if(StringCompare(g_rules[parent].symbol, sym, false) == 0) return true;
+   string pu2 = p_fix; StringToUpper(pu2);
+   string ou2 = o_fix; StringToUpper(ou2);
+   if(StringFind(ou2, pu2) == 0 || StringFind(pu2, ou2) == 0) return true;
+   return false;
 }
 
 int DetectedFindChildBySourceId(const ulong source_id)
@@ -2164,6 +2193,8 @@ void DetectedApplyBounds(const int r)
 
 double DetectedFullAtr(const string sym, const ENUM_TIMEFRAMES tf)
 {
+   if(sym == "" || RuleSymbolIsAll(sym)) return 0.0;
+   SymbolSelect(sym, true);
    ENUM_TIMEFRAMES base = AtrBaseTF(tf);
    double atr50 = CalculateATR50(sym, base, InpATRPeriod);
    if(atr50 <= 0.0)
@@ -2177,6 +2208,12 @@ double DetectedFullAtr(const string sym, const ENUM_TIMEFRAMES tf)
             atr50 = buf[0] * 0.5;
          IndicatorRelease(h);
       }
+   }
+   if(atr50 <= 0.0)
+   {
+      double pt = SymbolInfoDouble(sym, SYMBOL_POINT);
+      if(pt > 0.0)
+         atr50 = pt * 50.0; // ponytail: last resort so adopt can proceed off-watchlist
    }
    if(atr50 <= 0.0) return 0.0;
    return atr50 * 2.0;
@@ -2388,6 +2425,7 @@ void DetectedTryAdoptManualPending(const int parent_idx, const ulong order_ticke
    if(!DetectedOrderInfoSelectByTicket(order_ticket)) return;
    ulong o_magic = m_order.Magic();
    if(!DetectedIsManualPendingMagic(o_magic)) return;
+   if(DetectedIsOurMarkerPending()) return;
    string sym = m_order.Symbol();
    SymbolSelect(sym, true);
    if(!DetectedParentSymbolMatch(parent_idx, sym)) return;
@@ -2407,7 +2445,7 @@ void DetectedTryAdoptManualPending(const int parent_idx, const ulong order_ticke
    }
    int digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
 
-   if(!m_trade.OrderDelete(order_ticket))
+   if(!DetectedDeleteManualPending(order_ticket))
    {
       PrintFormat("Detected: cannot delete manual pending %I64u err=%d %s", order_ticket, GetLastError(), m_trade.ResultRetcodeDescription());
       return;
@@ -2491,12 +2529,26 @@ void DetectedDiagPendingScan(const int parent_idx)
    if(TimeCurrent() - s_last < 30) return;
    s_last = TimeCurrent();
    int n = OrdersTotal();
-   PrintFormat("Detected parent #%d sym=%s active=%d pool=%d", parent_idx + 1, g_rules[parent_idx].symbol, g_rules[parent_idx].active, n);
-   for(int i = 0; i < n && i < 8; i++)
+   int eligible = 0;
+   PrintFormat("Detected parent #%d sym=%s active=%d power=%d algo=%d pool=%d",
+      parent_idx + 1, g_rules[parent_idx].symbol, g_rules[parent_idx].active,
+      g_master_power_enabled ? 1 : 0,
+      (TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) && MQLInfoInteger(MQL_TRADE_ALLOWED)) ? 1 : 0, n);
+   for(int i = 0; i < n && i < 12; i++)
    {
       if(!m_order.SelectByIndex(i)) continue;
-      PrintFormat("  pending #%d type=%d sym=%s magic=%I64u", m_order.Ticket(), m_order.OrderType(), m_order.Symbol(), m_order.Magic());
+      ulong t = m_order.Ticket();
+      string why = "ok";
+      if(!DetectedIsManualPendingMagic(m_order.Magic())) why = "ea_magic";
+      else if(DetectedIsOurMarkerPending()) why = "marker";
+      else if(!DetectedOrderTypeOk(m_order.OrderType())) why = "type";
+      else if(!DetectedParentSymbolMatch(parent_idx, m_order.Symbol())) why = "sym";
+      else if(!DetectedParentPendingOk(parent_idx, m_order.OrderType())) why = "bounds";
+      else { eligible++; why = "ADOPT"; }
+      PrintFormat("  pending %I64u %s type=%d magic=%I64u -> %s", t, m_order.Symbol(), m_order.OrderType(), m_order.Magic(), why);
    }
+   if(n > 0 && eligible == 0)
+      Print("Detected: pending ada di pool tapi tidak lolos filter (lihat -> ea_magic/bounds/sym/type).");
 }
 void ProcessDetectedModeEngine()
 {
@@ -6479,7 +6531,6 @@ void OnChartEvent(const int id,
 
 void OnTimer()
 {
-   if(!g_master_power_enabled) return;
    ProcessDetectedModeEngine();
 }
 
@@ -6488,9 +6539,8 @@ void OnTimer()
 //+------------------------------------------------------------------+
 void OnTick()
 {
-   if(!g_master_power_enabled) return;
-   
    ProcessDetectedModeEngine();
+   if(!g_master_power_enabled) return;
    AdoptOpenEAPositions();
    ProcessPartialClose();
    ProcessAutoTrailSLTP();
