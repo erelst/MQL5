@@ -1834,22 +1834,19 @@ def check_v11_start_guard_be_postloss_partial_margin_realtime():
 def check_detected_mode_manual_pending():
     """Smoke wiring for Detected Mode parent scanner + child rules from manual pendings."""
     src = open(SRC).read()
-    mqh_path = os.path.join(os.path.dirname(SRC), "DetectedMode.mqh")
-    mqh = open(mqh_path).read()
 
-    assert '#include "DetectedMode.mqh"' in src
     assert "FileWriteInteger(handle, 12);" in src
     assert "state_ver >= 12" in src
     assert "bool                 detected_mode" in src
     assert "BTN_TOGGLE_DETECTED" in src and "BTN_SYM_ALL" in src
     assert "ProcessDetectedModeEngine" in src and "EventSetTimer(2)" in src
-    assert "DetectedTryAdoptManualPending" in mqh
-    assert "OrderGetInteger(ORDER_MAGIC) != 0" in mqh
-    assert "DetectedHandoffToMarker" in mqh and "0.5 * atr_full" in mqh
-    assert "2.0 * atr_full" in mqh
+    assert "DetectedTryAdoptManualPending" in src
+    assert "OrderGetInteger(ORDER_MAGIC) != 0" in src
+    assert "DetectedHandoffToMarker" in src and "0.5 * atr_full" in src
+    assert "2.0 * atr_full" in src
 
-    assert "ORDER_TYPE_SELL_LIMIT" in mqh and "ORDER_TYPE_BUY_LIMIT" in mqh
-    assert "bull_price_filter" in mqh and "bear_price_filter" in mqh
+    assert "ORDER_TYPE_SELL_LIMIT" in src and "ORDER_TYPE_BUY_LIMIT" in src
+    assert "MR_DET_COMMENT_TAG" in src
 
     print("test_detected_mode: OK (v12 persist, ALL symbol, scanner, 2x/0.5x ATR handoff, UI)")
 
