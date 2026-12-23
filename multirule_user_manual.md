@@ -1,8 +1,8 @@
 # Panduan Pengguna MultiRule Auto Trader (User Manual)
 
-**MultiRule Auto Trader** (`MultiRuleAutoTrader.mq5`) memungkinkan Anda menjalankan banyak skenario reversal dari **satu chart**: simbol berbeda, timeframe berbeda, lot dan rasio RR berbeda, tanpa mengganti EA. Setiap aturan punya Start Guard, filter harga realtime, Multi-TP, Partial Close, dan trailing EWMA. Daftar aturan tersimpan per akun (`EAT_MultiRules_<NomorAkun>.bin`) dan hidup kembali setelah restart terminal.
+**MultiRule Auto Trader** (`MultiRuleAutoTrader.mq5`) memungkinkan Anda menjalankan banyak skenario reversal dari **satu chart**: simbol berbeda, timeframe berbeda, lot dan rasio RR berbeda, tanpa mengganti EA. Setiap aturan punya Start Guard, filter harga realtime, Multi-TP, Partial Close, trailing EWMA, dan opsional **Detected Mode** untuk pending manual. Daftar aturan tersimpan per akun (`EAT_MultiRules_<NomorAkun>.bin`) dan hidup kembali setelah restart terminal.
 
-Panduan ini menjelaskan dasbor, alur entri, siklus `CONT`, serta mesin trail supaya Anda mengatur EA tanpa menebak-nebak.
+Panduan ini menjelaskan dasbor, alur entri, siklus `CONT`, mesin trail, serta **Detected Mode** supaya Anda mengatur EA tanpa menebak-nebak.
 
 ---
 
@@ -11,6 +11,7 @@ Panduan ini menjelaskan dasbor, alur entri, siklus `CONT`, serta mesin trail sup
 - Trader yang butuh **beberapa rule independen** pada akun yang sama (misalnya EURUSD M5 + XAUUSD M15).
 - Yang ingin sinyal reversal **dicek saat itu juga** (bukan kondisi lama yang ditabung).
 - Yang sudah nyaman dengan engulfing, hammer/shooting star, dan Stochastic + Heikin Ashi.
+- Yang ingin **pending manual** (dari chart/HP) otomatis diikat ke aturan reversal EA lewat Detected Mode.
 
 EA ini **bukan** janji profit. Lot besar, Multi-TP, dan trail salah atur tetap bisa menekan margin. Uji di demo dan mulai dari lot kecil.
 
@@ -25,6 +26,9 @@ EA ini **bukan** janji profit. Lot besar, Multi-TP, dan trail salah atur tetap b
 | §3 | Price bound, sinyal ANY / COMBO |
 | §4 | `CONT: OFF` vs `CONT: ON` |
 | §5–7 | SL/TP, partial close, EWMA trail |
+| §8 | **Detected Mode** (parent, child, pending manual) |
+| §9 | FAQ singkat |
+| §10 | Peringatan risiko |
 
 **Referensi teknis:** [`MultiRuleAutoTrader/README.md`](MultiRuleAutoTrader/README.md), [`RANCANGAN_MULTIRULE_V3.md`](RANCANGAN_MULTIRULE_V3.md).
 
@@ -32,17 +36,17 @@ EA ini **bukan** janji profit. Lot besar, Multi-TP, dan trail salah atur tetap b
 
 ## 1. Bagaimana EA Bekerja di Satu Chart dan Mengenal Dasbornya
 
-MultiRule Auto Trader dirancang agar Anda cukup memasangnya pada satu chart saja dengan opsi *Allow Algo Trading* aktif, lalu mengendalikan banyak simbol dan timeframe sekaligus dari satu tempat. Begitu terpasang, EA bekerja menggunakan identitas **Magic Number** khusus (bawaan `882201`). Identitas ini menjadi batas tegas agar EA hanya menghitung, membuka, menutup sebagian, dan menggeser Stop Loss maupun Take Profit pada posisi yang memang dibuka oleh EA ini sendiri. Transaksi manual Anda maupun transaksi milik EA lain di akun yang sama dibiarkan berjalan tanpa pernah disentuh atau ikut memengaruhi perhitungan aturan.
+MultiRule Auto Trader dirancang agar Anda cukup memasangnya pada satu chart saja dengan opsi *Allow Algo Trading* aktif, lalu mengendalikan banyak simbol dan timeframe sekaligus dari satu tempat. Begitu terpasang, EA bekerja menggunakan identitas **Magic Number** khusus (bawaan `882201`). Identitas ini menjadi batas tegas agar EA hanya menghitung, membuka, menutup sebagian, dan menggeser Stop Loss maupun Take Profit pada posisi yang memang dibuka oleh EA ini sendiri. Transaksi manual Anda maupun transaksi milik EA lain di akun yang sama dibiarkan berjalan tanpa pernah disentuh atau ikut memengaruhi perhitungan aturan biasa — **kecuali** alur khusus Detected Mode (§8).
 
 Tampilan dasbor di chart dibagi ke dalam area kendali yang saling terhubung secara langsung. Di pojok kanan atas terdapat saklar utama bertuliskan `ALL ACTIVE` atau `ALL PAUSED`; menekan tombol ini akan menghentikan atau menyalakan kembali seluruh aktivitas EA seketika tanpa menghapus aturan yang ada. Di sisi kiri atas terdapat form tempat Anda menyusun aturan baru atau menyunting aturan lama. Setiap isian yang Anda ketik di form akan langsung terbaca pada kotak preview di sisi kanan atas yang merangkum target eksekusi, proteksi Stop Loss dan Take Profit, sinyal, *Start Guard*, *Partial Close*, serta simulasi *Auto Trail*. Semua isian form yang sedang Anda ketik juga tidak akan hilang ketika Anda mengklik tombol pengalih mode di form, mengganti timeframe chart, maupun membuka ulang terminal.
 
-Di bagian bawah dasbor terpampang tabel daftar seluruh aturan Anda, lengkap dengan navigasi halaman `< PREV` dan `NEXT >` yang muncul otomatis apabila jumlah aturan lebih dari lima. Anda dapat mengklik judul kolom mana saja untuk mengurutkan tampilan tabel tanpa mengganggu urutan asli eksekusi mesin, menekan tombol status `ACTIVE`/`PAUSED` untuk menyalakan atau menjeda suatu aturan, menekan `EDIT` untuk memuat isi aturan ke form kiri, atau menekan `X` untuk menghapusnya. Seluruh daftar aturan dan kondisi form tersebut otomatis disimpan ke dalam file biner khusus per nomor akun (`EAT_MultiRules_<NomorAkun>.bin`, format versi 11 yang tetap kompatibel membaca file versi lama), sehingga saat terminal dimuat ulang EA langsung melanjutkan pemantauan dan mengadopsi kembali posisi aktif miliknya secara otomatis.
+Di bagian bawah dasbor terpampang tabel daftar seluruh aturan Anda, lengkap dengan navigasi halaman `< PREV` dan `NEXT >` yang muncul otomatis apabila jumlah aturan lebih dari lima. Anda dapat mengklik judul kolom mana saja untuk mengurutkan tampilan tabel tanpa mengganggu urutan asli eksekusi mesin, menekan tombol status `ACTIVE`/`PAUSED` untuk menyalakan atau menjeda suatu aturan, menekan `EDIT` untuk memuat isi aturan ke form kiri, atau menekan `X` untuk menghapusnya. Aturan **anak Detected Mode** ditandai garis **`└`** dan tidak memiliki tombol `EDIT`. Seluruh daftar aturan dan kondisi form tersebut otomatis disimpan ke dalam file biner khusus per nomor akun (`EAT_MultiRules_<NomorAkun>.bin`, format **versi 12** yang tetap kompatibel membaca file versi lama), sehingga saat terminal dimuat ulang EA langsung melanjutkan pemantauan dan mengadopsi kembali posisi aktif miliknya secara otomatis.
 
 ---
 
 ## 2. Menyusun Aturan, Simbol, Timeframe, dan Alur Pengaman Awal (Start Guard)
 
-Saat membuat aturan baru, langkah pertama adalah mengisi nama simbol pada kolom `SYMBOL`. EA akan mencarinya di *Market Watch* dan otomatis menampilkannya jika tersedia di broker. Anda lalu menentukan arah transaksi yang diizinkan, yaitu dua arah (`BUY & SELL`), hanya beli (`BUY ONLY`), atau hanya jual (`SELL ONLY`), yang secara otomatis menyederhanakan tampilan kolom lain agar hanya memunculkan input yang relevan.
+Saat membuat aturan baru, langkah pertama adalah mengisi nama simbol pada kolom `SYMBOL`. EA akan mencarinya di *Market Watch* dan otomatis menampilkannya jika tersedia di broker. Tombol **`ALL: ON` / `ALL: OFF`** di baris simbol memungkinkan Anda menyetel simbol menjadi **`ALL`**: EA memindai pending manual di **seluruh simbol akun**, termasuk yang tidak ada di *Market Watch* PC (misalnya order dari ponsel). Jika `ALL: OFF`, isian simbol harus valid di broker seperti biasa. Anda lalu menentukan arah transaksi yang diizinkan, yaitu dua arah (`BUY & SELL`), hanya beli (`BUY ONLY`), atau hanya jual (`SELL ONLY`), yang secara otomatis menyederhanakan tampilan kolom lain agar hanya memunculkan input yang relevan.
 
 Selanjutnya Anda memilih timeframe acuan pada kolom `TF` menggunakan satuan menit (`1` untuk M1, `5` untuk M5, `15` untuk M15, `30` untuk M30, `60` untuk H1, `240` untuk H4, dan `1440` untuk D1). Khusus ketika Anda memilih timeframe **M5**, muncul tombol tambahan `M1: ON` / `M1: OFF`. Selama dalam posisi `ON` (bawaan), aturan M5 tidak hanya membaca sinyal pada lilin M5, tetapi juga menerima sinyal dini dari lilin M1 agar peluang pembalikan cepat tidak tertinggal; jika diubah ke `OFF`, EA murni hanya membaca lilin M5. Untuk perhitungan volatilitas ATR dan *EWMA True Range*, setiap aturan mengacu pada timeframe miliknya sendiri, kecuali aturan **M1** yang memakai lilin **M5** agar ukuran Stop Loss dan trailing tidak terlalu sempit oleh fluktuasi mikro satu menit.
 
@@ -112,16 +116,98 @@ Seluruh kejadian penting — mulai dari pembukaan order lengkap dengan komentar 
 
 ---
 
-## 8. FAQ singkat
+## 8. Detected Mode: mendeteksi pending manual Anda
+
+**Detected Mode** menghubungkan pending order **manual** Anda (magic `0`) dengan aturan reversal EA. Anda tidak perlu mengetik *Price Bound* sendiri untuk setiap pending: EA membaca harga dan tipe order, lalu membuat **aturan anak (child rule)** yang mengeksekusi sinyal sesuai template aturan **induk (parent)**.
+
+### 8.1 Menyalakan aturan induk
+
+1. Susun aturan seperti biasa (sinyal, lot, SL, TP, trail, partial, *Start Guard*, dan seterusnya).
+2. Pada baris *Price Bound*, tekan **`DETECTED: ON`**. Saat disimpan, baris ini menjadi **parent** pemindai, bukan aturan yang langsung menembak sinyal dari form.
+3. Pilih cakupan simbol dengan **`ALL: ON`** (semua simbol akun) atau simbol tertentu (misalnya hanya `XAUUSD`).
+4. Tekan **`+ ADD AUTO TRADER RULE`**. Di tabel, parent ditandai simbol dengan **`*`** dan kolom tipe bertuliskan **`DET PARENT`**.
+
+Volume atau risiko pada pending manual **tidak dipakai**. Begitu child masuk sistem (sinyal EA membuka posisi, atau penanda terisi), lot, SL, TP, trail, dan partial mengikuti **parent**.
+
+### 8.2 Dari pending manual ke child rule
+
+Parent yang **ACTIVE** memindai semua pending manual yang memenuhi syarat:
+
+| Yang dipindai | Yang diabaikan |
+|---------------|----------------|
+| `BUY LIMIT`, `SELL LIMIT`, `BUY STOP`, `SELL STOP` | Market order, stop-limit, pending EA lain (magic bukan `0`) |
+| Simbol sesuai parent (`ALL` atau simbol spesifik) | — |
+
+Untuk setiap pending (termasuk yang sudah ada saat EA dimuat ulang):
+
+1. EA **menghapus** pending manual Anda setelah siap menggantinya.
+2. Membuat **child rule** di bawah parent di tabel, dengan tanda **`└`** di kolom nomor.
+3. Child mendapat arah otomatis: limit/stop beli → **BUY ONLY**, limit/stop jual → **SELL ONLY**.
+4. Child mewarisi TF, sinyal, lot, SL, TP, trail, dan pengaturan lain dari **parent**.
+
+### 8.3 Price Bound dari pending dan SL
+
+| Pending user | Tanpa SL pada pending | Dengan SL pada pending |
+|--------------|----------------------|-------------------------|
+| Buy limit | `BUY BOUND`: harga **<** level pending | Rentang **min–max** antara harga pending dan SL |
+| Sell limit | `SELL BOUND`: harga **>** level pending | Rentang **min–max** |
+| Buy stop | `BUY BOUND`: harga **>** level pending | Rentang **min–max** |
+| Sell stop | `SELL BOUND`: harga **<** level pending | Rentang **min–max** |
+
+Lebar rentang (jarak pending–SL) **dipertahankan** saat bound digeser ke penanda berikutnya (§8.5).
+
+Grace **1,5× timeframe** dan penguncian pasca-rugi (§4) tetap berlaku pada child seperti aturan biasa.
+
+### 8.4 Penanda pending EA (marker)
+
+Setelah adopt, EA membuka **pending penanda** sejenis dengan order Anda, **menjauh dari pasar** sejauh **2 × ATR(14)** penuh pada timeframe aturan:
+
+- Sell limit / buy stop → penanda **di atas** level pending awal.
+- Buy limit / sell stop → penanda **di bawah** level pending awal.
+
+Penanda memakai magic EA (`882201`), lot minimal simbol, SL **50% ATR**, dan komentar yang menaut ke nomor rule child. Jika penanda terisi sebelum handoff, posisi itu tetap dikelola EA (trail, partial, dan seterusnya).
+
+### 8.5 Handoff 0,5 × ATR (belum ada sinyal)
+
+Selama child **belum** membuka posisi dari sinyal dan jarak pasar ke penanda memenuhi `min(|Ask − harga penanda|, |Bid − harga penanda|) ≤ 0,5 × ATR`:
+
+- **Price Bound** pindah ke level penanda (contoh: `>4070` → `>4090`; rentang `4070–4080` → `4090–4100` dengan lebar sama).
+- Penanda lama dihapus, penanda baru dibuka lagi **2 × ATR** lebih jauh. Pola bisa berulang.
+
+### 8.6 Saat sinyal EA membuka posisi
+
+Posisi dari sinyal memakai aturan parent. **Penanda dibiarkan**. Jika entri penanda **overlap** dengan **SL posisi sinyal**, EA menggeser penanda **1 × ATR** menjauhi SL.
+
+### 8.7 Menghapus dan menonaktifkan
+
+| Tindakan | Akibat |
+|----------|--------|
+| Hapus **parent** (`X`) | Semua child + penanda terkait dihapus |
+| Hapus **child** | Penanda child dihapus, child hilang dari daftar |
+| Hapus penanda manual | Child dibersihkan jika tidak ada posisi terbuka |
+| **PAUSED** parent | Tidak adopt pending baru |
+| Posisi child habis (SL/TP/hapus) tanpa penanda | Child dihapus dari daftar |
+
+Child tidak bisa diedit lewat `EDIT`. Pemindai jalan tiap tick dan tiap **2 detik** agar simbol di luar chart tetap terdeteksi.
+
+---
+
+## 9. FAQ singkat
 
 **Mengapa aturan tidak masuk padahal sinyal terlihat valid di chart?**  
 Start Guard mungkin masih aktif, harga keluar dari *Price Bound* tanpa grace, mode `TF CLOSE` menunggu lilin tutup, atau syarat realtime tidak terpenuhi di detik eksekusi.
 
 **Apakah EA menyentuh order manual?**  
-Tidak. Hanya posisi dengan Magic Number EA (bawaan `882201`) yang dikelola.
+Untuk aturan biasa: tidak, hanya magic `882201`. **Detected Mode** sengaja menghapus pending manual yang dipindai dan dapat membuka penanda/posisi dari penanda.
+
+**Bagaimana pakai Detected Mode dengan pending di HP?**  
+Parent **`DETECTED: ON`** + **`ALL: ON`** (atau simbol spesifik). Pending manual magic `0` di perangkat mana pun akan di-adopt tanpa harus ada simbol di *Market Watch* PC.
+
+**Mengapa child hilang sendiri?**  
+Tidak ada penanda dan tidak ada posisi terbuka untuk rule child tersebut.
 
 ---
 
-## 9. Peringatan risiko
+## 10. Peringatan risiko
 
-Multi-rule dan Multi-TP dapat membuka **beberapa posisi sekaligus** pada simbol yang sama. Trail dan partial close tidak menghilangkan risiko gap atau spread melebar. Parameter default adalah titik awal uji demo, bukan rekomendasi ukuran posisi untuk akun Anda.
+Multi-rule dan Multi-TP dapat membuka **beberapa posisi sekaligus** pada simbol yang sama. Detected Mode dapat **menghapus pending Anda** dan membuka penanda tambahan. Trail dan partial close tidak menghilangkan risiko gap atau spread melebar. Parameter default adalah titik awal uji demo, bukan rekomendasi ukuran posisi untuk akun Anda.
