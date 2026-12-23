@@ -394,12 +394,25 @@ void MigrateDetectedDirectionRules()
 {
    for(int i = 0; i < ArraySize(g_rules); i++)
    {
+      if(g_rules[i].detected_parent_idx >= 0)
+      {
+         g_rules[i].detected_mode = false;
+         continue;
+      }
       if(g_rules[i].direction == TRADE_DIR_DETECTED)
          g_rules[i].detected_mode = true;
       if(g_rules[i].detected_mode && g_rules[i].direction != TRADE_DIR_DETECTED)
          g_rules[i].direction = TRADE_DIR_DETECTED;
-      if(g_rules[i].detected_mode)
+      if(g_rules[i].detected_mode || g_rules[i].direction == TRADE_DIR_DETECTED)
+      {
          g_rules[i].detected_parent_idx = -1;
+         if(StringFind(g_rules[i].bull_price_filter, "DET:") != 0)
+         {
+            string det_tok = "DET:LS";
+            g_rules[i].bull_price_filter = det_tok;
+            g_rules[i].bear_price_filter = det_tok;
+         }
+      }
    }
 }
 
@@ -2051,6 +2064,7 @@ bool DetectedDeleteManualPending(const ulong ticket)
    ZeroMemory(res);
    req.action = TRADE_ACTION_REMOVE;
    req.order  = ticket;
+   req.symbol = m_order.Symbol();
    if(OrderSend(req, res) && res.retcode == TRADE_RETCODE_DONE)
       return true;
    return false;
@@ -2060,9 +2074,22 @@ bool DetectedOrderInfoSelectByTicket(const ulong ticket)
 {
    if(ticket == 0) return false;
    if(m_order.Select(ticket)) return true;
+   if(OrderSelect(ticket) && m_order.Select(ticket)) return true;
    for(int i = OrdersTotal() - 1; i >= 0; i--)
       if(m_order.SelectByIndex(i) && m_order.Ticket() == ticket)
          return true;
+   return false;
+}
+
+bool DetectedSelectOrderPoolIndex(const int idx)
+{
+   if(idx < 0 || idx >= OrdersTotal()) return false;
+   if(m_order.SelectByIndex(idx)) return true;
+   ulong t = OrderGetTicket(idx);
+   if(t == 0) return false;
+   if(m_order.Select(t)) return true;
+   if(OrderSelect(t))
+      return m_order.Select(t);
    return false;
 }
 
@@ -2074,7 +2101,8 @@ bool DetectedIsManualPendingMagic(const ulong mag)
 bool DetectedIsOurMarkerPending()
 {
    if(m_order.Magic() != InpMagicNumber) return false;
-   return (StringFind(m_order.Comment(), MR_DET_COMMENT_TAG) >= 0);
+   string c = m_order.Comment();
+   return (StringGetCharacter(c, 0) == 'R' && StringFind(c, MR_DET_COMMENT_TAG) >= 0);
 }
 
 bool DetectedOrderTypeOk(const ENUM_ORDER_TYPE t)
@@ -2424,8 +2452,11 @@ void DetectedTryAdoptManualPending(const int parent_idx, const ulong order_ticke
    if(DetectedFindChildBySourceId(order_ticket) >= 0) return;
    if(!DetectedOrderInfoSelectByTicket(order_ticket)) return;
    ulong o_magic = m_order.Magic();
-   if(!DetectedIsManualPendingMagic(o_magic)) return;
-   if(DetectedIsOurMarkerPending()) return;
+   if(o_magic == InpMagicNumber)
+   {
+      if(DetectedIsOurMarkerPending()) return;
+      return;
+   }
    string sym = m_order.Symbol();
    SymbolSelect(sym, true);
    if(!DetectedParentSymbolMatch(parent_idx, sym)) return;
@@ -2473,7 +2504,8 @@ void DetectedTryAdoptManualPending(const int parent_idx, const ulong order_ticke
    int child_idx = insert_at;
    DetectedApplyBounds(child_idx);
    g_rules[child_idx].detected_source_id = order_ticket;
-   DetectedPlaceMarkerPending(child_idx);
+   if(!DetectedPlaceMarkerPending(child_idx))
+      PrintFormat("Detected: child #%d on %s adopted; penanda gagal err=%d %s", child_idx + 1, sym, GetLastError(), m_trade.ResultRetcodeDescription());
    SyncTrackingConfigForRule(child_idx);
    SaveStateToFile();
    UpdateDashboardUI();
@@ -2509,7 +2541,7 @@ void DetectedReconcileMarkerTicket(const int child_idx)
    string needle = StringFormat("R%d", child_idx + 1);
    for(int i = OrdersTotal() - 1; i >= 0; i--)
    {
-      if(!m_order.SelectByIndex(i)) continue;
+      if(!DetectedSelectOrderPoolIndex(i)) continue;
       ulong t = m_order.Ticket();
       if(t == 0) continue;
       if(m_order.Magic() != InpMagicNumber) continue;
@@ -2536,11 +2568,11 @@ void DetectedDiagPendingScan(const int parent_idx)
       (TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) && MQLInfoInteger(MQL_TRADE_ALLOWED)) ? 1 : 0, n);
    for(int i = 0; i < n && i < 12; i++)
    {
-      if(!m_order.SelectByIndex(i)) continue;
+      if(!DetectedSelectOrderPoolIndex(i)) continue;
       ulong t = m_order.Ticket();
       string why = "ok";
-      if(!DetectedIsManualPendingMagic(m_order.Magic())) why = "ea_magic";
-      else if(DetectedIsOurMarkerPending()) why = "marker";
+      if(m_order.Magic() == InpMagicNumber)
+         why = (DetectedIsOurMarkerPending() ? "marker" : "ea_magic");
       else if(!DetectedOrderTypeOk(m_order.OrderType())) why = "type";
       else if(!DetectedParentSymbolMatch(parent_idx, m_order.Symbol())) why = "sym";
       else if(!DetectedParentPendingOk(parent_idx, m_order.OrderType())) why = "bounds";
@@ -2552,6 +2584,19 @@ void DetectedDiagPendingScan(const int parent_idx)
 }
 void ProcessDetectedModeEngine()
 {
+   int active_parents = 0;
+   for(int p0 = 0; p0 < ArraySize(g_rules); p0++)
+      if(IsDetectedParentRule(p0) && g_rules[p0].active) active_parents++;
+   if(active_parents == 0 && OrdersTotal() > 0)
+   {
+      static datetime s_np = 0;
+      if(TimeCurrent() - s_np >= 60)
+      {
+         s_np = TimeCurrent();
+         PrintFormat("Detected: ada %d pending di terminal tapi tidak ada parent DETECTED ACTIVE.", OrdersTotal());
+      }
+   }
+
    for(int c = ArraySize(g_rules) - 1; c >= 0; c--)
    {
       if(!IsDetectedChildRule(c)) continue;
@@ -2565,7 +2610,7 @@ void ProcessDetectedModeEngine()
       DetectedDiagPendingScan(p);
       for(int o = OrdersTotal() - 1; o >= 0; o--)
       {
-         if(!m_order.SelectByIndex(o)) continue;
+         if(!DetectedSelectOrderPoolIndex(o)) continue;
          ulong t = m_order.Ticket();
          if(t == 0) continue;
          DetectedTryAdoptManualPending(p, t);

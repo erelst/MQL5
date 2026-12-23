@@ -133,6 +133,8 @@ Volume atau risiko pada pending manual **tidak dipakai**. Begitu child masuk sis
 
 Setiap ±30 detik EA mencetak ringkasan di tab **Experts** (`Detected parent … pool=N` dan baris per pending dengan alasan `ADOPT`, `ea_magic`, `sym`, `bounds`, dll.). Jika `pool=0`, pending Anda belum masuk daftar terminal. Jika ada pending tapi bukan `ADOPT`, ikuti label alasannya.
 
+Pending dari **HP** hanya bisa di-adopt jika **terlihat di tab Trade terminal PC** (akun login sama, sinkron server selesai). EA memindai pool order akun, bukan notifikasi HP.
+
 Parent yang **ACTIVE** memindai semua pending manual yang memenuhi syarat:
 
 | Yang dipindai | Yang diabaikan |
