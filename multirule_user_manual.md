@@ -123,7 +123,7 @@ Seluruh kejadian penting — mulai dari pembukaan order lengkap dengan komentar 
 ### 8.1 Menyalakan aturan induk
 
 1. Susun aturan seperti biasa (sinyal, lot, SL, TP, trail, partial, *Start Guard*, dan seterusnya).
-2. Pilih **`DETECTED`** di baris arah (sebelah BUY & SELL / BUY ONLY / SELL ONLY). Simbol default menjadi **`ALL`**; Anda bisa mengubahnya.
+2. Pilih **`DETECTED`** di baris arah (sebelah BUY & SELL / BUY ONLY / SELL ONLY). Simbol default menjadi **`ALL`** (bukan simbol broker, melainkan **cakupan scan** semua simbol akun); Anda bisa mengubahnya ke simbol tunggal (mis. `XAUUSD`).
 3. Di baris **BOUNDS**, siklus jenis pending yang di-adopt: **Limit & Stop** (default), **Limit Only**, atau **Stop Only** (berlaku buy dan sell).
 4. Tekan **`+ ADD AUTO TRADER RULE`**. Parent ditandai **`*`** dan tipe **`DET PARENT`**, arah kolom **`DETECTED`**.
 
@@ -136,7 +136,7 @@ Parent yang **ACTIVE** memindai semua pending manual yang memenuhi syarat:
 | Yang dipindai | Yang diabaikan |
 |---------------|----------------|
 | `BUY LIMIT`, `SELL LIMIT`, `BUY STOP`, `SELL STOP` | Market order, stop-limit, pending EA lain (magic bukan `0`) |
-| Simbol sesuai parent (`ALL` atau simbol spesifik) | — |
+| Simbol sesuai parent (`ALL` = semua simbol dapat di-adopt, bukan label instrumen MT5) atau simbol spesifik | — |
 
 Untuk setiap pending (termasuk yang sudah ada saat EA dimuat ulang):
 
@@ -201,7 +201,7 @@ Start Guard mungkin masih aktif, harga keluar dari *Price Bound* tanpa grace, mo
 Untuk aturan biasa: tidak, hanya magic `882201`. **Detected Mode** sengaja menghapus pending manual yang dipindai dan dapat membuka penanda/posisi dari penanda.
 
 **Bagaimana pakai Detected Mode dengan pending di HP?**  
-Parent arah **`DETECTED`** + simbol **`ALL`** (atau simbol spesifik). Pending manual magic `0` di perangkat mana pun akan di-adopt tanpa harus ada simbol di *Market Watch* PC.
+Parent arah **`DETECTED`** + simbol **`ALL`** (cakupan seluruh akun, bukan chart `ALL`) atau simbol spesifik. Pending manual (bukan magic EA) di perangkat mana pun akan di-adopt. EA menyembunyikan `ALL` dari indikator seperti Stochastic; pemindai pending tidak bergantung indikator itu.
 
 **Mengapa child hilang sendiri?**  
 Tidak ada penanda dan tidak ada posisi terbuka untuk rule child tersebut.

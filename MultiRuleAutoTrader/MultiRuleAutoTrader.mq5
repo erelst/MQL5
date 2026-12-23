@@ -11,6 +11,7 @@
 #include <Trade\Trade.mqh>
 #include <Trade\PositionInfo.mqh>
 #include <Trade\SymbolInfo.mqh>
+#include <Trade\OrderInfo.mqh>
 
 //+------------------------------------------------------------------+
 //| ENUMS & STRUCTS                                                  |
@@ -296,6 +297,7 @@ input double               InpBodyRatioMult    = 1.0;            // Min Body Rat
 //| GLOBALS & DYNAMIC STATE                                          |
 //+------------------------------------------------------------------+
 CTrade               m_trade;
+COrderInfo             m_order;
 CPositionInfo        m_position;
 CSymbolInfo          m_symbol_info;
 
@@ -2036,6 +2038,22 @@ void DetectedOnChildSignalEntry(const int child_idx)
    DetectedDeleteMarker(child_idx);
 }
 
+
+bool DetectedOrderInfoSelectByTicket(const ulong ticket)
+{
+   if(ticket == 0) return false;
+   if(m_order.SelectByTicket(ticket)) return true;
+   for(int i = OrdersTotal() - 1; i >= 0; i--)
+      if(m_order.SelectByIndex(i) && m_order.Ticket() == ticket)
+         return true;
+   return false;
+}
+
+bool DetectedIsManualPendingMagic(const ulong mag)
+{
+   return (mag != InpMagicNumber);
+}
+
 bool DetectedOrderTypeOk(const ENUM_ORDER_TYPE t)
 {
    return (t == ORDER_TYPE_BUY_LIMIT || t == ORDER_TYPE_SELL_LIMIT ||
@@ -2146,7 +2164,20 @@ void DetectedApplyBounds(const int r)
 
 double DetectedFullAtr(const string sym, const ENUM_TIMEFRAMES tf)
 {
-   double atr50 = CalculateATR50(sym, AtrBaseTF(tf), InpATRPeriod);
+   ENUM_TIMEFRAMES base = AtrBaseTF(tf);
+   double atr50 = CalculateATR50(sym, base, InpATRPeriod);
+   if(atr50 <= 0.0)
+   {
+      int h = iATR(sym, base, InpATRPeriod);
+      if(h != INVALID_HANDLE)
+      {
+         double buf[];
+         ArraySetAsSeries(buf, true);
+         if(CopyBuffer(h, 0, 1, 1, buf) == 1 && buf[0] > 0.0)
+            atr50 = buf[0] * 0.5;
+         IndicatorRelease(h);
+      }
+   }
    if(atr50 <= 0.0) return 0.0;
    return atr50 * 2.0;
 }
@@ -2166,8 +2197,7 @@ double DetectedMarkerPriceFromUser(const ENUM_ORDER_TYPE ot, const double user_p
 
 bool DetectedOrderAlive(const ulong ticket)
 {
-   if(ticket == 0) return false;
-   return OrderSelect(ticket);
+   return DetectedOrderInfoSelectByTicket(ticket);
 }
 
 bool DetectedMarkerOverlapsSl(const int child_idx, const double sl_price, const bool is_buy)
@@ -2355,19 +2385,18 @@ void DetectedTryAdoptManualPending(const int parent_idx, const ulong order_ticke
       return;
    }
    if(DetectedFindChildBySourceId(order_ticket) >= 0) return;
-   if(!OrderSelect(order_ticket)) return;
-   ulong o_magic = (ulong)OrderGetInteger(ORDER_MAGIC);
-   if(o_magic == InpMagicNumber) return;
-   if(o_magic != 0) return;
-   string sym = OrderGetString(ORDER_SYMBOL);
+   if(!DetectedOrderInfoSelectByTicket(order_ticket)) return;
+   ulong o_magic = m_order.Magic();
+   if(!DetectedIsManualPendingMagic(o_magic)) return;
+   string sym = m_order.Symbol();
    SymbolSelect(sym, true);
    if(!DetectedParentSymbolMatch(parent_idx, sym)) return;
-   ENUM_ORDER_TYPE ot = (ENUM_ORDER_TYPE)OrderGetInteger(ORDER_TYPE);
+   ENUM_ORDER_TYPE ot = m_order.OrderType();
    if(!DetectedOrderTypeOk(ot)) return;
    if(!DetectedParentPendingOk(parent_idx, ot)) return;
 
-   double user_p = OrderGetDouble(ORDER_PRICE_OPEN);
-   double user_sl = OrderGetDouble(ORDER_SL);
+   double user_p = m_order.PriceOpen();
+   double user_sl = m_order.StopLoss();
 
    ENUM_TIMEFRAMES tf = g_rules[parent_idx].timeframe;
    double atr_full = DetectedFullAtr(sym, tf);
@@ -2442,18 +2471,33 @@ void DetectedReconcileMarkerTicket(const int child_idx)
    string needle = StringFormat("R%d", child_idx + 1);
    for(int i = OrdersTotal() - 1; i >= 0; i--)
    {
-      ulong t = OrderGetTicket(i);
-      if(t == 0 || !OrderSelect(t)) continue;
-      if(OrderGetInteger(ORDER_MAGIC) != InpMagicNumber) continue;
-      if(OrderGetString(ORDER_SYMBOL) != sym) continue;
-      if(StringFind(OrderGetString(ORDER_COMMENT), needle) < 0) continue;
-      if(StringFind(OrderGetString(ORDER_COMMENT), MR_DET_COMMENT_TAG) < 0) continue;
+      if(!m_order.SelectByIndex(i)) continue;
+      ulong t = m_order.Ticket();
+      if(t == 0) continue;
+      if(m_order.Magic() != InpMagicNumber) continue;
+      if(m_order.Symbol() != sym) continue;
+      if(StringFind(m_order.Comment(), needle) < 0) continue;
+      if(StringFind(m_order.Comment(), MR_DET_COMMENT_TAG) < 0) continue;
       g_rules[child_idx].detected_marker_ticket = t;
-      g_rules[child_idx].detected_marker_price = OrderGetDouble(ORDER_PRICE_OPEN);
+      g_rules[child_idx].detected_marker_price = m_order.PriceOpen();
       return;
    }
 }
 
+
+void DetectedDiagPendingScan(const int parent_idx)
+{
+   static datetime s_last = 0;
+   if(TimeCurrent() - s_last < 30) return;
+   s_last = TimeCurrent();
+   int n = OrdersTotal();
+   PrintFormat("Detected parent #%d sym=%s active=%d pool=%d", parent_idx + 1, g_rules[parent_idx].symbol, g_rules[parent_idx].active, n);
+   for(int i = 0; i < n && i < 8; i++)
+   {
+      if(!m_order.SelectByIndex(i)) continue;
+      PrintFormat("  pending #%d type=%d sym=%s magic=%I64u", m_order.Ticket(), m_order.OrderType(), m_order.Symbol(), m_order.Magic());
+   }
+}
 void ProcessDetectedModeEngine()
 {
    for(int c = ArraySize(g_rules) - 1; c >= 0; c--)
@@ -2466,10 +2510,12 @@ void ProcessDetectedModeEngine()
    for(int p = 0; p < ArraySize(g_rules); p++)
    {
       if(!IsDetectedParentRule(p) || !g_rules[p].active) continue;
+      DetectedDiagPendingScan(p);
       for(int o = OrdersTotal() - 1; o >= 0; o--)
       {
-         ulong t = OrderGetTicket(o);
-         if(t == 0 || !OrderSelect(t)) continue;
+         if(!m_order.SelectByIndex(o)) continue;
+         ulong t = m_order.Ticket();
+         if(t == 0) continue;
          DetectedTryAdoptManualPending(p, t);
       }
    }
@@ -6285,6 +6331,8 @@ void OnChartEvent(const int id,
          SyncTrackingConfigForRule(target_idx);
          SaveStateToFile();
          CreateDashboardUI();
+         if(g_form_direction == TRADE_DIR_DETECTED || g_rules[target_idx].detected_mode)
+            ProcessDetectedModeEngine();
          Alert(StringFormat("Auto Trader Rule untuk %s berhasil disimpan!", valid_sym));
          return;
       }
