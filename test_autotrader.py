@@ -471,7 +471,7 @@ def check_tp_extension_dual_layer_and_ext_dist():
     assert "rejection_ok" in src_at
     assert "[TRAIL PROXIMITY]" in src_at
     assert "INP_TRAIL_EXT_DIST" in src_at
-    assert ("FileWriteInteger(handle, 7);" in src_at or "FileWriteInteger(handle, 8);" in src_at or "FileWriteInteger(handle, 9);" in src_at or "FileWriteInteger(handle, 10);" in src_at or "FileWriteInteger(handle, 11);" in src_at)
+    assert ("FileWriteInteger(handle, 7);" in src_at or "FileWriteInteger(handle, 8);" in src_at or "FileWriteInteger(handle, 9);" in src_at or "FileWriteInteger(handle, 10);" in src_at or "FileWriteInteger(handle, 11);" in src_at or "FileWriteInteger(handle, 12);" in src_at)
     assert "state_ver >= 7" in src_at
 
     # 2. TradeManager checks
@@ -635,7 +635,7 @@ def check_sl_multi_mode_and_smart_pip_engine():
     assert "INP_SL_VAL" in src
     assert "INP_SL_TGT_B" in src
     assert "INP_SL_TGT_S" in src
-    assert ("FileWriteInteger(handle, 8);" in src or "FileWriteInteger(handle, 9);" in src or "FileWriteInteger(handle, 10);" in src or "FileWriteInteger(handle, 11);" in src)
+    assert ("FileWriteInteger(handle, 8);" in src or "FileWriteInteger(handle, 9);" in src or "FileWriteInteger(handle, 10);" in src or "FileWriteInteger(handle, 11);" in src or "FileWriteInteger(handle, 12);" in src)
     assert "state_ver >= 8" in src
 
     # 4. Preview Terminal Box dedicated Stop Loss line & live edit listener
@@ -802,7 +802,7 @@ def check_tp_target_mode_and_empty_fallback():
     assert "BTN_TOGGLE_TP_MODE" in src
     assert "INP_TP_TGT_B" in src
     assert "INP_TP_TGT_S" in src
-    assert ("FileWriteInteger(handle, 9);" in src or "FileWriteInteger(handle, 10);" in src or "FileWriteInteger(handle, 11);" in src)
+    assert ("FileWriteInteger(handle, 9);" in src or "FileWriteInteger(handle, 10);" in src or "FileWriteInteger(handle, 11);" in src or "FileWriteInteger(handle, 12);" in src)
     assert "state_ver >= 9" in src
 
     # 4. Signal triggers wired with ComputeTakeProfitPrice
@@ -972,7 +972,7 @@ def check_be_mode_and_snapshot_engine():
     assert "eval_tp = (cur_tp > 0) ? cur_tp : (open_p + base_target_dist);" in src_at
 
     # 4. Binary Persistence v10+
-    assert ("FileWriteInteger(handle, 10);" in src_at or "FileWriteInteger(handle, 11);" in src_at)
+    assert ("FileWriteInteger(handle, 10);" in src_at or "FileWriteInteger(handle, 11);" in src_at or "FileWriteInteger(handle, 12);" in src_at)
     assert "state_ver >= 10" in src_at
     assert "(ENUM_TRAIL_BE_MODE)FileReadInteger(handle)" in src_at
 
@@ -1697,8 +1697,8 @@ def check_v11_start_guard_be_postloss_partial_margin_realtime():
     assert "void ScaleMultiOrderLotsForMargin(" in src
 
     assert "void ResetRuleRealtimeState(" in src
-    assert "FileWriteInteger(handle, 11);" in src
-    assert "state_ver >= 11" in src
+    assert ("FileWriteInteger(handle, 11);" in src or "FileWriteInteger(handle, 12);" in src)
+    assert ("state_ver >= 11" in src or "state_ver >= 12" in src)
 
     # --- 1. Start Guard normalization simulations ---
     def norm_timer(m, s):
@@ -1831,6 +1831,29 @@ def check_v11_start_guard_be_postloss_partial_margin_realtime():
     print("test_v11_start_guard_be_postloss_partial_margin_realtime: OK (Start Guard, Strict BE Cont, Per-Dir Post-Loss SL Lock, Partial Close, OrderCheck Binary Search, Realtime Reset)")
 
 
+def check_detected_mode_manual_pending():
+    """Smoke wiring for Detected Mode parent scanner + child rules from manual pendings."""
+    src = open(SRC).read()
+    mqh_path = os.path.join(os.path.dirname(SRC), "DetectedMode.mqh")
+    mqh = open(mqh_path).read()
+
+    assert '#include "DetectedMode.mqh"' in src
+    assert "FileWriteInteger(handle, 12);" in src
+    assert "state_ver >= 12" in src
+    assert "bool                 detected_mode" in src
+    assert "BTN_TOGGLE_DETECTED" in src and "BTN_SYM_ALL" in src
+    assert "ProcessDetectedModeEngine" in src and "EventSetTimer(2)" in src
+    assert "DetectedTryAdoptManualPending" in mqh
+    assert "OrderGetInteger(ORDER_MAGIC) != 0" in mqh
+    assert "DetectedHandoffToMarker" in mqh and "0.5 * atr_full" in mqh
+    assert "2.0 * atr_full" in mqh
+
+    assert "ORDER_TYPE_SELL_LIMIT" in mqh and "ORDER_TYPE_BUY_LIMIT" in mqh
+    assert "bull_price_filter" in mqh and "bear_price_filter" in mqh
+
+    print("test_detected_mode: OK (v12 persist, ALL symbol, scanner, 2x/0.5x ATR handoff, UI)")
+
+
 if __name__ == "__main__":
     try:
         check_detector()
@@ -1858,7 +1881,8 @@ if __name__ == "__main__":
         check_hammer_ss_range_and_stoch_m1_lookback()
         check_max_affordable_margin_lot_and_retry()
         check_v11_start_guard_be_postloss_partial_margin_realtime()
-        print("\nAll 25 MultiRuleAutoTrader and TradeManager unit tests PASSED successfully!")
+        check_detected_mode_manual_pending()
+        print("\nAll 26 MultiRuleAutoTrader and TradeManager unit tests PASSED successfully!")
     except Exception as exc:  # noqa: BLE001 - a test, any failure is a failure
         print("test_autotrader: FAILED -> %s" % exc)
         sys.exit(1)
