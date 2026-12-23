@@ -392,8 +392,12 @@ void MigrateDetectedDirectionRules()
 {
    for(int i = 0; i < ArraySize(g_rules); i++)
    {
+      if(g_rules[i].direction == TRADE_DIR_DETECTED)
+         g_rules[i].detected_mode = true;
       if(g_rules[i].detected_mode && g_rules[i].direction != TRADE_DIR_DETECTED)
          g_rules[i].direction = TRADE_DIR_DETECTED;
+      if(g_rules[i].detected_mode)
+         g_rules[i].detected_parent_idx = -1;
    }
 }
 
@@ -949,8 +953,19 @@ struct StochHandleCache
 };
 StochHandleCache g_stoch_cache[];
 
+bool RuleSymbolIsAll(const string sym_in)
+{
+   string s = sym_in;
+   StringTrimLeft(s);
+   StringTrimRight(s);
+   StringToUpper(s);
+   return (s == "ALL");
+}
+
 int GetStochHandle(const string sym, const ENUM_TIMEFRAMES tf)
 {
+   if(RuleSymbolIsAll(sym))
+      return INVALID_HANDLE;
    int total = ArraySize(g_stoch_cache);
    for(int i = 0; i < total; i++)
    {
@@ -1001,6 +1016,8 @@ void PrewarmAllRuleStochHandles()
    for(int r = 0; r < total; r++)
    {
       if(!g_rules[r].sig_stoch_ha) continue;
+      if(RuleSymbolIsAll(g_rules[r].symbol)) continue;
+      if(g_rules[r].detected_mode || g_rules[r].direction == TRADE_DIR_DETECTED) continue;
       ENUM_TIMEFRAMES cands[];
       int cnt = CandidateTFs(g_rules[r].timeframe, g_rules[r].allow_m1_fallback, cands);
       for(int c = 0; c < cnt; c++)
@@ -2327,6 +2344,16 @@ void DetectedHandoffToMarker(const int child_idx, const double atr_full)
 void DetectedTryAdoptManualPending(const int parent_idx, const ulong order_ticket)
 {
    if(!IsDetectedParentRule(parent_idx) || !g_rules[parent_idx].active) return;
+   if(!TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) || !MQLInfoInteger(MQL_TRADE_ALLOWED))
+   {
+      static datetime s_det_algot_warn = 0;
+      if(TimeCurrent() - s_det_algot_warn >= 60)
+      {
+         s_det_algot_warn = TimeCurrent();
+         Print("Detected Mode: nyalakan Algo Trading (tombol AutoTrading + izin pada EA) agar pending manual bisa di-adopt.");
+      }
+      return;
+   }
    if(DetectedFindChildBySourceId(order_ticket) >= 0) return;
    if(!OrderSelect(order_ticket)) return;
    ulong o_magic = (ulong)OrderGetInteger(ORDER_MAGIC);
@@ -2429,9 +2456,6 @@ void DetectedReconcileMarkerTicket(const int child_idx)
 
 void ProcessDetectedModeEngine()
 {
-   if(!TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) || !MQLInfoInteger(MQL_TRADE_ALLOWED))
-      return;
-
    for(int c = ArraySize(g_rules) - 1; c >= 0; c--)
    {
       if(!IsDetectedChildRule(c)) continue;
@@ -6453,6 +6477,7 @@ void OnTick()
       }
       
       string sym = g_rules[r].symbol;
+      if(RuleSymbolIsAll(sym)) continue;
       ENUM_TIMEFRAMES tf = g_rules[r].timeframe;
       
       if(!m_symbol_info.Name(sym)) continue;

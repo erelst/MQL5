@@ -1851,6 +1851,7 @@ def check_detected_mode_manual_pending():
 
     assert "ORDER_TYPE_SELL_LIMIT" in src and "ORDER_TYPE_BUY_LIMIT" in src
     assert "MR_DET_COMMENT_TAG" in src
+    assert "RuleSymbolIsAll" in src
 
     print("test_detected_mode: OK (v12 persist, ALL symbol, scanner, 2x/0.5x ATR handoff, UI)")
 
