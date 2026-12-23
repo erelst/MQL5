@@ -1845,7 +1845,7 @@ def check_detected_mode_manual_pending():
     assert "BTN_TOGGLE_DETECTED" not in src
     assert "ProcessDetectedModeEngine" in src and "EventSetTimer(2)" in src
     assert "DetectedTryAdoptManualPending" in src
-    assert "OrderGetInteger(ORDER_MAGIC) != 0" in src
+    assert "o_magic == InpMagicNumber" in src
     assert "DetectedHandoffToMarker" in src and "0.5 * atr_full" in src
     assert "2.0 * atr_full" in src
 
