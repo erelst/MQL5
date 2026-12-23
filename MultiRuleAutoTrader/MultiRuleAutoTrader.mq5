@@ -2059,7 +2059,7 @@ bool DetectedDeleteManualPending(const ulong ticket)
 bool DetectedOrderInfoSelectByTicket(const ulong ticket)
 {
    if(ticket == 0) return false;
-   if(m_order.SelectByTicket(ticket)) return true;
+   if(m_order.Select(ticket)) return true;
    for(int i = OrdersTotal() - 1; i >= 0; i--)
       if(m_order.SelectByIndex(i) && m_order.Ticket() == ticket)
          return true;
