@@ -2561,11 +2561,16 @@ void DetectedDiagPendingScan(const int parent_idx)
    if(TimeCurrent() - s_last < 30) return;
    s_last = TimeCurrent();
    int n = OrdersTotal();
-   int eligible = 0;
-   PrintFormat("Detected parent #%d sym=%s active=%d power=%d algo=%d pool=%d",
-      parent_idx + 1, g_rules[parent_idx].symbol, g_rules[parent_idx].active,
-      g_master_power_enabled ? 1 : 0,
-      (TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) && MQLInfoInteger(MQL_TRADE_ALLOWED)) ? 1 : 0, n);
+	   int eligible = 0;
+	   int pos_n = PositionsTotal();
+	   PrintFormat("Detected parent #%d sym=%s active=%d power=%d algo=%d pool=%d pos=%d",
+	      parent_idx + 1, g_rules[parent_idx].symbol, g_rules[parent_idx].active,
+	      g_master_power_enabled ? 1 : 0,
+	      (TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) && MQLInfoInteger(MQL_TRADE_ALLOWED)) ? 1 : 0, n, pos_n);
+	   if(n == 0 && pos_n > 0)
+	      Print("Detected: pool=0 dengan pos>0 — hanya pending limit/stop yang di-adopt, bukan posisi market.");
+	   if(n == 0 && pos_n == 0)
+	      Print("Detected: pool=0 — tidak ada pending di terminal PC; limit/stop dari HP harus muncul di tab Trade.");
    for(int i = 0; i < n && i < 12; i++)
    {
       if(!DetectedSelectOrderPoolIndex(i)) continue;
@@ -6577,6 +6582,16 @@ void OnChartEvent(const int id,
 void OnTimer()
 {
    ProcessDetectedModeEngine();
+}
+
+void OnTradeTransaction(const MqlTradeTransaction& trans,
+                        const MqlTradeRequest& request,
+                        const MqlTradeResult& result)
+{
+   if(trans.type == TRADE_TRANSACTION_ORDER_ADD ||
+      trans.type == TRADE_TRANSACTION_ORDER_UPDATE ||
+      trans.type == TRADE_TRANSACTION_ORDER_DELETE)
+      ProcessDetectedModeEngine();
 }
 
 //+------------------------------------------------------------------+
