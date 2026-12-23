@@ -1838,7 +1838,10 @@ def check_detected_mode_manual_pending():
     assert "FileWriteInteger(handle, 12);" in src
     assert "state_ver >= 12" in src
     assert "bool                 detected_mode" in src
-    assert "BTN_TOGGLE_DETECTED" in src and "BTN_SYM_ALL" in src
+    assert "BTN_DIR_DETECTED" in src and "BTN_DET_BUY_PEND" in src
+    assert "TRADE_DIR_DETECTED" in src
+    assert "DetectedOnChildSignalEntry" in src
+    assert "BTN_TOGGLE_DETECTED" not in src
     assert "ProcessDetectedModeEngine" in src and "EventSetTimer(2)" in src
     assert "DetectedTryAdoptManualPending" in src
     assert "OrderGetInteger(ORDER_MAGIC) != 0" in src

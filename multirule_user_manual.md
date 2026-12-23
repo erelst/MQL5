@@ -46,7 +46,7 @@ Di bagian bawah dasbor terpampang tabel daftar seluruh aturan Anda, lengkap deng
 
 ## 2. Menyusun Aturan, Simbol, Timeframe, dan Alur Pengaman Awal (Start Guard)
 
-Saat membuat aturan baru, langkah pertama adalah mengisi nama simbol pada kolom `SYMBOL`. EA akan mencarinya di *Market Watch* dan otomatis menampilkannya jika tersedia di broker. Tombol **`ALL: ON` / `ALL: OFF`** di baris simbol memungkinkan Anda menyetel simbol menjadi **`ALL`**: EA memindai pending manual di **seluruh simbol akun**, termasuk yang tidak ada di *Market Watch* PC (misalnya order dari ponsel). Jika `ALL: OFF`, isian simbol harus valid di broker seperti biasa. Anda lalu menentukan arah transaksi yang diizinkan, yaitu dua arah (`BUY & SELL`), hanya beli (`BUY ONLY`), atau hanya jual (`SELL ONLY`), yang secara otomatis menyederhanakan tampilan kolom lain agar hanya memunculkan input yang relevan.
+Saat membuat aturan baru, langkah pertama adalah mengisi nama simbol pada kolom `SYMBOL`. EA akan mencarinya di *Market Watch* dan otomatis menampilkannya jika tersedia di broker. Anda menentukan arah transaksi: `BUY & SELL`, `BUY ONLY`, `SELL ONLY`, atau **`DETECTED`** (memindai pending manual). Memilih **DETECTED** mengisi simbol default **`ALL`** (bisa diubah ke simbol tertentu). Dengan `ALL`, EA memindai pending manual di **seluruh simbol akun**, termasuk yang tidak ada di *Market Watch* PC.
 
 Selanjutnya Anda memilih timeframe acuan pada kolom `TF` menggunakan satuan menit (`1` untuk M1, `5` untuk M5, `15` untuk M15, `30` untuk M30, `60` untuk H1, `240` untuk H4, dan `1440` untuk D1). Khusus ketika Anda memilih timeframe **M5**, muncul tombol tambahan `M1: ON` / `M1: OFF`. Selama dalam posisi `ON` (bawaan), aturan M5 tidak hanya membaca sinyal pada lilin M5, tetapi juga menerima sinyal dini dari lilin M1 agar peluang pembalikan cepat tidak tertinggal; jika diubah ke `OFF`, EA murni hanya membaca lilin M5. Untuk perhitungan volatilitas ATR dan *EWMA True Range*, setiap aturan mengacu pada timeframe miliknya sendiri, kecuali aturan **M1** yang memakai lilin **M5** agar ukuran Stop Loss dan trailing tidak terlalu sempit oleh fluktuasi mikro satu menit.
 
@@ -123,9 +123,9 @@ Seluruh kejadian penting — mulai dari pembukaan order lengkap dengan komentar 
 ### 8.1 Menyalakan aturan induk
 
 1. Susun aturan seperti biasa (sinyal, lot, SL, TP, trail, partial, *Start Guard*, dan seterusnya).
-2. Pada baris *Price Bound*, tekan **`DETECTED: ON`**. Saat disimpan, baris ini menjadi **parent** pemindai, bukan aturan yang langsung menembak sinyal dari form.
-3. Pilih cakupan simbol dengan **`ALL: ON`** (semua simbol akun) atau simbol tertentu (misalnya hanya `XAUUSD`).
-4. Tekan **`+ ADD AUTO TRADER RULE`**. Di tabel, parent ditandai simbol dengan **`*`** dan kolom tipe bertuliskan **`DET PARENT`**.
+2. Pilih **`DETECTED`** di baris arah (sebelah BUY & SELL / BUY ONLY / SELL ONLY). Simbol default menjadi **`ALL`**; Anda bisa mengubahnya.
+3. Di baris bawah, atur **BUY PENDING** dan **SELL PENDING**: default **Limit & Stop**, atau siklus tombol ke **Limit Only** / **Stop Only** (jenis pending manual yang di-adopt).
+4. Tekan **`+ ADD AUTO TRADER RULE`**. Parent ditandai **`*`** dan tipe **`DET PARENT`**, arah kolom **`DETECTED`**.
 
 Volume atau risiko pada pending manual **tidak dipakai**. Begitu child masuk sistem (sinyal EA membuka posisi, atau penanda terisi), lot, SL, TP, trail, dan partial mengikuti **parent**.
 
@@ -176,7 +176,7 @@ Selama child **belum** membuka posisi dari sinyal dan jarak pasar ke penanda mem
 
 ### 8.6 Saat sinyal EA membuka posisi
 
-Posisi dari sinyal memakai aturan parent. **Penanda dibiarkan**. Jika entri penanda **overlap** dengan **SL posisi sinyal**, EA menggeser penanda **1 × ATR** menjauhi SL.
+Posisi dari sinyal memakai aturan parent. **Pending penanda dihapus** begitu EA membuka posisi dari sinyal (child tetap aktif sampai posisi habis).
 
 ### 8.7 Menghapus dan menonaktifkan
 
@@ -201,7 +201,7 @@ Start Guard mungkin masih aktif, harga keluar dari *Price Bound* tanpa grace, mo
 Untuk aturan biasa: tidak, hanya magic `882201`. **Detected Mode** sengaja menghapus pending manual yang dipindai dan dapat membuka penanda/posisi dari penanda.
 
 **Bagaimana pakai Detected Mode dengan pending di HP?**  
-Parent **`DETECTED: ON`** + **`ALL: ON`** (atau simbol spesifik). Pending manual magic `0` di perangkat mana pun akan di-adopt tanpa harus ada simbol di *Market Watch* PC.
+Parent arah **`DETECTED`** + simbol **`ALL`** (atau simbol spesifik). Pending manual magic `0` di perangkat mana pun akan di-adopt tanpa harus ada simbol di *Market Watch* PC.
 
 **Mengapa child hilang sendiri?**  
 Tidak ada penanda dan tidak ada posisi terbuka untuk rule child tersebut.
