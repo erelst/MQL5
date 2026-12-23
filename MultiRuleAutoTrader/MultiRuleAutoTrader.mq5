@@ -2001,8 +2001,10 @@ void CycleDetectedPendFilter(int &slot)
 
 bool DetectedParentPendingOk(const int parent, const ENUM_ORDER_TYPE ot)
 {
-   bool is_buy = (ot == ORDER_TYPE_BUY_LIMIT || ot == ORDER_TYPE_BUY_STOP);
-   ENUM_DETECTED_PEND_FILTER pf = DetectedPendFilterFromToken(g_rules[parent].bull_price_filter);
+   string tok = g_rules[parent].bull_price_filter;
+   if(StringFind(tok, "DET:") != 0)
+      tok = g_rules[parent].bear_price_filter;
+   ENUM_DETECTED_PEND_FILTER pf = DetectedPendFilterFromToken(tok);
    bool is_lim = (ot == ORDER_TYPE_BUY_LIMIT || ot == ORDER_TYPE_SELL_LIMIT);
    bool is_stp = (ot == ORDER_TYPE_BUY_STOP || ot == ORDER_TYPE_SELL_STOP);
    if(pf == DET_PEND_LIMIT) return is_lim;
@@ -2050,8 +2052,16 @@ void InitDetectedFields(AutoTraderRule &rule)
 bool DetectedParentSymbolMatch(const int parent, const string sym)
 {
    string ps = g_rules[parent].symbol;
-   StringToUpper(ps);
-   if(ps == "ALL") return true;
+   StringTrimLeft(ps);
+   StringTrimRight(ps);
+   string pu = ps;
+   StringToUpper(pu);
+   if(pu == "ALL") return true;
+   string p_fix = FindExactOrMarketWatchSymbol(g_rules[parent].symbol);
+   if(p_fix == "") p_fix = g_rules[parent].symbol;
+   string o_fix = FindExactOrMarketWatchSymbol(sym);
+   if(o_fix == "") o_fix = sym;
+   if(StringCompare(p_fix, o_fix, false) == 0) return true;
    return (StringCompare(g_rules[parent].symbol, sym, false) == 0);
 }
 
@@ -2319,7 +2329,9 @@ void DetectedTryAdoptManualPending(const int parent_idx, const ulong order_ticke
    if(!IsDetectedParentRule(parent_idx) || !g_rules[parent_idx].active) return;
    if(DetectedFindChildBySourceId(order_ticket) >= 0) return;
    if(!OrderSelect(order_ticket)) return;
-   if(OrderGetInteger(ORDER_MAGIC) != 0) return;
+   ulong o_magic = (ulong)OrderGetInteger(ORDER_MAGIC);
+   if(o_magic == InpMagicNumber) return;
+   if(o_magic != 0) return;
    string sym = OrderGetString(ORDER_SYMBOL);
    SymbolSelect(sym, true);
    if(!DetectedParentSymbolMatch(parent_idx, sym)) return;
@@ -2329,13 +2341,21 @@ void DetectedTryAdoptManualPending(const int parent_idx, const ulong order_ticke
 
    double user_p = OrderGetDouble(ORDER_PRICE_OPEN);
    double user_sl = OrderGetDouble(ORDER_SL);
-   if(!m_trade.OrderDelete(order_ticket))
-      return;
 
    ENUM_TIMEFRAMES tf = g_rules[parent_idx].timeframe;
    double atr_full = DetectedFullAtr(sym, tf);
-   if(atr_full <= 0.0) return;
+   if(atr_full <= 0.0)
+   {
+      PrintFormat("Detected: skip adopt ticket %I64u on %s (ATR not ready, open symbol in Market Watch)", order_ticket, sym);
+      return;
+   }
    int digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
+
+   if(!m_trade.OrderDelete(order_ticket))
+   {
+      PrintFormat("Detected: cannot delete manual pending %I64u err=%d %s", order_ticket, GetLastError(), m_trade.ResultRetcodeDescription());
+      return;
+   }
 
    AutoTraderRule child;
    DetectedCopyTemplateFromParent(parent_idx, child);
@@ -2363,14 +2383,24 @@ void DetectedTryAdoptManualPending(const int parent_idx, const ulong order_ticke
    SyncTrackingConfigForRule(child_idx);
    SaveStateToFile();
    UpdateDashboardUI();
-   PrintFormat("Detected Mode: child rule #%d from manual pending on %s", child_idx + 1, sym);
+   PrintFormat("Detected Mode: child rule #%d from manual pending on %s marker=%I64u", child_idx + 1, sym, g_rules[child_idx].detected_marker_ticket);
 }
 
 void DetectedCleanupChild(const int child_idx)
 {
    bool marker = DetectedOrderAlive(g_rules[child_idx].detected_marker_ticket);
    int pos_cnt = DetectedCountOpenForRule(child_idx);
-   if(marker || pos_cnt > 0) return;
+   if(pos_cnt > 0) return;
+   if(marker) return;
+   if(g_rules[child_idx].detected_source_id > 0 && g_rules[child_idx].detected_marker_price > 0.0)
+   {
+      if(DetectedPlaceMarkerPending(child_idx))
+      {
+         SaveStateToFile();
+         UpdateDashboardUI();
+      }
+      return;
+   }
    DetectedRemoveChildRule(child_idx);
    SaveStateToFile();
    UpdateDashboardUI();
@@ -2399,6 +2429,9 @@ void DetectedReconcileMarkerTicket(const int child_idx)
 
 void ProcessDetectedModeEngine()
 {
+   if(!TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) || !MQLInfoInteger(MQL_TRADE_ALLOWED))
+      return;
+
    for(int c = ArraySize(g_rules) - 1; c >= 0; c--)
    {
       if(!IsDetectedChildRule(c)) continue;
@@ -5934,6 +5967,7 @@ void OnChartEvent(const int id,
       }
       else if(sparam == g_prefix + "BTN_SUBMIT_RULE")
       {
+         CaptureFormInputs();
         string raw_sym = ObjectGetString(0, g_prefix + "INP_SYM", OBJPROP_TEXT);
          if(raw_sym != "") g_form_sym = raw_sym;
          string valid_sym = "ALL";
