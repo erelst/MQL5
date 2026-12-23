@@ -124,7 +124,7 @@ Seluruh kejadian penting — mulai dari pembukaan order lengkap dengan komentar 
 
 1. Susun aturan seperti biasa (sinyal, lot, SL, TP, trail, partial, *Start Guard*, dan seterusnya).
 2. Pilih **`DETECTED`** di baris arah (sebelah BUY & SELL / BUY ONLY / SELL ONLY). Simbol default menjadi **`ALL`**; Anda bisa mengubahnya.
-3. Di baris bawah, atur **BUY PENDING** dan **SELL PENDING**: default **Limit & Stop**, atau siklus tombol ke **Limit Only** / **Stop Only** (jenis pending manual yang di-adopt).
+3. Di baris **BOUNDS**, siklus jenis pending yang di-adopt: **Limit & Stop** (default), **Limit Only**, atau **Stop Only** (berlaku buy dan sell).
 4. Tekan **`+ ADD AUTO TRADER RULE`**. Parent ditandai **`*`** dan tipe **`DET PARENT`**, arah kolom **`DETECTED`**.
 
 Volume atau risiko pada pending manual **tidak dipakai**. Begitu child masuk sistem (sinyal EA membuka posisi, atau penanda terisi), lot, SL, TP, trail, dan partial mengikuti **parent**.

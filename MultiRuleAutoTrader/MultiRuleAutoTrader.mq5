@@ -344,8 +344,7 @@ bool                 g_form_sig_stoch   = true;
 ENUM_SIGNAL_MODE     g_form_sig_mode    = SIGNAL_MODE_ANY;
 string               g_form_bmax        = "ALL";
 string               g_form_smin        = "ALL";
-int                  g_form_det_buy_pend  = DET_PEND_BOTH;
-int                  g_form_det_sell_pend = DET_PEND_BOTH;
+int                  g_form_det_pend      = DET_PEND_BOTH;
 
 int                  g_selected_rule_idx = 0;
 int                  g_editing_rule_idx  = -1; // -1 = Add mode, >=0 = Edit mode
@@ -1987,11 +1986,11 @@ ENUM_DETECTED_PEND_FILTER DetectedPendFilterFromToken(string s)
    return DET_PEND_BOTH;
 }
 
-string DetectedPendFilterBtnLabel(const ENUM_DETECTED_PEND_FILTER f, const bool for_buy)
+string DetectedPendFilterBtnLabel(const ENUM_DETECTED_PEND_FILTER f)
 {
-   if(f == DET_PEND_LIMIT) return for_buy ? "BUY LIMIT ONLY" : "SELL LIMIT ONLY";
-   if(f == DET_PEND_STOP)  return for_buy ? "BUY STOP ONLY" : "SELL STOP ONLY";
-   return for_buy ? "BUY LIMIT & STOP" : "SELL LIMIT & STOP";
+   if(f == DET_PEND_LIMIT) return "LIMIT ONLY";
+   if(f == DET_PEND_STOP)  return "STOP ONLY";
+   return "LIMIT & STOP";
 }
 
 void CycleDetectedPendFilter(int &slot)
@@ -2003,7 +2002,7 @@ void CycleDetectedPendFilter(int &slot)
 bool DetectedParentPendingOk(const int parent, const ENUM_ORDER_TYPE ot)
 {
    bool is_buy = (ot == ORDER_TYPE_BUY_LIMIT || ot == ORDER_TYPE_BUY_STOP);
-   ENUM_DETECTED_PEND_FILTER pf = DetectedPendFilterFromToken(is_buy ? g_rules[parent].bull_price_filter : g_rules[parent].bear_price_filter);
+   ENUM_DETECTED_PEND_FILTER pf = DetectedPendFilterFromToken(g_rules[parent].bull_price_filter);
    bool is_lim = (ot == ORDER_TYPE_BUY_LIMIT || ot == ORDER_TYPE_SELL_LIMIT);
    bool is_stp = (ot == ORDER_TYPE_BUY_STOP || ot == ORDER_TYPE_SELL_STOP);
    if(pf == DET_PEND_LIMIT) return is_lim;
@@ -4228,12 +4227,9 @@ void CreateDashboardUI()
    }
    else if(g_form_direction == TRADE_DIR_DETECTED)
    {
-      string buy_p_lbl = DetectedPendFilterBtnLabel((ENUM_DETECTED_PEND_FILTER)g_form_det_buy_pend, true);
-      string sel_p_lbl = DetectedPendFilterBtnLabel((ENUM_DETECTED_PEND_FILTER)g_form_det_sell_pend, false);
-      CreateLabel("LBL_DET_BUY_PEND", root_x + 22, row_h_y + 3, "BUY PENDING:", CLR_BULL_NEON, 8, true);
-      CreateButton("BTN_DET_BUY_PEND", root_x + 110, row_h_y, 165, 20, buy_p_lbl, CLR_TAB_ACTIVE_BG, CLR_BULL_NEON, CLR_BULL_NEON);
-      CreateLabel("LBL_DET_SELL_PEND", root_x + 290, row_h_y + 3, "SELL PENDING:", CLR_BEAR_NEON, 8, true);
-      CreateButton("BTN_DET_SELL_PEND", root_x + 330, row_h_y, 170, 20, sel_p_lbl, CLR_TAB_ACTIVE_BG, CLR_BEAR_NEON, CLR_BEAR_NEON);
+      string pend_lbl = DetectedPendFilterBtnLabel((ENUM_DETECTED_PEND_FILTER)g_form_det_pend);
+      CreateLabel("LBL_DET_PEND", root_x + 22, row_h_y + 3, "BOUNDS:", CLR_GOLD_NEON, 8, true);
+      CreateButton("BTN_DET_PEND", root_x + 90, row_h_y, 200, 20, pend_lbl, CLR_TAB_ACTIVE_BG, CLR_GOLD_NEON, CLR_GOLD_NEON);
    }
    if(g_form_direction != TRADE_DIR_DETECTED)
       CreateLabel("LBL_GRACE_NOTE", root_x + 22, row_h_y + 24, "*Toleransi keluar area: 1.5x TF (nonaktif saat post-loss SL lock)", CLR_TEXT_MED, 7, false);
@@ -4891,8 +4887,8 @@ void SaveStateToFile()
       FileWriteInteger(handle, (int)g_form_partial_mode);
       FileWriteDouble(handle, g_form_partial_val);
 
-      FileWriteInteger(handle, g_form_det_buy_pend);
-      FileWriteInteger(handle, g_form_det_sell_pend);
+      FileWriteInteger(handle, g_form_det_pend);
+      FileWriteInteger(handle, g_form_det_pend);  // ponytail: dup field for older v12 readers
 
       FileClose(handle);
    }
@@ -5311,10 +5307,9 @@ void LoadStateFromFile()
                        g_form_partial_val  = FileReadDouble(handle);
                         if(state_ver >= 12 && FileIsEnding(handle) == false)
                         {
-                           g_form_det_buy_pend  = FileReadInteger(handle);
-                           g_form_det_sell_pend = FileReadInteger(handle);
-                           if(g_form_det_buy_pend < DET_PEND_BOTH || g_form_det_buy_pend > DET_PEND_STOP) g_form_det_buy_pend = DET_PEND_BOTH;
-                           if(g_form_det_sell_pend < DET_PEND_BOTH || g_form_det_sell_pend > DET_PEND_STOP) g_form_det_sell_pend = DET_PEND_BOTH;
+                           g_form_det_pend = FileReadInteger(handle);
+                           if(!FileIsEnding(handle)) (void)FileReadInteger(handle);
+                           if(g_form_det_pend < DET_PEND_BOTH || g_form_det_pend > DET_PEND_STOP) g_form_det_pend = DET_PEND_BOTH;
                         }
                      }
                      else
@@ -5646,28 +5641,28 @@ void OnChartEvent(const int id,
          if(sparam == g_prefix + "BTN_DIR_BOTH") g_form_direction = TRADE_DIR_BOTH;
          else if(sparam == g_prefix + "BTN_DIR_BUY") g_form_direction = TRADE_DIR_BUY;
          else if(sparam == g_prefix + "BTN_DIR_SELL") g_form_direction = TRADE_DIR_SELL;
-         else if(sparam == g_prefix + "BTN_DIR_DETECTED")
+        else if(sparam == g_prefix + "BTN_DIR_DETECTED")
+        {
+           g_form_direction = TRADE_DIR_DETECTED;
+           g_form_sym = "ALL";
+           if(g_form_det_pend < DET_PEND_BOTH || g_form_det_pend > DET_PEND_STOP) g_form_det_pend = DET_PEND_BOTH;
+        }
+         if(g_form_direction != TRADE_DIR_DETECTED)
          {
-            g_form_direction = TRADE_DIR_DETECTED;
-            g_form_sym = "ALL";
-            if(g_form_det_buy_pend < DET_PEND_BOTH || g_form_det_buy_pend > DET_PEND_STOP) g_form_det_buy_pend = DET_PEND_BOTH;
-            if(g_form_det_sell_pend < DET_PEND_BOTH || g_form_det_sell_pend > DET_PEND_STOP) g_form_det_sell_pend = DET_PEND_BOTH;
+            string su = g_form_sym;
+            StringTrimLeft(su);
+            StringTrimRight(su);
+            StringToUpper(su);
+            if(su == "ALL") g_form_sym = _Symbol;
          }
-         
-         CreateDashboardUI();
+        
+        CreateDashboardUI();
          return;
       }
-      else if(sparam == g_prefix + "BTN_DET_BUY_PEND")
+      else if(sparam == g_prefix + "BTN_DET_PEND")
       {
          CaptureFormInputs();
-         CycleDetectedPendFilter(g_form_det_buy_pend);
-         CreateDashboardUI();
-         return;
-      }
-      else if(sparam == g_prefix + "BTN_DET_SELL_PEND")
-      {
-         CaptureFormInputs();
-         CycleDetectedPendFilter(g_form_det_sell_pend);
+         CycleDetectedPendFilter(g_form_det_pend);
          CreateDashboardUI();
          return;
       }
@@ -6068,10 +6063,9 @@ void OnChartEvent(const int id,
          
          if(g_form_direction == TRADE_DIR_DETECTED)
          {
-            if(g_form_det_buy_pend < DET_PEND_BOTH || g_form_det_buy_pend > DET_PEND_STOP) g_form_det_buy_pend = DET_PEND_BOTH;
-            if(g_form_det_sell_pend < DET_PEND_BOTH || g_form_det_sell_pend > DET_PEND_STOP) g_form_det_sell_pend = DET_PEND_BOTH;
-            b_filter = DetectedPendFilterToken((ENUM_DETECTED_PEND_FILTER)g_form_det_buy_pend);
-            s_filter = DetectedPendFilterToken((ENUM_DETECTED_PEND_FILTER)g_form_det_sell_pend);
+            if(g_form_det_pend < DET_PEND_BOTH || g_form_det_pend > DET_PEND_STOP) g_form_det_pend = DET_PEND_BOTH;
+            b_filter = DetectedPendFilterToken((ENUM_DETECTED_PEND_FILTER)g_form_det_pend);
+            s_filter = b_filter;
          }
          else if(g_form_direction == TRADE_DIR_BOTH || g_form_direction == TRADE_DIR_DETECTED)
          {
@@ -6298,8 +6292,7 @@ void OnChartEvent(const int id,
             {
                g_form_direction = TRADE_DIR_DETECTED;
                g_form_sym = g_rules[i].symbol;
-               g_form_det_buy_pend  = (int)DetectedPendFilterFromToken(g_rules[i].bull_price_filter);
-               g_form_det_sell_pend = (int)DetectedPendFilterFromToken(g_rules[i].bear_price_filter);
+               g_form_det_pend = (int)DetectedPendFilterFromToken(g_rules[i].bull_price_filter);
             }
             CreateDashboardUI();
             return;
