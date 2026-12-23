@@ -4651,7 +4651,11 @@ void UpdateDashboardUI()
       CreateLabel(r_pfx + "DELAY", root_x + 556, cur_y + 8, delay_disp, CLR_CYAN_NEON, 9, true);
       
       string f_str = "";
-      if(g_rules[i].direction == TRADE_DIR_BUY)
+      if(g_rules[i].direction == TRADE_DIR_DETECTED || (g_rules[i].detected_mode && g_rules[i].detected_parent_idx < 0))
+      {
+         f_str = DetectedPendFilterBtnLabel(DetectedPendFilterFromToken(g_rules[i].bull_price_filter));
+      }
+      else if(g_rules[i].direction == TRADE_DIR_BUY)
       {
          f_str = "B:" + g_rules[i].bull_price_filter;
       }
@@ -4667,7 +4671,7 @@ void UpdateDashboardUI()
       
       string type_str = (g_rules[i].signal_mode == SIGNAL_MODE_COMBO) ? "COMBO (AND)" : "ANY (OR)";
       color  type_clr = (g_rules[i].signal_mode == SIGNAL_MODE_COMBO) ? CLR_GOLD_NEON : CLR_CYAN_NEON;
-      if(g_rules[i].detected_mode)
+      if(g_rules[i].detected_mode || g_rules[i].direction == TRADE_DIR_DETECTED)
       {
          type_str = "DET PARENT";
          type_clr = CLR_GOLD_NEON;
@@ -5308,7 +5312,8 @@ void LoadStateFromFile()
                         if(state_ver >= 12 && FileIsEnding(handle) == false)
                         {
                            g_form_det_pend = FileReadInteger(handle);
-                           if(!FileIsEnding(handle)) (void)FileReadInteger(handle);
+                           if(!FileIsEnding(handle))
+                              FileReadInteger(handle); // legacy 2nd field (v12 early builds)
                            if(g_form_det_pend < DET_PEND_BOTH || g_form_det_pend > DET_PEND_STOP) g_form_det_pend = DET_PEND_BOTH;
                         }
                      }
@@ -6067,7 +6072,7 @@ void OnChartEvent(const int id,
             b_filter = DetectedPendFilterToken((ENUM_DETECTED_PEND_FILTER)g_form_det_pend);
             s_filter = b_filter;
          }
-         else if(g_form_direction == TRADE_DIR_BOTH || g_form_direction == TRADE_DIR_DETECTED)
+         else if(g_form_direction == TRADE_DIR_BOTH)
          {
             b_filter = ObjectGetString(0, g_prefix + "INP_BULL_MAX", OBJPROP_TEXT);
             s_filter = ObjectGetString(0, g_prefix + "INP_BEAR_MIN", OBJPROP_TEXT);
