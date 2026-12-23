@@ -2314,13 +2314,13 @@ void DetectedTryAdoptManualPending(const int parent_idx, const ulong order_ticke
       child.detected_range_high_side = (user_sl > user_p);
    }
    child.detected_marker_price = DetectedMarkerPriceFromUser(ot, user_p, atr_full, digits);
-   DetectedApplyBounds(child);
 
    int insert_at = parent_idx + 1;
    while(insert_at < ArraySize(g_rules) && g_rules[insert_at].detected_parent_idx == parent_idx)
       insert_at++;
    DetectedInsertRuleAt(insert_at, child);
    int child_idx = insert_at;
+   DetectedApplyBounds(child_idx);
    g_rules[child_idx].detected_source_id = order_ticket;
    DetectedPlaceMarkerPending(child_idx);
    SyncTrackingConfigForRule(child_idx);
@@ -4783,10 +4783,10 @@ void SaveStateToFile()
          FileWriteInteger(handle, (int)g_rules[i].partial_mode);
          FileWriteDouble(handle, g_rules[i].partial_value);
 
-         FileWriteInteger(handle, g_rules[i].detected_mode ? 1 : 0);
-         FileWriteInteger(handle, g_rules[i].detected_parent_idx);
-         FileWriteInteger(handle, (long)g_rules[i].detected_source_id);
-         FileWriteInteger(handle, (long)g_rules[i].detected_marker_ticket);
+        FileWriteInteger(handle, g_rules[i].detected_mode ? 1 : 0);
+        FileWriteInteger(handle, g_rules[i].detected_parent_idx);
+         FileWriteInteger(handle, (int)g_rules[i].detected_source_id);
+         FileWriteInteger(handle, (int)g_rules[i].detected_marker_ticket);
          FileWriteDouble(handle, g_rules[i].detected_range_width);
          FileWriteInteger(handle, g_rules[i].detected_has_range ? 1 : 0);
          FileWriteInteger(handle, g_rules[i].detected_range_high_side ? 1 : 0);
@@ -5035,10 +5035,10 @@ void LoadStateFromFile()
                g_rules[i].partial_value    = FileReadDouble(handle);
                if(state_ver >= 12 && !FileIsEnding(handle))
                {
-                  g_rules[i].detected_mode = (FileReadInteger(handle) == 1);
-                  g_rules[i].detected_parent_idx = FileReadInteger(handle);
-                  g_rules[i].detected_source_id = (ulong)FileReadInteger(handle);
-                  g_rules[i].detected_marker_ticket = (ulong)FileReadInteger(handle);
+                 g_rules[i].detected_mode = (FileReadInteger(handle) == 1);
+                 g_rules[i].detected_parent_idx = (int)FileReadInteger(handle);
+                 g_rules[i].detected_source_id = (ulong)FileReadInteger(handle);
+                 g_rules[i].detected_marker_ticket = (ulong)FileReadInteger(handle);
                   g_rules[i].detected_range_width = FileReadDouble(handle);
                   g_rules[i].detected_has_range = (FileReadInteger(handle) == 1);
                   g_rules[i].detected_range_high_side = (FileReadInteger(handle) == 1);
