@@ -135,6 +135,8 @@ Setiap ±30 detik EA mencetak ringkasan di tab **Experts** (`Detected parent …
 
 Pending dari **HP** hanya bisa di-adopt jika **terlihat di tab Trade terminal PC** (akun login sama, sinkron server selesai). EA memindai pool order akun, bukan notifikasi HP.
 
+Log `pool=N` = pending limit/stop (`OrdersTotal`). Posisi market terbuka masuk `pos` (`PositionsTotal`), **tidak** memicu adopt. Detected hanya pending manual.
+
 Parent yang **ACTIVE** memindai semua pending manual yang memenuhi syarat:
 
 | Yang dipindai | Yang diabaikan |
