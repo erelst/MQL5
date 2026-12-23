@@ -150,6 +150,17 @@ struct AutoTraderRule
    datetime             last_bear_bar[2];
    datetime             bull_last_checked_bar[2];// TF Close check per signal TF
    datetime             bear_last_checked_bar[2];
+   // V12: Detected Mode (parent scanner / child from manual pending)
+   bool                 detected_mode;
+   int                  detected_parent_idx;     // -1 = not a child
+   ulong                detected_source_id;      // manual order ticket (dedup)
+   ulong                detected_marker_ticket;
+   double               detected_range_width;
+   bool                 detected_has_range;
+   bool                 detected_range_high_side;
+   ENUM_ORDER_TYPE      detected_marker_type;
+   double               detected_anchor_price;
+   double               detected_marker_price;
 };
 
 struct SPositionTracking
@@ -325,6 +336,8 @@ bool                 g_form_sig_stoch   = true;
 ENUM_SIGNAL_MODE     g_form_sig_mode    = SIGNAL_MODE_ANY;
 string               g_form_bmax        = "ALL";
 string               g_form_smin        = "ALL";
+bool                 g_form_detected_mode = false;
+bool                 g_form_sym_all     = false;
 
 int                  g_selected_rule_idx = 0;
 int                  g_editing_rule_idx  = -1; // -1 = Add mode, >=0 = Edit mode
@@ -367,6 +380,9 @@ string FormatEntryNotificationMsg(string ptype_str, string sym, ENUM_TIMEFRAMES 
 void RegisterPositionTracking(ulong ticket, string sym, ENUM_TIMEFRAMES tf, double atr100, double open_p, double tp_p, double trail_dist, double atr_mult, double be_rem_dist_pct, double ext_rem_dist_pct, ENUM_TRAIL_BE_MODE be_mode = TRAIL_BE_PROXIMITY, double be_profit_mult = 1.5, ulong cycle_id = 0, bool enable_trail = true, bool enable_partial = false, ENUM_PARTIAL_MODE partial_mode = PARTIAL_MONEY, double partial_value = 50.0);
 ulong ResolvePositionTicket(ulong order_ticket, ulong deal_ticket, string sym);
 void AdoptOpenEAPositions();
+void ProcessDetectedModeEngine();
+void DetectedRemoveParentAndChildren(const int parent_idx);
+void DetectedRemoveChildRule(const int child_idx);
 string FindExactOrMarketWatchSymbol(string input_sym);
 bool EvaluatePriceFilter(double price, string filter_str);
 double ParseDoubleClean(string text);
@@ -1927,6 +1943,8 @@ void SyncTrackingConfigForRule(int r)
    }
 }
 
+#include "DetectedMode.mqh"
+
 //+------------------------------------------------------------------+
 //| POSITION TIER IDENTIFIER HELPER (FOR MULTI-TP NOTIFICATIONS)    |
 //+------------------------------------------------------------------+
@@ -3014,6 +3032,9 @@ string FindExactOrMarketWatchSymbol(string input_sym)
    StringTrimLeft(input_sym);
    StringTrimRight(input_sym);
    if(input_sym == "") return "";
+   string probe = input_sym;
+   StringToUpper(probe);
+   if(probe == "ALL") return "ALL";
    
    // First check if symbol exists in Market Watch using SymbolSelect to add it if needed
    if(!SymbolSelect(input_sym, true))
@@ -3309,7 +3330,12 @@ void CreateDashboardUI()
    // Row A: Symbol & Direction Toggle Buttons (y = upper_y + 24)
    int row_a_y = upper_y + 24;
    CreateLabel("LBL_SYM", root_x + 22, row_a_y + 3, "SYMBOL:", CLR_TEXT_PURE, 8, true);
-   CreateEdit("INP_SYM", root_x + 85, row_a_y, 85, 20, g_form_sym, CLR_CANVAS_BG, CLR_CYAN_NEON);
+   string sym_inp = g_form_sym_all ? "ALL" : g_form_sym;
+   CreateEdit("INP_SYM", root_x + 85, row_a_y, 72, 20, sym_inp, CLR_CANVAS_BG, CLR_CYAN_NEON);
+   string sym_all_lbl = g_form_sym_all ? "ALL:ON" : "ALL:OFF";
+   color sym_all_bg = g_form_sym_all ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG;
+   color sym_all_cl = g_form_sym_all ? CLR_GOLD_NEON : CLR_TEXT_MED;
+   CreateButton("BTN_SYM_ALL", root_x + 162, row_a_y, 52, 20, sym_all_lbl, sym_all_bg, sym_all_cl, sym_all_cl);
    
    color btn_both_bg = (g_form_direction == TRADE_DIR_BOTH) ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG;
    color btn_both_cl = (g_form_direction == TRADE_DIR_BOTH) ? CLR_CYAN_NEON : CLR_TEXT_MED;
@@ -3318,9 +3344,9 @@ void CreateDashboardUI()
    color btn_sell_bg = (g_form_direction == TRADE_DIR_SELL) ? CLR_POWER_OFF_BG : CLR_PANEL_BG;
    color btn_sell_cl = (g_form_direction == TRADE_DIR_SELL) ? CLR_BEAR_NEON : CLR_TEXT_MED;
    
-   CreateButton("BTN_DIR_BOTH", root_x + 180, row_a_y, 110, 20, "BUY & SELL", btn_both_bg, btn_both_cl, btn_both_cl);
-   CreateButton("BTN_DIR_BUY",  root_x + 296, row_a_y, 110, 20, "BUY ONLY",  btn_buy_bg,  btn_buy_cl,  btn_buy_cl);
-   CreateButton("BTN_DIR_SELL", root_x + 412, row_a_y, 110, 20, "SELL ONLY", btn_sell_bg, btn_sell_cl, btn_sell_cl);
+   CreateButton("BTN_DIR_BOTH", root_x + 220, row_a_y, 98, 20, "BUY & SELL", btn_both_bg, btn_both_cl, btn_both_cl);
+   CreateButton("BTN_DIR_BUY",  root_x + 324, row_a_y, 98, 20, "BUY ONLY",  btn_buy_bg,  btn_buy_cl,  btn_buy_cl);
+   CreateButton("BTN_DIR_SELL", root_x + 428, row_a_y, 98, 20, "SELL ONLY", btn_sell_bg, btn_sell_cl, btn_sell_cl);
    
    // Row B: Sinyal & Mode Combo (y = upper_y + 48)
    int row_b_y = upper_y + 48;
@@ -3707,6 +3733,10 @@ void CreateDashboardUI()
       CreateEdit("INP_BEAR_MIN", root_x + 280, row_h_y, 220, 20, g_form_smin, CLR_CANVAS_BG, CLR_TEXT_PURE);
    }
    CreateLabel("LBL_GRACE_NOTE", root_x + 22, row_h_y + 24, "*Toleransi keluar area: 1.5x TF (nonaktif saat post-loss SL lock)", CLR_TEXT_MED, 7, false);
+   string det_lbl = g_form_detected_mode ? "DETECTED: ON" : "DETECTED: OFF";
+   color det_bg = g_form_detected_mode ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG;
+   color det_cl = g_form_detected_mode ? CLR_GOLD_NEON : CLR_TEXT_MED;
+   CreateButton("BTN_TOGGLE_DETECTED", root_x + 360, row_h_y, 130, 20, det_lbl, det_bg, det_cl, det_cl);
    
    // Row I: Form Action Buttons (y = upper_y + 290)
    int row_i_y = upper_y + 290;
@@ -4060,8 +4090,16 @@ void UpdateDashboardUI()
       color row_bg = is_selected ? CLR_ROW_SELECTED : ((r % 2 == 0) ? CLR_CARD_BG : CLR_PANEL_BG);
       CreateRect(r_pfx + "BG", root_x + 14, cur_y, win_w - 28, 34, row_bg, is_selected ? CLR_GOLD_NEON : CLR_BORDER_SOFT);
       
-      CreateLabel(r_pfx + "NO", root_x + 18, cur_y + 8, StringFormat("#%d", i + 1), CLR_TEXT_PURE, 9, true);
-      CreateLabel(r_pfx + "SYM", root_x + 52, cur_y + 8, g_rules[i].symbol, CLR_TEXT_PURE, 9, true);
+      bool is_child = (g_rules[i].detected_parent_idx >= 0);
+      if(is_child)
+         CreateLabel(r_pfx + "TREE", root_x + 18, cur_y + 8, "\x2514", CLR_GOLD_NEON, 10, true);
+      CreateLabel(r_pfx + "NO", root_x + (is_child ? 34 : 18), cur_y + 8, StringFormat("#%d", i + 1), CLR_TEXT_PURE, 9, true);
+      string sym_disp = g_rules[i].symbol;
+      if(is_child)
+         sym_disp = "  " + sym_disp;
+      else if(g_rules[i].detected_mode)
+         sym_disp = sym_disp + "*";
+      CreateLabel(r_pfx + "SYM", root_x + 52, cur_y + 8, sym_disp, CLR_TEXT_PURE, 9, true);
       
       string dir_str = "BUY & SELL";
       color  dir_clr = CLR_CYAN_NEON;
@@ -4129,6 +4167,16 @@ void UpdateDashboardUI()
       
       string type_str = (g_rules[i].signal_mode == SIGNAL_MODE_COMBO) ? "COMBO (AND)" : "ANY (OR)";
       color  type_clr = (g_rules[i].signal_mode == SIGNAL_MODE_COMBO) ? CLR_GOLD_NEON : CLR_CYAN_NEON;
+      if(g_rules[i].detected_mode)
+      {
+         type_str = "DET PARENT";
+         type_clr = CLR_GOLD_NEON;
+      }
+      else if(is_child)
+      {
+         type_str = StringFormat("DET #%d", g_rules[i].detected_parent_idx + 1);
+         type_clr = CLR_GOLD_NEON;
+      }
       CreateLabel(r_pfx + "TYPE", root_x + 756, cur_y + 8, type_str, type_clr, 9, true);
       
       string r_status_txt = g_rules[i].active ? "ACTIVE" : "PAUSED";
@@ -4136,7 +4184,8 @@ void UpdateDashboardUI()
       color  r_status_clr = g_rules[i].active ? CLR_BULL_NEON : CLR_BEAR_NEON;
       CreateButton("BTN_TOGGLE_RULE_" + IntegerToString(i), root_x + 868, cur_y + 5, 62, 24, r_status_txt, r_status_bg, r_status_clr, r_status_clr);
       
-      CreateButton("BTN_EDIT_RULE_" + IntegerToString(i), root_x + 946, cur_y + 5, 38, 24, "EDIT", is_selected ? CLR_TAB_ACTIVE_BG : CLR_CARD_BG, is_selected ? CLR_GOLD_NEON : CLR_CYAN_NEON, is_selected ? CLR_GOLD_NEON : CLR_BORDER_HARD);
+      if(!is_child)
+         CreateButton("BTN_EDIT_RULE_" + IntegerToString(i), root_x + 946, cur_y + 5, 38, 24, "EDIT", is_selected ? CLR_TAB_ACTIVE_BG : CLR_CARD_BG, is_selected ? CLR_GOLD_NEON : CLR_CYAN_NEON, is_selected ? CLR_GOLD_NEON : CLR_BORDER_HARD);
       CreateButton("BTN_DEL_RULE_"  + IntegerToString(i), root_x + 990, cur_y + 5, 24, 24, "X",  C'34,8,18', CLR_BEAR_NEON, CLR_BEAR_NEON);
    }
    
@@ -4168,7 +4217,7 @@ void SaveStateToFile()
    if(handle != INVALID_HANDLE)
    {
       FileWriteInteger(handle, g_master_power_enabled ? 1 : 0);
-      FileWriteInteger(handle, 11); // v11 = v10 plus Start Guard (Timer/WIB) & Partial Close
+      FileWriteInteger(handle, 12); // v12 = Detected Mode parent/child state
       
       int total_rules = ArraySize(g_rules);
       FileWriteInteger(handle, total_rules);
@@ -4249,6 +4298,17 @@ void SaveStateToFile()
          FileWriteInteger(handle, g_rules[i].enable_partial ? 1 : 0);
          FileWriteInteger(handle, (int)g_rules[i].partial_mode);
          FileWriteDouble(handle, g_rules[i].partial_value);
+
+         FileWriteInteger(handle, g_rules[i].detected_mode ? 1 : 0);
+         FileWriteInteger(handle, g_rules[i].detected_parent_idx);
+         FileWriteInteger(handle, (long)g_rules[i].detected_source_id);
+         FileWriteInteger(handle, (long)g_rules[i].detected_marker_ticket);
+         FileWriteDouble(handle, g_rules[i].detected_range_width);
+         FileWriteInteger(handle, g_rules[i].detected_has_range ? 1 : 0);
+         FileWriteInteger(handle, g_rules[i].detected_range_high_side ? 1 : 0);
+         FileWriteInteger(handle, (int)g_rules[i].detected_marker_type);
+         FileWriteDouble(handle, g_rules[i].detected_anchor_price);
+         FileWriteDouble(handle, g_rules[i].detected_marker_price);
       }
 
       // 3. Persistent Add/Edit form state (so re-attach keeps last typed values)
@@ -4327,6 +4387,9 @@ void SaveStateToFile()
       FileWriteInteger(handle, (int)g_form_partial_mode);
       FileWriteDouble(handle, g_form_partial_val);
 
+      FileWriteInteger(handle, g_form_detected_mode ? 1 : 0);
+      FileWriteInteger(handle, g_form_sym_all ? 1 : 0);
+
       FileClose(handle);
    }
 }
@@ -4400,6 +4463,7 @@ void LoadStateFromFile()
          g_rules[0].bull_last_checked_bar[k] = 0;
          g_rules[0].bear_last_checked_bar[k] = 0;
       }
+      InitDetectedFields(g_rules[0]);
       return;
    }
    
@@ -4485,6 +4549,21 @@ void LoadStateFromFile()
                g_rules[i].enable_partial   = (FileReadInteger(handle) == 1);
                g_rules[i].partial_mode     = (ENUM_PARTIAL_MODE)FileReadInteger(handle);
                g_rules[i].partial_value    = FileReadDouble(handle);
+               if(state_ver >= 12 && !FileIsEnding(handle))
+               {
+                  g_rules[i].detected_mode = (FileReadInteger(handle) == 1);
+                  g_rules[i].detected_parent_idx = FileReadInteger(handle);
+                  g_rules[i].detected_source_id = (ulong)FileReadInteger(handle);
+                  g_rules[i].detected_marker_ticket = (ulong)FileReadInteger(handle);
+                  g_rules[i].detected_range_width = FileReadDouble(handle);
+                  g_rules[i].detected_has_range = (FileReadInteger(handle) == 1);
+                  g_rules[i].detected_range_high_side = (FileReadInteger(handle) == 1);
+                  g_rules[i].detected_marker_type = (ENUM_ORDER_TYPE)FileReadInteger(handle);
+                  g_rules[i].detected_anchor_price = FileReadDouble(handle);
+                  g_rules[i].detected_marker_price = FileReadDouble(handle);
+               }
+               else
+                  InitDetectedFields(g_rules[i]);
             }
             else
             {
@@ -4495,6 +4574,7 @@ void LoadStateFromFile()
                g_rules[i].enable_partial   = InpEnablePartial;
                g_rules[i].partial_mode     = InpPartialMode;
                g_rules[i].partial_value    = InpPartialValue;
+               InitDetectedFields(g_rules[i]);
             }
          }
          else if(state_ver >= 9)
@@ -4722,9 +4802,14 @@ void LoadStateFromFile()
                         g_form_sg_hour      = FileReadInteger(handle);
                         g_form_sg_min       = FileReadInteger(handle);
                         g_form_sg_sec       = FileReadInteger(handle);
-                        g_form_partial_on   = (FileReadInteger(handle) == 1);
-                        g_form_partial_mode = (ENUM_PARTIAL_MODE)FileReadInteger(handle);
-                        g_form_partial_val  = FileReadDouble(handle);
+                       g_form_partial_on   = (FileReadInteger(handle) == 1);
+                       g_form_partial_mode = (ENUM_PARTIAL_MODE)FileReadInteger(handle);
+                       g_form_partial_val  = FileReadDouble(handle);
+                        if(state_ver >= 12 && FileIsEnding(handle) == false)
+                        {
+                           g_form_detected_mode = (FileReadInteger(handle) == 1);
+                           g_form_sym_all       = (FileReadInteger(handle) == 1);
+                        }
                      }
                      else
                      {
@@ -4829,6 +4914,8 @@ int OnInit()
    CreateDashboardUI();
    
    AdoptOpenEAPositions();
+   EventSetTimer(2);
+   ProcessDetectedModeEngine();
    
    PrintFormat("MultiRuleAutoTrader Initialized | Multi-Rules Active: %d rules loaded", ArraySize(g_rules));
    return(INIT_SUCCEEDED);
@@ -4839,6 +4926,7 @@ int OnInit()
 //+------------------------------------------------------------------+
 void OnDeinit(const int reason)
 {
+   EventKillTimer();
    CaptureFormInputs();
    SaveStateToFile();
    ReleaseStochCache();
@@ -5052,6 +5140,22 @@ void OnChartEvent(const int id,
          else if(sparam == g_prefix + "BTN_DIR_BUY") g_form_direction = TRADE_DIR_BUY;
          else if(sparam == g_prefix + "BTN_DIR_SELL") g_form_direction = TRADE_DIR_SELL;
          
+        CreateDashboardUI();
+        return;
+     }
+      else if(sparam == g_prefix + "BTN_SYM_ALL")
+      {
+         CaptureFormInputs();
+         g_form_sym_all = !g_form_sym_all;
+         if(g_form_sym_all) g_form_sym = "ALL";
+         else if(g_form_sym == "ALL") g_form_sym = _Symbol;
+         CreateDashboardUI();
+         return;
+      }
+      else if(sparam == g_prefix + "BTN_TOGGLE_DETECTED")
+      {
+         CaptureFormInputs();
+         g_form_detected_mode = !g_form_detected_mode;
          CreateDashboardUI();
          return;
       }
@@ -5318,9 +5422,11 @@ void OnChartEvent(const int id,
       }
       else if(sparam == g_prefix + "BTN_SUBMIT_RULE")
       {
-         string raw_sym = ObjectGetString(0, g_prefix + "INP_SYM", OBJPROP_TEXT);
-         string valid_sym = FindExactOrMarketWatchSymbol(raw_sym);
-         if(valid_sym == "")
+        string raw_sym = ObjectGetString(0, g_prefix + "INP_SYM", OBJPROP_TEXT);
+         if(g_form_sym_all) g_form_sym = "ALL";
+         else if(raw_sym != "") g_form_sym = raw_sym;
+         string valid_sym = g_form_sym_all ? "ALL" : FindExactOrMarketWatchSymbol(g_form_sym);
+         if(!g_form_sym_all && valid_sym == "")
          {
             Alert("Simbol '" + raw_sym + "' tidak ditemukan di Market Watch!");
             return;
@@ -5569,10 +5675,22 @@ void OnChartEvent(const int id,
             g_rules[target_idx].last_bull_bar[k] = 0;
             g_rules[target_idx].last_bear_bar[k] = 0;
             g_rules[target_idx].bull_last_checked_bar[k] = 0;
-            g_rules[target_idx].bear_last_checked_bar[k] = 0;
+           g_rules[target_idx].bear_last_checked_bar[k] = 0;
+        }
+
+         g_rules[target_idx].detected_mode = g_form_detected_mode;
+         if(g_form_detected_mode)
+         {
+            g_rules[target_idx].detected_parent_idx = -1;
+            g_rules[target_idx].symbol = valid_sym;
+            g_rules[target_idx].direction = TRADE_DIR_BOTH;
+            g_rules[target_idx].bull_price_filter = "ALL";
+            g_rules[target_idx].bear_price_filter = "ALL";
          }
-         
-         g_selected_rule_idx = target_idx;
+         else if(g_rules[target_idx].detected_parent_idx < 0)
+            InitDetectedFields(g_rules[target_idx]);
+        
+        g_selected_rule_idx = target_idx;
          g_editing_rule_idx  = -1;
          SyncTrackingConfigForRule(target_idx);
          SaveStateToFile();
@@ -5598,8 +5716,9 @@ void OnChartEvent(const int id,
             UpdateDashboardUI();
             return;
          }
-         else if(sparam == g_prefix + "BTN_EDIT_RULE_" + IntegerToString(i))
-         {
+        else if(sparam == g_prefix + "BTN_EDIT_RULE_" + IntegerToString(i))
+        {
+            if(IsDetectedChildRule(i)) return;
             g_editing_rule_idx  = i;
             g_selected_rule_idx = i;
             g_form_sym          = g_rules[i].symbol;
@@ -5641,12 +5760,31 @@ void OnChartEvent(const int id,
             g_form_sl_target_sell= g_rules[i].sl_target_sell;
             g_form_tp_mode      = g_rules[i].tp_mode;
             g_form_tp_target_buy= g_rules[i].tp_target_buy;
-            g_form_tp_target_sell= g_rules[i].tp_target_sell;
+           g_form_tp_target_sell= g_rules[i].tp_target_sell;
+            g_form_detected_mode = g_rules[i].detected_mode;
+            string ps_u = g_rules[i].symbol;
+            StringToUpper(ps_u);
+            g_form_sym_all = (ps_u == "ALL");
             CreateDashboardUI();
             return;
-         }
-         else if(sparam == g_prefix + "BTN_DEL_RULE_" + IntegerToString(i))
-         {
+        }
+        else if(sparam == g_prefix + "BTN_DEL_RULE_" + IntegerToString(i))
+        {
+            if(g_rules[i].detected_mode)
+               DetectedRemoveParentAndChildren(i);
+           else if(IsDetectedChildRule(i))
+           {
+              DetectedRemoveChildRule(i);
+              SaveStateToFile();
+              CreateDashboardUI();
+              return;
+           }
+            for(int j = 0; j < total_rules; j++)
+            {
+               if(j == i) continue;
+               if(g_rules[j].detected_parent_idx > i)
+                  g_rules[j].detected_parent_idx--;
+            }
             for(int d = i; d < total_rules - 1; d++)
                g_rules[d] = g_rules[d + 1];
             ArrayResize(g_rules, total_rules - 1);
@@ -5699,6 +5837,12 @@ void OnChartEvent(const int id,
    }
 }
 
+void OnTimer()
+{
+   if(!g_master_power_enabled) return;
+   ProcessDetectedModeEngine();
+}
+
 //+------------------------------------------------------------------+
 //| Expert tick function (Multi-Rule Realtime Tick Scanning)         |
 //+------------------------------------------------------------------+
@@ -5706,6 +5850,7 @@ void OnTick()
 {
    if(!g_master_power_enabled) return;
    
+   ProcessDetectedModeEngine();
    AdoptOpenEAPositions();
    ProcessPartialClose();
    ProcessAutoTrailSLTP();
@@ -5716,6 +5861,12 @@ void OnTick()
    for(int r = 0; r < total_rules; r++)
    {
       if(!g_rules[r].active) continue;
+      if(IsDetectedParentRule(r)) continue;
+      if(IsDetectedChildRule(r))
+      {
+         int pidx = g_rules[r].detected_parent_idx;
+         if(pidx < 0 || pidx >= total_rules || !g_rules[pidx].active) continue;
+      }
       
       // Evaluate completed sequential cycle (Multi-TP net profit) before any entry checks
       EvaluateClosedSeqCycle(r);
