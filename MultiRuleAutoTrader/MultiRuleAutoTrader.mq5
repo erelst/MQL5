@@ -422,6 +422,7 @@ void ProcessDetectedModeEngine();
 void DetectedRemoveParentAndChildren(const int parent_idx);
 void DetectedRemoveChildRule(const int child_idx);
 void DetectedRunDeferredPurge();
+void DetectedRefreshMarkerPending(const int child_idx);
 string FindExactOrMarketWatchSymbol(string input_sym);
 bool EvaluatePriceFilter(double price, string filter_str);
 double ParseDoubleClean(string text);
@@ -2052,14 +2053,43 @@ void DetectedOnChildSignalEntry(const int child_idx)
    if(!IsDetectedChildRule(child_idx)) return;
    if(g_rules[child_idx].orders_opened_count < 1) return;
    ulong sid = g_rules[child_idx].detected_source_id;
-   PrintFormat("Detected: sinyal menang child #%d — hapus semua penanda+child group %I64u", child_idx + 1, sid);
+   int sib_cnt = 0;
    if(sid > 0)
-      g_detected_deferred_purge_sid = sid;
-   for(int c = 0; c < ArraySize(g_rules); c++)
    {
-      if(!IsDetectedChildRule(c)) continue;
-      if(g_rules[c].detected_source_id != sid) continue;
-      DetectedDeleteMarker(c);
+      for(int s = 0; s < ArraySize(g_rules); s++)
+         if(IsDetectedChildRule(s) && g_rules[s].detected_source_id == sid)
+            sib_cnt++;
+   }
+   bool race_group = (sib_cnt > 1);
+   int mo = g_rules[child_idx].max_orders;
+   bool quota_done = (mo <= 0) || (g_rules[child_idx].orders_opened_count >= mo);
+
+   if(race_group)
+   {
+      PrintFormat("Detected: sinyal menang child #%d — purge grup race %I64u", child_idx + 1, sid);
+      if(sid > 0)
+         g_detected_deferred_purge_sid = sid;
+      for(int c = 0; c < ArraySize(g_rules); c++)
+      {
+         if(!IsDetectedChildRule(c)) continue;
+         if(g_rules[c].detected_source_id != sid) continue;
+         DetectedDeleteMarker(c);
+      }
+   }
+   else if(quota_done)
+   {
+      PrintFormat("Detected: child #%d kuota %dx habis — bersihkan child", child_idx + 1, mo);
+      DetectedDeleteMarker(child_idx);
+      if(sid > 0)
+         g_detected_deferred_purge_sid = sid;
+      else
+         DetectedRemoveChildRule(child_idx);
+   }
+   else
+   {
+      PrintFormat("Detected: child #%d entri %d/%d — penanda dihapus, child menunggu sinyal lagi",
+                  child_idx + 1, g_rules[child_idx].orders_opened_count, mo);
+      DetectedDeleteMarker(child_idx);
    }
    SaveStateToFile();
    UpdateDashboardUI();
@@ -2195,6 +2225,55 @@ int DetectedFindChildByParentSource(const int parent_idx, const ulong source_id)
    return -1;
 }
 
+bool DetectedAnchorPricesMatch(const string sym, const double a, const double b, const int digits)
+{
+   if(a <= 0.0 || b <= 0.0) return false;
+   double na = NormalizeDouble(a, digits);
+   double nb = NormalizeDouble(b, digits);
+   double pt = SymbolInfoDouble(sym, SYMBOL_POINT);
+   if(pt <= 0) pt = _Point;
+   if(pt <= 0) return (na == nb);
+   return (MathAbs(na - nb) <= pt * 0.5);
+}
+
+int DetectedFindChildByParentLevel(const int parent_idx, const string sym, const ENUM_ORDER_TYPE ot,
+                                   const double anchor_price, const int digits)
+{
+   if(parent_idx < 0) return -1;
+   for(int i = 0; i < ArraySize(g_rules); i++)
+   {
+      if(!IsDetectedChildRule(i)) continue;
+      if(g_rules[i].detected_parent_idx != parent_idx) continue;
+      if(g_rules[i].detected_marker_type != ot) continue;
+      if(StringCompare(g_rules[i].symbol, sym, false) != 0) continue;
+      if(!DetectedAnchorPricesMatch(sym, g_rules[i].detected_anchor_price, anchor_price, digits)) continue;
+      return i;
+   }
+   return -1;
+}
+
+void DetectedRefreshMarkerPending(const int child_idx)
+{
+   if(!IsDetectedChildRule(child_idx)) return;
+   ulong mk = g_rules[child_idx].detected_marker_ticket;
+   if(mk > 0 && DetectedOrderAlive(mk))
+   {
+      if(DetectedOrderInfoSelectByTicket(mk))
+      {
+         string cmt = DetectedMarkerComment(child_idx);
+         if(m_order.Comment() != cmt)
+         {
+            m_trade.SetExpertMagicNumber(InpMagicNumber);
+            m_trade.OrderModify(mk, m_order.PriceOpen(), m_order.StopLoss(), m_order.TakeProfit(),
+                               ORDER_TIME_GTC, 0, cmt);
+         }
+         return;
+      }
+   }
+   if(g_rules[child_idx].detected_marker_price > 0.0)
+      DetectedPlaceMarkerPending(child_idx);
+}
+
 ENUM_TRADE_DIRECTION DetectedDirectionFromOrderType(const ENUM_ORDER_TYPE t)
 {
    if(t == ORDER_TYPE_BUY_LIMIT || t == ORDER_TYPE_BUY_STOP) return TRADE_DIR_BUY;
@@ -2237,12 +2316,18 @@ string DetectedMarkerComment(const int child_idx)
    string bound = DetectedChildBoundLabel(child_idx);
    string tft = DetectedRuleTfTag(child_idx);
    if(bound == "") bound = "ALL";
-   string cmt = StringFormat("%s %s %s", MR_DET_COMMENT_TAG, bound, tft);
+   int mo = g_rules[child_idx].max_orders;
+   string mo_tag = (mo > 0) ? StringFormat("%dx", mo) : "UNL";
+   string cmt = StringFormat("%s %s %s %s", MR_DET_COMMENT_TAG, bound, tft, mo_tag);
    if(StringLen(cmt) > 31)
    {
-      cmt = StringFormat("%s %s", bound, tft);
+      cmt = StringFormat("%s %s %s", bound, tft, mo_tag);
       if(StringLen(cmt) > 31)
-         cmt = StringSubstr(cmt, 0, 31);
+      {
+         cmt = StringFormat("%s %s", bound, mo_tag);
+         if(StringLen(cmt) > 31)
+            cmt = StringSubstr(cmt, 0, 31);
+      }
    }
    if(StringLen(cmt) < 3)
       cmt = MR_DET_COMMENT_TAG;
@@ -2594,12 +2679,64 @@ void DetectedTryAdoptManualPending(const int parent_idx, const ulong order_ticke
       return;
    }
 
+   int digits_g = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
+   bool bump_only = true;
+   for(int pb = 0; pb < ArraySize(g_rules); pb++)
+   {
+      if(!IsDetectedParentRule(pb) || !g_rules[pb].active) continue;
+      if(!DetectedParentSymbolMatch(pb, sym)) continue;
+      if(!DetectedParentPendingOk(pb, ot)) continue;
+      if(DetectedFindChildByParentLevel(pb, sym, ot, user_p, digits_g) < 0)
+      {
+         bump_only = false;
+         break;
+      }
+   }
+
+   if(bump_only)
+   {
+      bool bumped = false;
+      for(int p = 0; p < ArraySize(g_rules); p++)
+      {
+         if(!IsDetectedParentRule(p) || !g_rules[p].active) continue;
+         if(!DetectedParentSymbolMatch(p, sym)) continue;
+         if(!DetectedParentPendingOk(p, ot)) continue;
+         int cidx = DetectedFindChildByParentLevel(p, sym, ot, user_p, digits_g);
+         if(cidx < 0) continue;
+         if(g_rules[cidx].max_orders <= 0) g_rules[cidx].max_orders = 1;
+         g_rules[cidx].max_orders++;
+         g_rules[cidx].active = true;
+         DetectedRefreshMarkerPending(cidx);
+         bumped = true;
+         PrintFormat("Detected: parent #%d child #%d %s kuota max order -> %dx (level sama)",
+                     p + 1, cidx + 1, sym, g_rules[cidx].max_orders);
+      }
+      if(bumped)
+      {
+         SaveStateToFile();
+         UpdateDashboardUI();
+      }
+      return;
+   }
+
    bool any = false;
    for(int p = 0; p < ArraySize(g_rules); p++)
    {
       if(!IsDetectedParentRule(p) || !g_rules[p].active) continue;
       if(!DetectedParentSymbolMatch(p, sym)) continue;
       if(!DetectedParentPendingOk(p, ot)) continue;
+
+      int exist_c = DetectedFindChildByParentLevel(p, sym, ot, user_p, digits);
+      if(exist_c >= 0)
+      {
+         if(g_rules[exist_c].max_orders <= 0) g_rules[exist_c].max_orders = 1;
+         g_rules[exist_c].max_orders++;
+         g_rules[exist_c].active = true;
+         DetectedRefreshMarkerPending(exist_c);
+         any = true;
+         PrintFormat("Detected: parent #%d child #%d kuota max order -> %dx", p + 1, exist_c + 1, g_rules[exist_c].max_orders);
+         continue;
+      }
 
       ENUM_TIMEFRAMES tf = g_rules[p].timeframe;
       double atr_full = DetectedFullAtr(sym, tf);

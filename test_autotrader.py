@@ -1839,6 +1839,8 @@ def check_detected_mode_manual_pending():
     assert "state_ver >= 12" in src and "detected_race_winner" in src
     assert "DetectedPurgeChildrenBySourceId" in src and "DetectedRuleTfTag" in src
     assert "DetectedRunDeferredPurge" in src and "g_detected_deferred_purge_sid" in src
+    assert "DetectedFindChildByParentLevel" in src and "kuota max order" in src
+    assert "StringFormat(\"%dx\", mo)" in src or 'StringFormat("%dx", mo)' in src
     assert "bool                 detected_mode" in src
     assert "BTN_DIR_DETECTED" in src and "BTN_DET_PEND" in src
     assert "BTN_DET_BUY_PEND" not in src
