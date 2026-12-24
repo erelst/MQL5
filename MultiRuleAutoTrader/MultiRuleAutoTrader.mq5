@@ -304,6 +304,7 @@ CSymbolInfo          m_symbol_info;
 
 string               g_prefix = "EAT_";
 bool                 g_master_power_enabled = true;
+ulong                g_detected_deferred_purge_sid = 0;
 
 // Active Form & Preview States (Persistent across rule additions)
 string               g_form_sym         = _Symbol;
@@ -420,6 +421,7 @@ void MigrateDetectedDirectionRules()
 void ProcessDetectedModeEngine();
 void DetectedRemoveParentAndChildren(const int parent_idx);
 void DetectedRemoveChildRule(const int child_idx);
+void DetectedRunDeferredPurge();
 string FindExactOrMarketWatchSymbol(string input_sym);
 bool EvaluatePriceFilter(double price, string filter_str);
 double ParseDoubleClean(string text);
@@ -2051,7 +2053,14 @@ void DetectedOnChildSignalEntry(const int child_idx)
    if(g_rules[child_idx].orders_opened_count < 1) return;
    ulong sid = g_rules[child_idx].detected_source_id;
    PrintFormat("Detected: sinyal menang child #%d — hapus semua penanda+child group %I64u", child_idx + 1, sid);
-   DetectedPurgeChildrenBySourceId(sid);
+   if(sid > 0)
+      g_detected_deferred_purge_sid = sid;
+   for(int c = 0; c < ArraySize(g_rules); c++)
+   {
+      if(!IsDetectedChildRule(c)) continue;
+      if(g_rules[c].detected_source_id != sid) continue;
+      DetectedDeleteMarker(c);
+   }
    SaveStateToFile();
    UpdateDashboardUI();
 }
@@ -2521,6 +2530,16 @@ void DetectedPurgeChildrenBySourceId(const ulong source_id)
       DetectedDeleteMarker(c);
       DetectedRemoveChildRule(c);
    }
+}
+
+void DetectedRunDeferredPurge()
+{
+   if(g_detected_deferred_purge_sid == 0) return;
+   ulong sid = g_detected_deferred_purge_sid;
+   g_detected_deferred_purge_sid = 0;
+   DetectedPurgeChildrenBySourceId(sid);
+   SaveStateToFile();
+   UpdateDashboardUI();
 }
 
 void DetectedPurgeIdleChildrenOnSymbol(const string sym, const int keep_child_idx = -1)
@@ -6718,6 +6737,7 @@ void OnChartEvent(const int id,
 void OnTimer()
 {
    ProcessDetectedModeEngine();
+   DetectedRunDeferredPurge();
 }
 
 void OnTradeTransaction(const MqlTradeTransaction& trans,
@@ -6741,17 +6761,17 @@ void OnTick()
    ProcessPartialClose();
    ProcessAutoTrailSLTP();
    
-   int total_rules = ArraySize(g_rules);
-   if(total_rules == 0) return;
+   if(ArraySize(g_rules) == 0) return;
    
-   for(int r = 0; r < total_rules; r++)
+   for(int r = 0; r < ArraySize(g_rules); r++)
    {
+      if(r >= ArraySize(g_rules)) break;
       if(!g_rules[r].active) continue;
       if(IsDetectedParentRule(r)) continue;
       if(IsDetectedChildRule(r))
       {
          int pidx = g_rules[r].detected_parent_idx;
-         if(pidx < 0 || pidx >= total_rules || !g_rules[pidx].active) continue;
+         if(pidx < 0 || pidx >= ArraySize(g_rules) || !g_rules[pidx].active) continue;
       }
       
       // Evaluate completed sequential cycle (Multi-TP net profit) before any entry checks
@@ -7598,5 +7618,6 @@ void OnTick()
          }
       }
    }
+   DetectedRunDeferredPurge();
 }
 //+------------------------------------------------------------------+

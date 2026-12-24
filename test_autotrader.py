@@ -1838,6 +1838,7 @@ def check_detected_mode_manual_pending():
     assert "FileWriteInteger(handle, 13);" in src
     assert "state_ver >= 12" in src and "detected_race_winner" in src
     assert "DetectedPurgeChildrenBySourceId" in src and "DetectedRuleTfTag" in src
+    assert "DetectedRunDeferredPurge" in src and "g_detected_deferred_purge_sid" in src
     assert "bool                 detected_mode" in src
     assert "BTN_DIR_DETECTED" in src and "BTN_DET_PEND" in src
     assert "BTN_DET_BUY_PEND" not in src
