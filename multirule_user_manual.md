@@ -129,6 +129,8 @@ Seluruh kejadian penting — mulai dari pembukaan order lengkap dengan komentar 
 
 Volume atau risiko pada pending manual **tidak dipakai**. Begitu child masuk sistem (sinyal EA membuka posisi, atau penanda terisi), lot, SL, TP, trail, dan partial mengikuti **parent**.
 
+Setiap **child** hanya **satu siklus entri** (`1x` / Max Order child = 1). **Max Order UNL pada parent tidak diturunkan** ke child. Untuk siklus lagi, pasang **pending manual baru** (biasanya di **harga yang sama**): parent membuat child baru.
+
 ### 8.2 Dari pending manual ke child rule
 
 Setiap ±30 detik EA mencetak ringkasan di tab **Experts** (`Detected parent … pool=N` dan baris per pending dengan alasan `ADOPT`, `ea_magic`, `sym`, `bounds`, dll.). Jika `pool=0`, pending Anda belum masuk daftar terminal. Jika ada pending tapi bukan `ADOPT`, ikuti label alasannya.
@@ -171,7 +173,7 @@ Setelah adopt, EA membuka **pending penanda** sejenis dengan order Anda, **menja
 - Sell limit / buy stop → penanda **di atas** level pending awal.
 - Buy limit / sell stop → penanda **di bawah** level pending awal.
 
-Penanda memakai magic EA (`882201`), lot minimal simbol, SL **50% ATR**, dan komentar yang menaut ke nomor rule child. Jika penanda terisi sebelum handoff, posisi itu tetap dikelola EA (trail, partial, dan seterusnya).
+Penanda memakai magic EA (`882201`), lot minimal simbol, SL **50% ATR**, **TP pada harga pending manual awal** (hanya sebagai penanda visual, bukan target trading child), dan komentar berisi **Price Bound** (mis. `DET >4040` atau rentang `4040-4078`) serta nomor rule child. Jika penanda terisi sebelum handoff, posisi itu tetap dikelola EA (trail, partial, dan seterusnya).
 
 ### 8.5 Handoff 0,5 × ATR (belum ada sinyal)
 
@@ -182,7 +184,7 @@ Selama child **belum** membuka posisi dari sinyal dan jarak pasar ke penanda mem
 
 ### 8.6 Saat sinyal EA membuka posisi
 
-Posisi dari sinyal memakai aturan parent. **Pending penanda dihapus** begitu EA membuka posisi dari sinyal (child tetap aktif sampai posisi habis).
+Posisi dari sinyal memakai aturan parent. **Pending penanda dihapus** begitu EA membuka posisi dari sinyal (child sudah memakai kuota **1x**; tetap aktif sampai posisi habis). Pasang pending lagi untuk kuota berikutnya.
 
 ### 8.7 Menghapus dan menonaktifkan
 

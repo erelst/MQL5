@@ -2178,6 +2178,45 @@ string DetectedFmtPrice(const double p, const int digits)
    return DoubleToString(p, digits);
 }
 
+string DetectedChildBoundLabel(const int r)
+{
+   if(r < 0 || r >= ArraySize(g_rules)) return "";
+   string b = g_rules[r].bull_price_filter;
+   string s = g_rules[r].bear_price_filter;
+   if(b != "" && b != "ALL" && b != "BEBAS") return b;
+   if(s != "" && s != "ALL" && s != "BEBAS") return s;
+   return "";
+}
+
+string DetectedMarkerComment(const int child_idx)
+{
+   string bound = DetectedChildBoundLabel(child_idx);
+   string cmt = StringFormat("R%d %s", child_idx + 1, MR_DET_COMMENT_TAG);
+   if(bound != "")
+      cmt = StringFormat("R%d %s %s", child_idx + 1, MR_DET_COMMENT_TAG, bound);
+   if(StringLen(cmt) > 31)
+   {
+      if(bound != "" && StringLen(bound) + 8 <= 31)
+         cmt = StringFormat("R%d %s", child_idx + 1, bound);
+      else if(StringLen(cmt) > 31)
+         cmt = StringSubstr(cmt, 0, 31);
+   }
+   if(StringLen(cmt) < 3)
+      cmt = StringFormat("R%dDET", child_idx + 1);
+   return cmt;
+}
+
+double DetectedMarkerTakeProfit(const int child_idx, const double entry_price, const int digits)
+{
+   double tp = NormalizeDouble(g_rules[child_idx].detected_anchor_price, digits);
+   if(tp <= 0.0 || entry_price <= 0.0) return 0.0;
+   ENUM_ORDER_TYPE ot = g_rules[child_idx].detected_marker_type;
+   bool is_buy = (ot == ORDER_TYPE_BUY_LIMIT || ot == ORDER_TYPE_BUY_STOP);
+   if(is_buy && tp <= entry_price) return 0.0;
+   if(!is_buy && tp >= entry_price) return 0.0;
+   return tp;
+}
+
 void DetectedApplyBounds(const int r)
 {
    if(!IsDetectedChildRule(r)) return;
@@ -2356,6 +2395,7 @@ void DetectedCopyTemplateFromParent(const int parent_idx, AutoTraderRule &child)
    child.detected_anchor_price = 0.0;
    child.detected_marker_price = 0.0;
    child.orders_opened_count = 0;
+   child.max_orders = 1; // ponytail: child = satu siklus; parent UNL tidak menurun
    child.active = true;
    child.bull_bound_entered_time = 0;
    child.bear_bound_entered_time = 0;
@@ -2386,19 +2426,19 @@ bool DetectedPlaceMarkerPending(const int child_idx)
    ENUM_POSITION_TYPE ptype = (ot == ORDER_TYPE_BUY_LIMIT || ot == ORDER_TYPE_BUY_STOP) ? POSITION_TYPE_BUY : POSITION_TYPE_SELL;
    double sl = ComputeStopLossPrice(sym, tf, ptype, price, price, spread, digits,
                                     SL_MODE_ATR_PCT, 50.0, "", "", child_idx);
+   double tp = DetectedMarkerTakeProfit(child_idx, price, digits);
    double lot = SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN);
-   string cmt = StringFormat("R%d %s", child_idx + 1, MR_DET_COMMENT_TAG);
-   if(StringLen(cmt) > 31) cmt = StringFormat("R%dDET", child_idx + 1);
+   string cmt = DetectedMarkerComment(child_idx);
    m_trade.SetExpertMagicNumber(InpMagicNumber);
    bool ok = false;
    if(ot == ORDER_TYPE_BUY_LIMIT)
-      ok = m_trade.BuyLimit(lot, price, sym, sl, 0.0, ORDER_TIME_GTC, 0, cmt);
+      ok = m_trade.BuyLimit(lot, price, sym, sl, tp, ORDER_TIME_GTC, 0, cmt);
    else if(ot == ORDER_TYPE_SELL_LIMIT)
-      ok = m_trade.SellLimit(lot, price, sym, sl, 0.0, ORDER_TIME_GTC, 0, cmt);
+      ok = m_trade.SellLimit(lot, price, sym, sl, tp, ORDER_TIME_GTC, 0, cmt);
    else if(ot == ORDER_TYPE_BUY_STOP)
-      ok = m_trade.BuyStop(lot, price, sym, sl, 0.0, ORDER_TIME_GTC, 0, cmt);
+      ok = m_trade.BuyStop(lot, price, sym, sl, tp, ORDER_TIME_GTC, 0, cmt);
    else if(ot == ORDER_TYPE_SELL_STOP)
-      ok = m_trade.SellStop(lot, price, sym, sl, 0.0, ORDER_TIME_GTC, 0, cmt);
+      ok = m_trade.SellStop(lot, price, sym, sl, tp, ORDER_TIME_GTC, 0, cmt);
    if(!ok)
       return false;
    g_rules[child_idx].detected_marker_ticket = m_trade.ResultOrder();
