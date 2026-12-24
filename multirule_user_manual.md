@@ -193,6 +193,7 @@ Posisi dari sinyal memakai aturan parent. **Pending penanda dihapus** begitu EA 
 | Hapus **parent** (`X`) | Semua child + penanda terkait dihapus |
 | Hapus **child** | Penanda child dihapus, child hilang dari daftar |
 | Hapus penanda manual | Child dibersihkan jika tidak ada posisi terbuka |
+| Beberapa **parent** + satu pending di simbol | Yang **adopt lebih dulu** menang; child parent lain (tanpa posisi) dihapus. Penanda hilang → semua child **tanpa posisi** di simbol itu dibersihkan |
 | **PAUSED** parent | Tidak adopt pending baru |
 | Posisi child habis (SL/TP/hapus) tanpa penanda | Child dihapus dari daftar |
 

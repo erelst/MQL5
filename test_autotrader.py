@@ -1855,6 +1855,7 @@ def check_detected_mode_manual_pending():
     assert "DetectedHandoffToMarker" in src and "0.5 * atr_full" in src
     assert "child.max_orders = 1" in src
     assert "DetectedMarkerTakeProfit" in src and "DetectedMarkerComment" in src
+    assert "DetectedPurgeIdleChildrenOnSymbol" in src
     assert "2.0 * atr_full" in src
 
     assert "ORDER_TYPE_SELL_LIMIT" in src and "ORDER_TYPE_BUY_LIMIT" in src

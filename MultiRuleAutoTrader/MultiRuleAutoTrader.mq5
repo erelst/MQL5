@@ -2048,7 +2048,11 @@ void DetectedOnChildSignalEntry(const int child_idx)
 {
    if(!IsDetectedChildRule(child_idx)) return;
    if(g_rules[child_idx].orders_opened_count < 1) return;
+   string sym = g_rules[child_idx].symbol;
    DetectedDeleteMarker(child_idx);
+   DetectedPurgeIdleChildrenOnSymbol(sym, child_idx);
+   SaveStateToFile();
+   UpdateDashboardUI();
 }
 
 
@@ -2476,6 +2480,34 @@ void DetectedHandoffToMarker(const int child_idx, const double atr_full)
    UpdateDashboardUI();
 }
 
+void DetectedPurgeIdleChildrenOnSymbol(const string sym, const int keep_child_idx = -1)
+{
+   for(int c = ArraySize(g_rules) - 1; c >= 0; c--)
+   {
+      if(!IsDetectedChildRule(c)) continue;
+      if(c == keep_child_idx) continue;
+      if(StringCompare(g_rules[c].symbol, sym, false) != 0) continue;
+      if(DetectedCountOpenForRule(c) > 0) continue;
+      PrintFormat("Detected: child #%d (parent #%d) dihapus — siklus %s selesai/tidak menang.",
+                  c + 1, g_rules[c].detected_parent_idx + 1, sym);
+      DetectedRemoveChildRule(c);
+   }
+}
+
+void DetectedPurgeLoserChildrenOnSymbol(const int winner_parent, const string sym)
+{
+   for(int c = ArraySize(g_rules) - 1; c >= 0; c--)
+   {
+      if(!IsDetectedChildRule(c)) continue;
+      if(g_rules[c].detected_parent_idx == winner_parent) continue;
+      if(StringCompare(g_rules[c].symbol, sym, false) != 0) continue;
+      if(DetectedCountOpenForRule(c) > 0) continue;
+      PrintFormat("Detected: child #%d (parent #%d) dihapus — parent lain menang adopt %s.",
+                  c + 1, g_rules[c].detected_parent_idx + 1, sym);
+      DetectedRemoveChildRule(c);
+   }
+}
+
 void DetectedTryAdoptManualPending(const int parent_idx, const ulong order_ticket)
 {
    if(!IsDetectedParentRule(parent_idx) || !g_rules[parent_idx].active) return;
@@ -2547,6 +2579,7 @@ void DetectedTryAdoptManualPending(const int parent_idx, const ulong order_ticke
    if(!DetectedPlaceMarkerPending(child_idx))
       PrintFormat("Detected: child #%d on %s adopted; penanda gagal err=%d %s", child_idx + 1, sym, GetLastError(), m_trade.ResultRetcodeDescription());
    SyncTrackingConfigForRule(child_idx);
+   DetectedPurgeLoserChildrenOnSymbol(parent_idx, sym);
    SaveStateToFile();
    UpdateDashboardUI();
    PrintFormat("Detected Mode: child rule #%d from manual pending on %s marker=%I64u", child_idx + 1, sym, g_rules[child_idx].detected_marker_ticket);
@@ -2562,8 +2595,10 @@ void DetectedCleanupChild(const int child_idx)
 
    if(mk > 0)
    {
+      string sym = g_rules[child_idx].symbol;
       g_rules[child_idx].detected_marker_ticket = 0;
       DetectedRemoveChildRule(child_idx);
+      DetectedPurgeIdleChildrenOnSymbol(sym, -1);
       SaveStateToFile();
       UpdateDashboardUI();
       PrintFormat("Detected: child rule dihapus (penanda #%I64u hilang).", mk);
