@@ -193,7 +193,7 @@ Posisi dari sinyal memakai aturan parent. **Pending penanda dihapus** begitu EA 
 | Hapus **parent** (`X`) | Semua child + penanda terkait dihapus |
 | Hapus **child** | Penanda child dihapus, child hilang dari daftar |
 | Hapus penanda manual | Child dibersihkan jika tidak ada posisi terbuka |
-| Beberapa **parent** (mis. dua `XAUUSD` atau dua `ALL` pada simbol sama) + satu pending | Satu siklus **shared**: parent **paling cepat** adopt menang (penanda + boleh entri). Parent lain dapat **child standby** di list (aturan parent masing-masing) tetapi **tidak** buka posisi. Penanda hilang / siklus selesai → child standby tanpa posisi ikut dibersihkan; hanya child pemenang yang sudah punya posisi tetap |
+| Beberapa **parent** (mis. dua `ALL`) + satu pending manual di suatu simbol | Satu siklus **shared**: pending dihapus sekali, lalu EA membuat **satu child + satu penanda per parent** yang match (aturan masing-masing parent: TF, sinyal, bound). Komentar penanda memuat **Price Bound** (mis. `>4070`) dan **TF** (`M5` atau `M5+M1` jika M1 fallback ON). Perlombaan saat harga masuk area bound: **sinyal mana yang pertama buka posisi menang** → semua penanda dan semua child group itu **langsung dihapus** (posisi pemenang tetap di market) |
 | **PAUSED** parent | Tidak adopt pending baru |
 | Posisi child habis (SL/TP/hapus) tanpa penanda | Child dihapus dari daftar |
 

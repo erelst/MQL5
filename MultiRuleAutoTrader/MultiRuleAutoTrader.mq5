@@ -2049,9 +2049,9 @@ void DetectedOnChildSignalEntry(const int child_idx)
 {
    if(!IsDetectedChildRule(child_idx)) return;
    if(g_rules[child_idx].orders_opened_count < 1) return;
-   string sym = g_rules[child_idx].symbol;
-   DetectedDeleteMarker(child_idx);
-   DetectedPurgeIdleChildrenOnSymbol(sym, child_idx);
+   ulong sid = g_rules[child_idx].detected_source_id;
+   PrintFormat("Detected: sinyal menang child #%d — hapus semua penanda+child group %I64u", child_idx + 1, sid);
+   DetectedPurgeChildrenBySourceId(sid);
    SaveStateToFile();
    UpdateDashboardUI();
 }
@@ -2168,7 +2168,7 @@ int DetectedFindChildBySourceId(const ulong source_id)
    for(int i = 0; i < ArraySize(g_rules); i++)
    {
       if(g_rules[i].detected_source_id == source_id && source_id > 0
-         && IsDetectedChildRule(i) && g_rules[i].detected_race_winner)
+         && IsDetectedChildRule(i))
          return i;
    }
    return -1;
@@ -2207,21 +2207,36 @@ string DetectedChildBoundLabel(const int r)
    return "";
 }
 
+string DetectedRuleTfTag(const int rule_idx)
+{
+   ENUM_TIMEFRAMES tf = g_rules[rule_idx].timeframe;
+   string base = "TF";
+   if(tf == PERIOD_M1) base = "M1";
+   else if(tf == PERIOD_M5) base = "M5";
+   else if(tf == PERIOD_M15) base = "M15";
+   else if(tf == PERIOD_M30) base = "M30";
+   else if(tf == PERIOD_H1) base = "H1";
+   else if(tf == PERIOD_H4) base = "H4";
+   else if(tf == PERIOD_D1) base = "D1";
+   if(tf == PERIOD_M5 && g_rules[rule_idx].allow_m1_fallback)
+      return base + "+M1";
+   return base;
+}
+
 string DetectedMarkerComment(const int child_idx)
 {
    string bound = DetectedChildBoundLabel(child_idx);
-   string cmt = StringFormat("R%d %s", child_idx + 1, MR_DET_COMMENT_TAG);
-   if(bound != "")
-      cmt = StringFormat("R%d %s %s", child_idx + 1, MR_DET_COMMENT_TAG, bound);
+   string tft = DetectedRuleTfTag(child_idx);
+   if(bound == "") bound = "ALL";
+   string cmt = StringFormat("%s %s %s", MR_DET_COMMENT_TAG, bound, tft);
    if(StringLen(cmt) > 31)
    {
-      if(bound != "" && StringLen(bound) + 8 <= 31)
-         cmt = StringFormat("R%d %s", child_idx + 1, bound);
-      else if(StringLen(cmt) > 31)
+      cmt = StringFormat("%s %s", bound, tft);
+      if(StringLen(cmt) > 31)
          cmt = StringSubstr(cmt, 0, 31);
    }
    if(StringLen(cmt) < 3)
-      cmt = StringFormat("R%dDET", child_idx + 1);
+      cmt = MR_DET_COMMENT_TAG;
    return cmt;
 }
 
@@ -2496,6 +2511,18 @@ void DetectedHandoffToMarker(const int child_idx, const double atr_full)
    UpdateDashboardUI();
 }
 
+void DetectedPurgeChildrenBySourceId(const ulong source_id)
+{
+   if(source_id == 0) return;
+   for(int c = ArraySize(g_rules) - 1; c >= 0; c--)
+   {
+      if(!IsDetectedChildRule(c)) continue;
+      if(g_rules[c].detected_source_id != source_id) continue;
+      DetectedDeleteMarker(c);
+      DetectedRemoveChildRule(c);
+   }
+}
+
 void DetectedPurgeIdleChildrenOnSymbol(const string sym, const int keep_child_idx = -1)
 {
    for(int c = ArraySize(g_rules) - 1; c >= 0; c--)
@@ -2509,49 +2536,6 @@ void DetectedPurgeIdleChildrenOnSymbol(const string sym, const int keep_child_id
       DetectedRemoveChildRule(c);
    }
 }
-
-void DetectedCopyManualSnapshotFromWinner(const int winner_idx, AutoTraderRule &dst)
-{
-   dst.symbol = g_rules[winner_idx].symbol;
-   dst.direction = g_rules[winner_idx].direction;
-   dst.detected_source_id = g_rules[winner_idx].detected_source_id;
-   dst.detected_marker_type = g_rules[winner_idx].detected_marker_type;
-   dst.detected_anchor_price = g_rules[winner_idx].detected_anchor_price;
-   dst.detected_has_range = g_rules[winner_idx].detected_has_range;
-   dst.detected_range_width = g_rules[winner_idx].detected_range_width;
-   dst.detected_range_high_side = g_rules[winner_idx].detected_range_high_side;
-   dst.detected_marker_price = g_rules[winner_idx].detected_marker_price;
-}
-
-void DetectedSpawnRaceSiblingChildren(const int winner_child_idx)
-{
-   if(!IsDetectedChildRule(winner_child_idx) || !g_rules[winner_child_idx].detected_race_winner) return;
-   string sym = g_rules[winner_child_idx].symbol;
-   ulong sid = g_rules[winner_child_idx].detected_source_id;
-   int winner_parent = g_rules[winner_child_idx].detected_parent_idx;
-   for(int p = 0; p < ArraySize(g_rules); p++)
-   {
-      if(!IsDetectedParentRule(p) || !g_rules[p].active) continue;
-      if(p == winner_parent) continue;
-      if(!DetectedParentSymbolMatch(p, sym)) continue;
-      if(DetectedFindChildByParentSource(p, sid) >= 0) continue;
-      AutoTraderRule sib;
-      DetectedCopyTemplateFromParent(p, sib);
-      DetectedCopyManualSnapshotFromWinner(winner_child_idx, sib);
-      sib.detected_parent_idx = p;
-      sib.detected_marker_ticket = 0;
-      sib.detected_race_winner = false;
-      int insert_at = p + 1;
-      while(insert_at < ArraySize(g_rules) && g_rules[insert_at].detected_parent_idx == p)
-         insert_at++;
-      DetectedInsertRuleAt(insert_at, sib);
-      DetectedApplyBounds(insert_at);
-      SyncTrackingConfigForRule(insert_at);
-      PrintFormat("Detected: standby child #%d under parent #%d (winner #%d) %s",
-                  insert_at + 1, p + 1, winner_child_idx + 1, sym);
-   }
-}
-
 
 void DetectedTryAdoptManualPending(const int parent_idx, const ulong order_ticket)
 {
@@ -2583,14 +2567,6 @@ void DetectedTryAdoptManualPending(const int parent_idx, const ulong order_ticke
 
    double user_p = m_order.PriceOpen();
    double user_sl = m_order.StopLoss();
-
-   ENUM_TIMEFRAMES tf = g_rules[parent_idx].timeframe;
-   double atr_full = DetectedFullAtr(sym, tf);
-   if(atr_full <= 0.0)
-   {
-      PrintFormat("Detected: skip adopt ticket %I64u on %s (ATR not ready, open symbol in Market Watch)", order_ticket, sym);
-      return;
-   }
    int digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
 
    if(!DetectedDeleteManualPending(order_ticket))
@@ -2599,42 +2575,61 @@ void DetectedTryAdoptManualPending(const int parent_idx, const ulong order_ticke
       return;
    }
 
-   AutoTraderRule child;
-   DetectedCopyTemplateFromParent(parent_idx, child);
-   child.symbol = sym;
-   child.direction = DetectedDirectionFromOrderType(ot);
-   child.detected_source_id = order_ticket;
-   child.detected_marker_type = ot;
-   child.detected_anchor_price = user_p;
-   child.detected_has_range = (user_sl > 0.0);
-   if(child.detected_has_range)
+   bool any = false;
+   for(int p = 0; p < ArraySize(g_rules); p++)
    {
-      child.detected_range_width = MathAbs(user_p - user_sl);
-      child.detected_range_high_side = (user_sl > user_p);
-   }
-   child.detected_marker_price = DetectedMarkerPriceFromUser(ot, user_p, atr_full, digits);
+      if(!IsDetectedParentRule(p) || !g_rules[p].active) continue;
+      if(!DetectedParentSymbolMatch(p, sym)) continue;
+      if(!DetectedParentPendingOk(p, ot)) continue;
 
-   int insert_at = parent_idx + 1;
-   while(insert_at < ArraySize(g_rules) && g_rules[insert_at].detected_parent_idx == parent_idx)
-      insert_at++;
-   DetectedInsertRuleAt(insert_at, child);
-   int child_idx = insert_at;
-   DetectedApplyBounds(child_idx);
-   g_rules[child_idx].detected_source_id = order_ticket;
-   g_rules[child_idx].detected_race_winner = true;
-   if(!DetectedPlaceMarkerPending(child_idx))
-      PrintFormat("Detected: child #%d on %s adopted; penanda gagal err=%d %s", child_idx + 1, sym, GetLastError(), m_trade.ResultRetcodeDescription());
-   SyncTrackingConfigForRule(child_idx);
-   DetectedSpawnRaceSiblingChildren(child_idx);
-   SaveStateToFile();
-   UpdateDashboardUI();
-   PrintFormat("Detected Mode: child rule #%d from manual pending on %s marker=%I64u", child_idx + 1, sym, g_rules[child_idx].detected_marker_ticket);
+      ENUM_TIMEFRAMES tf = g_rules[p].timeframe;
+      double atr_full = DetectedFullAtr(sym, tf);
+      if(atr_full <= 0.0)
+      {
+         PrintFormat("Detected: skip parent #%d child on %s (ATR not ready)", p + 1, sym);
+         continue;
+      }
+
+      AutoTraderRule child;
+      DetectedCopyTemplateFromParent(p, child);
+      child.symbol = sym;
+      child.direction = DetectedDirectionFromOrderType(ot);
+      child.detected_source_id = order_ticket;
+      child.detected_marker_type = ot;
+      child.detected_anchor_price = user_p;
+      child.detected_has_range = (user_sl > 0.0);
+      if(child.detected_has_range)
+      {
+         child.detected_range_width = MathAbs(user_p - user_sl);
+         child.detected_range_high_side = (user_sl > user_p);
+      }
+      child.detected_marker_price = DetectedMarkerPriceFromUser(ot, user_p, atr_full, digits);
+      child.detected_race_winner = true;
+
+      int insert_at = p + 1;
+      while(insert_at < ArraySize(g_rules) && g_rules[insert_at].detected_parent_idx == p)
+         insert_at++;
+      DetectedInsertRuleAt(insert_at, child);
+      int child_idx = insert_at;
+      DetectedApplyBounds(child_idx);
+      if(!DetectedPlaceMarkerPending(child_idx))
+         PrintFormat("Detected: parent #%d child #%d penanda gagal err=%d %s", p + 1, child_idx + 1, GetLastError(), m_trade.ResultRetcodeDescription());
+      SyncTrackingConfigForRule(child_idx);
+      any = true;
+      PrintFormat("Detected: parent #%d child #%d %s bound=%s tf=%s marker=%I64u",
+                  p + 1, child_idx + 1, sym, DetectedChildBoundLabel(child_idx), DetectedRuleTfTag(child_idx),
+                  g_rules[child_idx].detected_marker_ticket);
+   }
+
+   if(any)
+   {
+      SaveStateToFile();
+      UpdateDashboardUI();
+   }
 }
 
 void DetectedCleanupChild(const int child_idx)
 {
-   if(IsDetectedChildRule(child_idx) && !g_rules[child_idx].detected_race_winner)
-      return;
    int pos_cnt = DetectedCountOpenForRule(child_idx);
    if(pos_cnt > 0) return;
 
@@ -2643,10 +2638,8 @@ void DetectedCleanupChild(const int child_idx)
 
    if(mk > 0)
    {
-      string sym = g_rules[child_idx].symbol;
-      g_rules[child_idx].detected_marker_ticket = 0;
-      DetectedRemoveChildRule(child_idx);
-      DetectedPurgeIdleChildrenOnSymbol(sym, -1);
+      ulong sid = g_rules[child_idx].detected_source_id;
+      DetectedPurgeChildrenBySourceId(sid);
       SaveStateToFile();
       UpdateDashboardUI();
       PrintFormat("Detected: child rule dihapus (penanda #%I64u hilang).", mk);
@@ -2761,7 +2754,6 @@ void ProcessDetectedModeEngine()
    for(int c = 0; c < ArraySize(g_rules); c++)
    {
       if(!IsDetectedChildRule(c) || !g_rules[c].active) continue;
-      if(!g_rules[c].detected_race_winner) continue;
       int parent = g_rules[c].detected_parent_idx;
       if(parent < 0 || parent >= ArraySize(g_rules) || !g_rules[parent].active) continue;
       string sym = g_rules[c].symbol;
@@ -6761,7 +6753,6 @@ void OnTick()
          int pidx = g_rules[r].detected_parent_idx;
          if(pidx < 0 || pidx >= total_rules || !g_rules[pidx].active) continue;
       }
-      if(IsDetectedChildRule(r) && !g_rules[r].detected_race_winner) continue;
       
       // Evaluate completed sequential cycle (Multi-TP net profit) before any entry checks
       EvaluateClosedSeqCycle(r);
