@@ -40,7 +40,7 @@ MultiRule Auto Trader dirancang agar Anda cukup memasangnya pada satu chart saja
 
 Tampilan dasbor di chart dibagi ke dalam area kendali yang saling terhubung secara langsung. Di pojok kanan atas terdapat saklar utama bertuliskan `ALL ACTIVE` atau `ALL PAUSED`; menekan tombol ini akan menghentikan atau menyalakan kembali seluruh aktivitas EA seketika tanpa menghapus aturan yang ada. Di sisi kiri atas terdapat form tempat Anda menyusun aturan baru atau menyunting aturan lama. Setiap isian yang Anda ketik di form akan langsung terbaca pada kotak preview di sisi kanan atas yang merangkum target eksekusi, proteksi Stop Loss dan Take Profit, sinyal, *Start Guard*, *Partial Close*, serta simulasi *Auto Trail*. Semua isian form yang sedang Anda ketik juga tidak akan hilang ketika Anda mengklik tombol pengalih mode di form, mengganti timeframe chart, maupun membuka ulang terminal.
 
-Di bagian bawah dasbor terpampang tabel daftar seluruh aturan Anda, lengkap dengan navigasi halaman `< PREV` dan `NEXT >` yang muncul otomatis apabila jumlah aturan lebih dari lima. Anda dapat mengklik judul kolom mana saja untuk mengurutkan tampilan tabel tanpa mengganggu urutan asli eksekusi mesin, menekan tombol status `ACTIVE`/`PAUSED` untuk menyalakan atau menjeda suatu aturan, menekan `EDIT` untuk memuat isi aturan ke form kiri, atau menekan `X` untuk menghapusnya. Aturan **anak Detected Mode** ditandai garis **`└`** dan tidak memiliki tombol `EDIT`. Seluruh daftar aturan dan kondisi form tersebut otomatis disimpan ke dalam file biner khusus per nomor akun (`EAT_MultiRules_<NomorAkun>.bin`, format **versi 12** yang tetap kompatibel membaca file versi lama), sehingga saat terminal dimuat ulang EA langsung melanjutkan pemantauan dan mengadopsi kembali posisi aktif miliknya secara otomatis.
+Di bagian bawah dasbor terpampang tabel daftar seluruh aturan Anda, lengkap dengan navigasi halaman `< PREV` dan `NEXT >` yang muncul otomatis apabila jumlah aturan lebih dari lima. Anda dapat mengklik judul kolom mana saja untuk mengurutkan tampilan tabel tanpa mengganggu urutan asli eksekusi mesin, menekan tombol status `ACTIVE`/`PAUSED` untuk menyalakan atau menjeda suatu aturan, menekan `EDIT` untuk memuat isi aturan ke form kiri, atau menekan `X` untuk menghapusnya. Aturan **anak Detected Mode** ditandai garis **`└`** dan tidak memiliki tombol `EDIT`. Seluruh daftar aturan dan kondisi form tersebut otomatis disimpan ke dalam file biner khusus per nomor akun (`EAT_MultiRules_<NomorAkun>.bin`, format **versi 13** yang tetap kompatibel membaca file versi lama), sehingga saat terminal dimuat ulang EA langsung melanjutkan pemantauan dan mengadopsi kembali posisi aktif miliknya secara otomatis.
 
 ---
 
@@ -173,7 +173,7 @@ Setelah adopt, EA membuka **pending penanda** sejenis dengan order Anda, **menja
 - Sell limit / buy stop → penanda **di atas** level pending awal.
 - Buy limit / sell stop → penanda **di bawah** level pending awal.
 
-Penanda memakai magic EA (`882201`), lot minimal simbol, SL **50% ATR**, **TP pada harga pending manual awal** (hanya sebagai penanda visual, bukan target trading child), dan komentar berisi **Price Bound** (mis. `DET >4040` atau rentang `4040-4078`) serta nomor rule child. Jika penanda terisi sebelum handoff, posisi itu tetap dikelola EA (trail, partial, dan seterusnya).
+Penanda memakai magic EA (`882201`), lot minimal simbol, SL **50% ATR**, **TP pada harga pending manual awal** (hanya sebagai penanda visual, bukan target trading child), dan komentar pending memuat **Price Bound** + **TF** aturan (mis. `>4070 M5` atau `>4070 M5+M1` bila fallback M1 ON pada parent M5; rentang `4040-4078`). Jika penanda terisi sebelum handoff, posisi itu tetap dikelola EA (trail, partial, dan seterusnya).
 
 ### 8.5 Handoff 0,5 × ATR (belum ada sinyal)
 
@@ -182,9 +182,9 @@ Selama child **belum** membuka posisi dari sinyal dan jarak pasar ke penanda mem
 - **Price Bound** pindah ke level penanda (contoh: `>4070` → `>4090`; rentang `4070–4080` → `4090–4100` dengan lebar sama).
 - Penanda lama dihapus, penanda baru dibuka lagi **2 × ATR** lebih jauh. Pola bisa berulang.
 
-### 8.6 Saat sinyal EA membuka posisi
+### 8.6 Saat sinyal EA membuka posisi (perlombaan multi-parent)
 
-Posisi dari sinyal memakai aturan parent. **Pending penanda dihapus** begitu EA membuka posisi dari sinyal (child sudah memakai kuota **1x**; tetap aktif sampai posisi habis). Pasang pending lagi untuk kuota berikutnya.
+Posisi dari sinyal memakai aturan **parent pemenang** (lot, SL, TP, trail, partial). Begitu entri berhasil (kuota child **1x** terpakai), EA menghapus **semua penanda** dan **semua baris child** dari grup pending itu di tabel; **hanya posisi market pemenang** yang tetap. Parent lain dalam grup yang kalah tidak membuka posisi. Untuk siklus baru, pasang **pending manual baru**.
 
 ### 8.7 Menghapus dan menonaktifkan
 
@@ -192,12 +192,12 @@ Posisi dari sinyal memakai aturan parent. **Pending penanda dihapus** begitu EA 
 |----------|--------|
 | Hapus **parent** (`X`) | Semua child + penanda terkait dihapus |
 | Hapus **child** | Penanda child dihapus, child hilang dari daftar |
-| Hapus penanda manual | Child dibersihkan jika tidak ada posisi terbuka |
+| Hapus penanda manual (satu pun di grup) | Seluruh grup (penanda + child) dibersihkan selama belum ada posisi terbuka pada child tersebut |
 | Beberapa **parent** (mis. dua `ALL`) + satu pending manual di suatu simbol | Satu siklus **shared**: pending dihapus sekali, lalu EA membuat **satu child + satu penanda per parent** yang match (aturan masing-masing parent: TF, sinyal, bound). Komentar penanda memuat **Price Bound** (mis. `>4070`) dan **TF** (`M5` atau `M5+M1` jika M1 fallback ON). Perlombaan saat harga masuk area bound: **sinyal mana yang pertama buka posisi menang** → semua penanda dan semua child group itu **langsung dihapus** (posisi pemenang tetap di market) |
 | **PAUSED** parent | Tidak adopt pending baru |
 | Posisi child habis (SL/TP/hapus) tanpa penanda | Child dihapus dari daftar |
 
-Child tidak bisa diedit lewat `EDIT`. Pemindai jalan tiap tick dan tiap **2 detik** agar simbol di luar chart tetap terdeteksi.
+Child tidak bisa diedit lewat `EDIT`. Pemindai jalan tiap tick dan tiap **2 detik** agar simbol di luar chart tetap terdeteksi. Menyimpan parent **DETECTED** baru langsung memicu pemindaian; **re-attach chart tidak diperlukan** selama EA aktif dan **Algo Trading** ON.
 
 ---
 
