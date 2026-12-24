@@ -129,7 +129,9 @@ Seluruh kejadian penting — mulai dari pembukaan order lengkap dengan komentar 
 
 Volume atau risiko pada pending manual **tidak dipakai**. Begitu child masuk sistem (sinyal EA membuka posisi, atau penanda terisi), lot, SL, TP, trail, dan partial mengikuti **parent**.
 
-Setiap **child** hanya **satu siklus entri** (`1x` / Max Order child = 1). **Max Order UNL pada parent tidak diturunkan** ke child. Untuk siklus lagi, pasang **pending manual baru** (biasanya di **harga yang sama**): parent membuat child baru.
+Kuota tiap **child** tetap **1×** (satu entri per child; tidak bisa dinaikkan lewat `MAX` di form). **`MAX` / UNL pada parent** hanya untuk aturan parent, **bukan** kuota child.
+
+Untuk **siklus child berikutnya**, pasang lagi **pending manual** di **titik yang sama** dengan pending awal sebelumnya (harga, tipe limit/stop, dan simbol yang sama). Parent yang masih **ACTIVE** meng-adopt pending itu → child baru + penanda baru. Mengubah `MAX` atau toggle **ACTIVE** bukan cara menambah kuota child.
 
 ### 8.2 Dari pending manual ke child rule
 
@@ -184,7 +186,7 @@ Selama child **belum** membuka posisi dari sinyal dan jarak pasar ke penanda mem
 
 ### 8.6 Saat sinyal EA membuka posisi (perlombaan multi-parent)
 
-Posisi dari sinyal memakai aturan **parent pemenang** (lot, SL, TP, trail, partial). Begitu entri berhasil (kuota child **1x** terpakai), EA menghapus **semua penanda** dan **semua baris child** dari grup pending itu di tabel; **hanya posisi market pemenang** yang tetap. Parent lain dalam grup yang kalah tidak membuka posisi. Untuk siklus baru, pasang **pending manual baru**.
+Posisi dari sinyal memakai aturan **parent pemenang** (lot, SL, TP, trail, partial). Begitu entri berhasil (kuota **1×** child habis), EA menghapus **semua penanda** dan **semua baris child** grup itu; **hanya posisi market pemenang** yang tetap. Parent lain dalam grup tidak membuka posisi. **Kuota berikutnya:** pending manual lagi di **level yang sama** seperti pending pertama (lihat §8.1).
 
 ### 8.7 Menghapus dan menonaktifkan
 
