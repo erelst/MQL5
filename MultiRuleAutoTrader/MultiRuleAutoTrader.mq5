@@ -2291,7 +2291,7 @@ void DetectedRefreshMarkerPending(const int child_idx)
       if(DetectedOrderInfoSelectByTicket(mk))
       {
          string cmt = DetectedMarkerComment(child_idx);
-         if(m_order.Comment() != cmt)
+         if(StringCompare(m_order.Comment(), cmt) != 0)
          {
             m_trade.SetExpertMagicNumber(InpMagicNumber);
             m_trade.OrderModify(mk, m_order.PriceOpen(), m_order.StopLoss(), m_order.TakeProfit(),
@@ -2647,13 +2647,13 @@ bool DetectedPlaceMarkerPending(const int child_idx)
    m_trade.SetExpertMagicNumber(InpMagicNumber);
    bool ok = false;
    if(ot == ORDER_TYPE_BUY_LIMIT)
-      ok = m_trade.BuyLimit(lot, price, sym, sl, tp, ORDER_TIME_GTC, 0, cmt);
+      ok = m_trade.BuyLimit(lot, price, sym, sl, tp, ORDER_TIME_GTC, 0, 0, cmt);
    else if(ot == ORDER_TYPE_SELL_LIMIT)
-      ok = m_trade.SellLimit(lot, price, sym, sl, tp, ORDER_TIME_GTC, 0, cmt);
+      ok = m_trade.SellLimit(lot, price, sym, sl, tp, ORDER_TIME_GTC, 0, 0, cmt);
    else if(ot == ORDER_TYPE_BUY_STOP)
-      ok = m_trade.BuyStop(lot, price, sym, sl, tp, ORDER_TIME_GTC, 0, cmt);
+      ok = m_trade.BuyStop(lot, price, sym, sl, tp, ORDER_TIME_GTC, 0, 0, cmt);
    else if(ot == ORDER_TYPE_SELL_STOP)
-      ok = m_trade.SellStop(lot, price, sym, sl, tp, ORDER_TIME_GTC, 0, cmt);
+      ok = m_trade.SellStop(lot, price, sym, sl, tp, ORDER_TIME_GTC, 0, 0, cmt);
    if(!ok)
       return false;
    g_rules[child_idx].detected_marker_ticket = m_trade.ResultOrder();
