@@ -2005,6 +2005,8 @@ void SyncTrackingConfigForRule(int r)
 //+------------------------------------------------------------------+
 
 #define MR_DET_COMMENT_TAG "DET"
+#define MR_DET_HANDOFF_SPREAD_MULT 5.0
+#define MR_DET_HANDOFF_EMERGENCY_PT 5.0
 
 string DetectedPendFilterToken(const ENUM_DETECTED_PEND_FILTER f)
 {
@@ -2442,9 +2444,64 @@ double DetectedFullAtr(const string sym, const ENUM_TIMEFRAMES tf)
    return atr50 * 2.0;
 }
 
-double DetectedMarkerPriceFromUser(const ENUM_ORDER_TYPE ot, const double user_p, const double atr_full, const int digits)
+double DetectedClosedBarTrueRange(const string sym, const ENUM_TIMEFRAMES tf)
+{
+   ENUM_TIMEFRAMES base = AtrBaseTF(tf);
+   MqlRates rates[];
+   ArraySetAsSeries(rates, true);
+   if(CopyRates(sym, base, 1, 2, rates) < 2) return 0.0;
+   double h = rates[0].high;
+   double l = rates[0].low;
+   double prev_c = rates[1].close;
+   double tr1 = h - l;
+   double tr2 = MathAbs(h - prev_c);
+   double tr3 = MathAbs(l - prev_c);
+   return MathMax(tr1, MathMax(tr2, tr3));
+}
+
+double DetectedHandoffNearDist(const string sym, const ENUM_TIMEFRAMES tf, const double atr_full, const double spread)
+{
+   double d = 0.5 * atr_full;
+   double tr = DetectedClosedBarTrueRange(sym, tf);
+   if(tr > 0.0) d = MathMax(d, tr);
+   if(spread > 0.0) d = MathMax(d, spread * MR_DET_HANDOFF_SPREAD_MULT);
+   return d;
+}
+
+double DetectedMarkerOffsetDist(const string sym, const double atr_full, const double spread)
 {
    double d = 2.0 * atr_full;
+   double pt = SymbolInfoDouble(sym, SYMBOL_POINT);
+   if(pt <= 0) pt = _Point;
+   double floor_d = spread * MR_DET_HANDOFF_SPREAD_MULT;
+   if(floor_d < pt * 10.0) floor_d = pt * 10.0;
+   return MathMax(d, floor_d);
+}
+
+bool DetectedShouldHandoff(const int child_idx, const double marker_p, const double ask, const double bid,
+                           const double atr_full, double &out_dist, double &out_near)
+{
+   string sym = g_rules[child_idx].symbol;
+   ENUM_TIMEFRAMES tf = g_rules[child_idx].timeframe;
+   double spread = ask - bid;
+   if(spread < 0.0) spread = 0.0;
+   out_dist = MathMin(MathAbs(ask - marker_p), MathAbs(bid - marker_p));
+   out_near = DetectedHandoffNearDist(sym, tf, atr_full, spread);
+   double pt = SymbolInfoDouble(sym, SYMBOL_POINT);
+   if(pt <= 0) pt = _Point;
+   double emergency = spread + pt * MR_DET_HANDOFF_EMERGENCY_PT;
+   if(out_dist <= emergency) return true;
+   return (out_dist <= out_near);
+}
+
+double DetectedMarkerPriceFromUser(const string sym, const ENUM_ORDER_TYPE ot, const double user_p, const double atr_full, const int digits)
+{
+   SymbolSelect(sym, true);
+   if(!m_symbol_info.Name(sym)) return user_p;
+   m_symbol_info.RefreshRates();
+   double spread = m_symbol_info.Ask() - m_symbol_info.Bid();
+   if(spread < 0.0) spread = 0.0;
+   double d = DetectedMarkerOffsetDist(sym, atr_full, spread);
    switch(ot)
    {
       case ORDER_TYPE_SELL_LIMIT: return NormalizeDouble(user_p + d, digits);
@@ -2614,8 +2671,13 @@ void DetectedHandoffToMarker(const int child_idx, const double atr_full)
    m_symbol_info.RefreshRates();
    double ask = m_symbol_info.Ask();
    double bid = m_symbol_info.Bid();
-   double dist = MathMin(MathAbs(ask - marker_p), MathAbs(bid - marker_p));
-   if(dist > 0.5 * atr_full) return;
+   double dist = 0.0, near_d = 0.0;
+   if(!DetectedShouldHandoff(child_idx, marker_p, ask, bid, atr_full, dist, near_d)) return;
+
+   string sym = g_rules[child_idx].symbol;
+   double old_anchor = g_rules[child_idx].detected_anchor_price;
+   PrintFormat("Detected: handoff child #%d %s dist=%.5f near=%.5f anchor %.5f -> %.5f",
+               child_idx + 1, sym, dist, near_d, old_anchor, marker_p);
 
    DetectedDeleteMarker(child_idx);
    g_rules[child_idx].detected_anchor_price = marker_p;
@@ -2627,7 +2689,7 @@ void DetectedHandoffToMarker(const int child_idx, const double atr_full)
 
    int digits = (int)SymbolInfoInteger(g_rules[child_idx].symbol, SYMBOL_DIGITS);
    ENUM_ORDER_TYPE ot = g_rules[child_idx].detected_marker_type;
-   double new_marker = DetectedMarkerPriceFromUser(ot, marker_p, atr_full, digits);
+   double new_marker = DetectedMarkerPriceFromUser(sym, ot, marker_p, atr_full, digits);
    g_rules[child_idx].detected_marker_price = new_marker;
    DetectedPlaceMarkerPending(child_idx);
    SaveStateToFile();
@@ -2778,7 +2840,7 @@ void DetectedTryAdoptManualPending(const ulong order_ticket)
          child.detected_range_width = MathAbs(user_p - user_sl);
          child.detected_range_high_side = (user_sl > user_p);
       }
-      child.detected_marker_price = DetectedMarkerPriceFromUser(ot, user_p, atr_full, digits);
+      child.detected_marker_price = DetectedMarkerPriceFromUser(sym, ot, user_p, atr_full, digits);
       child.detected_race_winner = true;
 
       int insert_at = p + 1;

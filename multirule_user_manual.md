@@ -179,12 +179,9 @@ Setelah adopt, EA membuka **pending penanda** sejenis dengan order Anda, **menja
 
 Penanda memakai magic EA (`882201`), lot minimal simbol, SL **50% ATR**, **TP pada harga pending manual awal** (hanya sebagai penanda visual, bukan target trading child), dan komentar pending memuat **Price Bound** + **TF** aturan (mis. `>4070 M5` atau `>4070 M5+M1` bila fallback M1 ON pada parent M5; rentang `4040-4078`). Jika penanda terisi sebelum handoff, posisi itu tetap dikelola EA (trail, partial, dan seterusnya).
 
-### 8.5 Handoff 0,5 × ATR (belum ada sinyal)
+### 8.5 Handoff (belum ada sinyal)
 
-Selama child **belum** membuka posisi dari sinyal dan jarak pasar ke penanda memenuhi `min(|Ask − harga penanda|, |Bid − harga penanda|) ≤ 0,5 × ATR`:
-
-- **Price Bound** pindah ke level penanda (contoh: `>4070` → `>4090`; rentang `4070–4080` → `4090–4100` dengan lebar sama).
-- Penanda lama dihapus, penanda baru dibuka lagi **2 × ATR** lebih jauh. Pola bisa berulang.
+Handoff adalah langkah EA memindahkan “tangga” level saat harga mendekati penanda tetapi child **belum** buka posisi dari sinyal: jarak dekat dihitung dari **yang terbesar** di antara 0,5×ATR, true range lilin terakhir yang sudah tutup pada timeframe aturan, dan kelipatan spread simbol; jika harga sudah hampir menempel (spread + beberapa poin), handoff langsung dijalankan. EA menghapus penanda lama, memindahkan anchor dan **Price Bound** ke harga penanda itu, lalu memasang penanda baru lagi sejauh **2×ATR** (dengan lantai jarak minimum agar tidak terlalu dekat), dan pola ini bisa berulang di semua simbol, termasuk kripto dan indeks.
 
 ### 8.6 Saat sinyal EA membuka posisi (perlombaan multi-parent)
 
