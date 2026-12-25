@@ -238,7 +238,7 @@ input group "=== SIGNALS & COMBO CONFIGURATION ==="
 input bool                 InpDefaultSigEng    = true;           // Default Enable Engulfing Reversal
 input bool                 InpDefaultSigHmrSS  = true;           // Default Enable Hammer/Shooting Star
 input bool                 InpDefaultSigStochHA= true;           // Default Enable Stoch + Heikin Ashi
-input bool                 InpDefaultSigBoundRepeat = false;      // Default Bound exit x2 re-entry
+input bool                 InpDefaultSigBoundRepeat = true;       // Default Bound exit x2 re-entry
 input ENUM_SIGNAL_MODE     InpDefaultSigMode   = SIGNAL_MODE_ANY;// Default Signal Mode (ANY/COMBO)
 
 input group "=== STOP LOSS & TAKE PROFIT SETTINGS ==="
@@ -355,7 +355,7 @@ ulong                g_next_cycle_id    = 1;
 bool                 g_form_sig_eng     = true;
 bool                 g_form_sig_hmr     = true;
 bool                 g_form_sig_stoch   = true;
-bool                 g_form_sig_bound   = false;
+bool                 g_form_sig_bound   = true;
 ENUM_SIGNAL_MODE     g_form_sig_mode    = SIGNAL_MODE_ANY;
 string               g_form_bmax        = "ALL";
 string               g_form_smin        = "ALL";
