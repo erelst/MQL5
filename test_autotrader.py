@@ -471,7 +471,7 @@ def check_tp_extension_dual_layer_and_ext_dist():
     assert "rejection_ok" in src_at
     assert "[TRAIL PROXIMITY]" in src_at
     assert "INP_TRAIL_EXT_DIST" in src_at
-    assert ("FileWriteInteger(handle, 7);" in src_at or "FileWriteInteger(handle, 8);" in src_at or "FileWriteInteger(handle, 9);" in src_at or "FileWriteInteger(handle, 10);" in src_at or "FileWriteInteger(handle, 11);" in src_at or "FileWriteInteger(handle, 12);" in src_at or "FileWriteInteger(handle, 13);" in src_at)
+    assert ("FileWriteInteger(handle, 7);" in src_at or "FileWriteInteger(handle, 8);" in src_at or "FileWriteInteger(handle, 9);" in src_at or "FileWriteInteger(handle, 10);" in src_at or "FileWriteInteger(handle, 11);" in src_at or "FileWriteInteger(handle, 12);" in src_at or "FileWriteInteger(handle, 13);" in src_at or "FileWriteInteger(handle, 14);" in src_at)
     assert "state_ver >= 7" in src_at
 
     # 2. TradeManager checks
@@ -635,7 +635,7 @@ def check_sl_multi_mode_and_smart_pip_engine():
     assert "INP_SL_VAL" in src
     assert "INP_SL_TGT_B" in src
     assert "INP_SL_TGT_S" in src
-    assert ("FileWriteInteger(handle, 8);" in src or "FileWriteInteger(handle, 9);" in src or "FileWriteInteger(handle, 10);" in src or "FileWriteInteger(handle, 11);" in src or "FileWriteInteger(handle, 12);" in src or "FileWriteInteger(handle, 13);" in src)
+    assert ("FileWriteInteger(handle, 8);" in src or "FileWriteInteger(handle, 9);" in src or "FileWriteInteger(handle, 10);" in src or "FileWriteInteger(handle, 11);" in src or "FileWriteInteger(handle, 12);" in src or "FileWriteInteger(handle, 13);" in src or "FileWriteInteger(handle, 14);" in src)
     assert "state_ver >= 8" in src
 
     # 4. Preview Terminal Box dedicated Stop Loss line & live edit listener
@@ -802,7 +802,7 @@ def check_tp_target_mode_and_empty_fallback():
     assert "BTN_TOGGLE_TP_MODE" in src
     assert "INP_TP_TGT_B" in src
     assert "INP_TP_TGT_S" in src
-    assert ("FileWriteInteger(handle, 9);" in src or "FileWriteInteger(handle, 10);" in src or "FileWriteInteger(handle, 11);" in src or "FileWriteInteger(handle, 12);" in src or "FileWriteInteger(handle, 13);" in src)
+    assert ("FileWriteInteger(handle, 9);" in src or "FileWriteInteger(handle, 10);" in src or "FileWriteInteger(handle, 11);" in src or "FileWriteInteger(handle, 12);" in src or "FileWriteInteger(handle, 13);" in src or "FileWriteInteger(handle, 14);" in src)
     assert "state_ver >= 9" in src
 
     # 4. Signal triggers wired with ComputeTakeProfitPrice
@@ -972,7 +972,7 @@ def check_be_mode_and_snapshot_engine():
     assert "eval_tp = (cur_tp > 0) ? cur_tp : (open_p + base_target_dist);" in src_at
 
     # 4. Binary Persistence v10+
-    assert ("FileWriteInteger(handle, 10);" in src_at or "FileWriteInteger(handle, 11);" in src_at or "FileWriteInteger(handle, 12);" in src_at or "FileWriteInteger(handle, 13);" in src_at)
+    assert ("FileWriteInteger(handle, 10);" in src_at or "FileWriteInteger(handle, 11);" in src_at or "FileWriteInteger(handle, 12);" in src_at or "FileWriteInteger(handle, 13);" in src_at or "FileWriteInteger(handle, 14);" in src_at)
     assert "state_ver >= 10" in src_at
     assert "(ENUM_TRAIL_BE_MODE)FileReadInteger(handle)" in src_at
 
@@ -1697,7 +1697,7 @@ def check_v11_start_guard_be_postloss_partial_margin_realtime():
     assert "void ScaleMultiOrderLotsForMargin(" in src
 
     assert "void ResetRuleRealtimeState(" in src
-    assert ("FileWriteInteger(handle, 11);" in src or "FileWriteInteger(handle, 12);" in src or "FileWriteInteger(handle, 13);" in src)
+    assert ("FileWriteInteger(handle, 11);" in src or "FileWriteInteger(handle, 12);" in src or "FileWriteInteger(handle, 13);" in src or "FileWriteInteger(handle, 14);" in src)
     assert ("state_ver >= 11" in src or "state_ver >= 12" in src)
 
     # --- 1. Start Guard normalization simulations ---
@@ -1914,8 +1914,9 @@ if __name__ == "__main__":
         check_hammer_ss_range_and_stoch_m1_lookback()
         check_max_affordable_margin_lot_and_retry()
         check_v11_start_guard_be_postloss_partial_margin_realtime()
+        check_bound_repeat_signal()
         check_detected_mode_manual_pending()
-        print("\nAll 26 MultiRuleAutoTrader and TradeManager unit tests PASSED successfully!")
+        print("\nAll 27 MultiRuleAutoTrader and TradeManager unit tests PASSED successfully!")
     except Exception as exc:  # noqa: BLE001 - a test, any failure is a failure
         print("test_autotrader: FAILED -> %s" % exc)
         sys.exit(1)
