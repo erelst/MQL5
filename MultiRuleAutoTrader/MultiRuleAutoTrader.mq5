@@ -4622,7 +4622,7 @@ void CreateDashboardUI()
    int root_x = 20;
    int root_y = 20;
    int win_w  = 1040;
-   int win_h  = 688;
+   int win_h  = 706;
    
    CreateRect("WIN_BG", root_x, root_y, win_w, win_h, CLR_PANEL_BG, CLR_BORDER_HARD);
    CreateRect("WIN_TOP", root_x, root_y, win_w, 36, CLR_CARD_BG, CLR_BORDER_HARD);
@@ -4640,7 +4640,7 @@ void CreateDashboardUI()
    int prev_x  = root_x + form_w + 22;
    
    // 1A. Form Deck (Kiri) - Diperlebar
-   CreateRect("CARD_FORM_DECK", root_x + 14, upper_y, form_w, 360, CLR_CARD_BG, CLR_BORDER_HARD);
+   CreateRect("CARD_FORM_DECK", root_x + 14, upper_y, form_w, 378, CLR_CARD_BG, CLR_BORDER_HARD);
    
    string form_header_txt = (g_editing_rule_idx >= 0) ? StringFormat("EDIT RULE #%d CONFIGURATION", g_editing_rule_idx + 1) : "ADD AUTO TRADER RULE";
    color form_header_clr = (g_editing_rule_idx >= 0) ? CLR_GOLD_NEON : CLR_CYAN_NEON;
@@ -4724,16 +4724,21 @@ void CreateDashboardUI()
       CreateButton("BTN_TOGGLE_SIG_MODE", root_x + 365, row_b_y, 155, 20, sm_str, sm_bg, sm_cl, sm_cl);
    }
    
-   // Row B2: Bound exit x2 (BDx2)
-   int row_b2_y = upper_y + 70;
+   // Row B2: BDx2 (ANY) / BDx2+HA (COMBO) — baris terpisah agar terlihat di kedua mode
+   int row_b2_y = upper_y + 76;
+   CreateLabel("LBL_BDX2", root_x + 22, row_b2_y + 3, "BDx2:", CLR_TEXT_PURE, 8, true);
    color bound_bg = g_form_sig_bound ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG;
    color bound_cl = g_form_sig_bound ? CLR_BEAR_NEON : CLR_TEXT_MED;
-   string bound_txt = g_form_sig_bound ? "[x] BDx2 (2x keluar bound)" : "[ ] BDx2 (2x keluar bound)";
-   CreateButton("BTN_SIG_BOUND", root_x + 85, row_b2_y, 200, 20, bound_txt, bound_bg, bound_cl, bound_cl);
-   CreateLabel("LBL_SIG_BOUND_HINT", root_x + 292, row_b2_y + 3, "Entri ikut DELAY mode; hitung close: Any biasa, Combo HA (0% = awal lilin)", CLR_TEXT_MED, 7, false);
+   string bound_txt;
+   if(g_form_sig_mode == SIGNAL_MODE_COMBO)
+      bound_txt = g_form_sig_bound ? "[x] BDx2+HA" : "[ ] BDx2+HA";
+   else
+      bound_txt = g_form_sig_bound ? "[x] BDx2" : "[ ] BDx2";
+   CreateButton("BTN_SIG_BOUND", root_x + 85, row_b2_y, 130, 20, bound_txt, bound_bg, bound_cl, bound_cl);
+   CreateLabel("LBL_SIG_BOUND_HINT", root_x + 224, row_b2_y + 3, "2x keluar bound; entri=DELAY; hitung=close", CLR_TEXT_MED, 7, false);
 
-   // Row C: Stop Loss Mode & Value / Target (y = upper_y + 94)
-   int row_c_y = upper_y + 94;
+   // Row C: Stop Loss Mode & Value / Target
+   int row_c_y = upper_y + 104;
    CreateLabel("LBL_SL_MODE", root_x + 22, row_c_y + 3, "SL MODE:", CLR_TEXT_PURE, 8, true);
    
    string sl_btn_lbl = "SL: ATR%";
@@ -4788,7 +4793,7 @@ void CreateDashboardUI()
    }
    
    // Row D: Take Profit Mode & Ratio / Target & Timeframe (y = upper_y + 96)
-   int row_d_y = upper_y + 118;
+   int row_d_y = upper_y + 128;
    CreateLabel("LBL_TP_MODE", root_x + 22, row_d_y + 3, "TP MODE:", CLR_TEXT_PURE, 8, true);
    string tp_btn_lbl = (g_form_tp_mode == TP_MODE_TARGET) ? "TP: TARGET" : "TP: RR";
    color  tp_btn_clr = (g_form_tp_mode == TP_MODE_TARGET) ? CLR_BULL_NEON : CLR_CYAN_NEON;
@@ -4914,7 +4919,7 @@ void CreateDashboardUI()
    }
    
    // Row E: Lot Mode & Value & Multiplier (y = upper_y + 120)
-   int row_e_y = upper_y + 142;
+   int row_e_y = upper_y + 152;
    CreateLabel("LBL_LOT_MODE", root_x + 22, row_e_y + 3, "LOT MODE:", CLR_TEXT_PURE, 8, true);
    string cur_code = AccountInfoString(ACCOUNT_CURRENCY);
    if(cur_code == "") cur_code = "USD";
@@ -4945,7 +4950,7 @@ void CreateDashboardUI()
    CreateButton("BTN_TOGGLE_CONT", root_x + 442, row_e_y, 82, 20, cont_str, cont_bg, cont_clr, cont_clr);
    
    // Row F: Trailing EWMA TR Settings (y = upper_y + 144)
-   int row_f_y = upper_y + 166;
+   int row_f_y = upper_y + 176;
    CreateLabel("LBL_TRAIL", root_x + 22, row_f_y + 3, "TRAIL EWMA:", CLR_TEXT_PURE, 8, true);
    string trail_mode_str = g_form_trail_on ? "ON" : "OFF";
    color trail_mode_clr = g_form_trail_on ? CLR_GOLD_NEON : CLR_TEXT_MED;
@@ -4970,7 +4975,7 @@ void CreateDashboardUI()
    CreateEdit("INP_ATR_MULT", root_x + 472, row_f_y, 45, 20, FormatFloatClean(g_form_atr_mult, 2), CLR_CANVAS_BG, CLR_CYAN_NEON);
    
    // Row G: % TF Progress Delay vs TF Close (y = upper_y + 168)
-   int row_g_y = upper_y + 190;
+   int row_g_y = upper_y + 200;
    CreateLabel("LBL_DELAY_MODE", root_x + 22, row_g_y + 3, "DELAY MODE:", CLR_TEXT_PURE, 8, true);
    string delay_mode_str = g_form_delay_close ? "TF CLOSE" : "% TF PROGRESS";
    color delay_mode_clr = g_form_delay_close ? CLR_GOLD_NEON : CLR_CYAN_NEON;
@@ -4984,7 +4989,7 @@ void CreateDashboardUI()
    }
    
    // Row G2: Start Guard — Timer (MM:SS) vs WIB Clock (HH:MM:SS) (y = upper_y + 192)
-   int row_g2_y = upper_y + 214;
+   int row_g2_y = upper_y + 224;
    CreateLabel("LBL_SG_MODE", root_x + 22, row_g2_y + 3, "START GUARD:", CLR_TEXT_PURE, 8, true);
    string sg_btn_lbl = (g_form_sg_mode == START_GUARD_WIB) ? "JAM WIB" : "TIMER";
    color  sg_btn_clr = (g_form_sg_mode == START_GUARD_WIB) ? CLR_GOLD_NEON : CLR_CYAN_NEON;
@@ -5012,7 +5017,7 @@ void CreateDashboardUI()
    }
    
    // Row G3: Partial Close Configuration (y = upper_y + 216)
-   int row_g3_y = upper_y + 238;
+   int row_g3_y = upper_y + 248;
    CreateLabel("LBL_PARTIAL", root_x + 22, row_g3_y + 3, "PARTIAL:", CLR_TEXT_PURE, 8, true);
    string part_on_lbl = g_form_partial_on ? "ON" : "OFF";
    color  part_on_clr = g_form_partial_on ? CLR_BULL_NEON : CLR_TEXT_MED;
@@ -5038,7 +5043,7 @@ void CreateDashboardUI()
    CreateLabel("LBL_PARTIAL_HINT", root_x + 278, row_g3_y + 3, part_hint, CLR_TEXT_MED, 7, false);
    
    // Row H: Price Bounds with Grace Period Note (y = upper_y + 240)
-   int row_h_y = upper_y + 262;
+   int row_h_y = upper_y + 272;
    if(g_form_direction == TRADE_DIR_BOTH)
    {
       CreateLabel("LBL_BULL_MAX", root_x + 22, row_h_y + 3, "BUY BOUND:", CLR_BULL_NEON, 8, true);
@@ -5069,7 +5074,7 @@ void CreateDashboardUI()
       CreateLabel("LBL_GRACE_NOTE", root_x + 22, row_h_y + 24, "Detected: simbol default ALL (bisa diubah). Pending manual magic 0.", CLR_TEXT_MED, 7, false);
    
    // Row I: Form Action Buttons (y = upper_y + 290)
-   int row_i_y = upper_y + 312;
+   int row_i_y = upper_y + 322;
    if(g_editing_rule_idx >= 0)
    {
       CreateButton("BTN_SUBMIT_RULE", root_x + 22, row_i_y, 280, 28, "UPDATE RULE #" + IntegerToString(g_editing_rule_idx + 1), CLR_TAB_ACTIVE_BG, CLR_GOLD_NEON, CLR_GOLD_NEON);
@@ -5083,13 +5088,13 @@ void CreateDashboardUI()
    }
    
    // 1B. Live Simulation & Active Settings Box (Kanan) - Lebih Ramping & Bermanfaat
-   CreateRect("CARD_SIM_BOX", prev_x, upper_y, prev_w, 360, CLR_CANVAS_BG, CLR_BORDER_HARD);
+   CreateRect("CARD_SIM_BOX", prev_x, upper_y, prev_w, 378, CLR_CANVAS_BG, CLR_BORDER_HARD);
    CreateRect("SIM_BOX_TOP", prev_x, upper_y, prev_w, 24, CLR_CARD_BG, CLR_BORDER_HARD);
    CreateLabel("SIM_BOX_TITLE", prev_x + 10, upper_y + 5, "ACTIVE SETTINGS & TRAIL SIMULATION", CLR_CYAN_NEON, 8, true);
    CreateLabel("SIM_BOX_TAG", prev_x + prev_w - 95, upper_y + 5, "[LIVE ENGINE]", CLR_GOLD_NEON, 8, true);
    
    // ================= SECTION 2: RULES TABLE (BOTTOM) =================
-   int table_y = upper_y + 365;
+   int table_y = upper_y + 383;
    CreateRect("CARD_TABLE", root_x + 14, table_y, win_w - 28, 270, CLR_CANVAS_BG, CLR_BORDER_HARD);
    
    // Table Header Bar (Dynamic Sort Buttons)
@@ -5378,7 +5383,7 @@ void UpdateDashboardUI()
    int root_y  = 20;
    int win_w   = 1040;
    int upper_y = root_y + 44;
-   int table_y = upper_y + 365;
+   int table_y = upper_y + 383;
    int start_y = table_y + 28;
    
    RenderTableHeaders(root_x, table_y);

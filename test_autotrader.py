@@ -1835,7 +1835,8 @@ def check_v11_start_guard_be_postloss_partial_margin_realtime():
 def check_bound_repeat_signal():
     src = open(SRC).read()
     assert "sig_bound_repeat" in src and "InpDefaultSigBoundRepeat" in src
-    assert "BTN_SIG_BOUND" in src and "BoundRepeatOnClose" in src
+    assert "BTN_SIG_BOUND" in src and "LBL_BDX2" in src and "BoundRepeatOnClose" in src
+    assert "BDx2+HA" in src and "row_b2_y" in src
     assert "buy_bd_instant_gate" in src and "sell_bd_instant_gate" in src
     assert 'sig_name    = "BDx2"' in src
     assert 'COMBO: BDx2+HA' in src
