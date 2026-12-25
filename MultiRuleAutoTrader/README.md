@@ -37,6 +37,9 @@ Tersedia 3 kelompok sinyal pembalikan arah yang dapat dipilih secara fleksibel:
 
 ### 3. Flexible Price Bounds & Grace Period (Toleransi 1.5x TF)
 
+**BDx2:** 2× keluar bound searah lalu masuk lagi; entri ikut `DELAY MODE` (TF CLOSE atau % TF, 0% = awal lilin); ANY = close biasa, COMBO = close Heikin Ashi (`BDx2+HA`), tanpa STOCH.
+
+
 - **Filter Harga Fleksibel (`<`, `>`, `<=`, `>=`, Rentang `Min-Max`)**:
   - Mendukung operator pembanding langsung (cth: `< 1.0850`, `<= 1.0820`, `>= 1.0910`, `> 1.0900`).
   - Mendukung format rentang harga bolak-balik (cth: `4040-4078` sama dengan `4078-4040`).

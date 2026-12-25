@@ -4730,7 +4730,7 @@ void CreateDashboardUI()
    color bound_cl = g_form_sig_bound ? CLR_BEAR_NEON : CLR_TEXT_MED;
    string bound_txt = g_form_sig_bound ? "[x] BDx2 (2x keluar bound)" : "[ ] BDx2 (2x keluar bound)";
    CreateButton("BTN_SIG_BOUND", root_x + 85, row_b2_y, 200, 20, bound_txt, bound_bg, bound_cl, bound_cl);
-   CreateLabel("LBL_SIG_BOUND_HINT", root_x + 292, row_b2_y + 3, "Any: close biasa | Combo: close Heikin Ashi", CLR_TEXT_MED, 7, false);
+   CreateLabel("LBL_SIG_BOUND_HINT", root_x + 292, row_b2_y + 3, "Entri ikut DELAY mode; hitung close: Any biasa, Combo HA (0% = awal lilin)", CLR_TEXT_MED, 7, false);
 
    // Row C: Stop Loss Mode & Value / Target (y = upper_y + 94)
    int row_c_y = upper_y + 94;
@@ -7524,19 +7524,19 @@ void OnTick()
                   delay_gate_ok = true;
             }
             
-            if(g_rules[r].sig_bound_repeat && g_rules[r].delay_is_tf_close && delay_gate_ok && c == 0)
+            if(g_rules[r].sig_bound_repeat && delay_gate_ok && c == 0)
             {
                double br_c = 0.0;
                bool use_ha = (g_rules[r].signal_mode == SIGNAL_MODE_COMBO);
-               if(BoundRepeatBarClosePrice(sym, sig_tf, 1, use_ha, br_c))
-               {
-                  datetime closed_bt = (datetime)(cur_bar_open_time - sig_tf_sec);
-                  BoundRepeatOnClose(r, true, br_c, closed_bt);
-               }
+               int br_shift = g_rules[r].delay_is_tf_close ? 1 : 0;
+               datetime br_bar = g_rules[r].delay_is_tf_close
+                                 ? (datetime)(cur_bar_open_time - sig_tf_sec)
+                                 : cur_bar_open_time;
+               if(BoundRepeatBarClosePrice(sym, sig_tf, br_shift, use_ha, br_c))
+                  BoundRepeatOnClose(r, true, br_c, br_bar);
             }
             
-            bool buy_bd_instant = buy_bd_instant_gate;
-            if(!delay_gate_ok && !buy_bd_instant) continue;
+            if(!delay_gate_ok) continue;
             
             // Check Individual Signals for BUY
             bool buy_eng_valid   = false;
@@ -7583,7 +7583,7 @@ void OnTick()
                // Jika kedua paket aktif, menerima mana saja yang terbentuk duluan (or keduanya)
                bool p1_ok = (g_rules[r].sig_engulfing && buy_eng_valid && buy_stoch_valid);
                bool p2_ok = (g_rules[r].sig_hammer_ss && buy_hmr_valid && buy_stoch_valid);
-               bool p3_ok = (g_rules[r].sig_bound_repeat && buy_bd_instant);
+               bool p3_ok = (g_rules[r].sig_bound_repeat && buy_bd_instant_gate);
                
                if(p1_ok)
                {
@@ -7627,7 +7627,7 @@ void OnTick()
                   double dummy_anchor = ask - (atr_50 * 2.0);
                   chosen_sl   = ComputeStopLossPrice(sym, sig_tf, POSITION_TYPE_BUY, dummy_anchor, ask, spread, digits, g_rules[r].sl_mode, g_rules[r].sl_value, g_rules[r].sl_target_buy, g_rules[r].sl_target_sell, r);
                }
-               else if(buy_bd_instant)
+               else if(buy_bd_instant_gate)
                {
                   trigger_buy = true;
                   sig_name    = "BDx2";
@@ -7888,19 +7888,19 @@ void OnTick()
                   delay_gate_ok = true;
             }
             
-            if(g_rules[r].sig_bound_repeat && g_rules[r].delay_is_tf_close && delay_gate_ok && c == 0)
+            if(g_rules[r].sig_bound_repeat && delay_gate_ok && c == 0)
             {
                double br_c = 0.0;
                bool use_ha = (g_rules[r].signal_mode == SIGNAL_MODE_COMBO);
-               if(BoundRepeatBarClosePrice(sym, sig_tf, 1, use_ha, br_c))
-               {
-                  datetime closed_bt = (datetime)(cur_bar_open_time - sig_tf_sec);
-                  BoundRepeatOnClose(r, false, br_c, closed_bt);
-               }
+               int br_shift = g_rules[r].delay_is_tf_close ? 1 : 0;
+               datetime br_bar = g_rules[r].delay_is_tf_close
+                                 ? (datetime)(cur_bar_open_time - sig_tf_sec)
+                                 : cur_bar_open_time;
+               if(BoundRepeatBarClosePrice(sym, sig_tf, br_shift, use_ha, br_c))
+                  BoundRepeatOnClose(r, false, br_c, br_bar);
             }
             
-            bool sell_bd_instant = sell_bd_instant_gate;
-            if(!delay_gate_ok && !sell_bd_instant) continue;
+            if(!delay_gate_ok) continue;
             
             // Check Individual Signals for SELL
             bool sell_eng_valid   = false;
@@ -7947,7 +7947,7 @@ void OnTick()
                // Jika kedua paket aktif, menerima mana saja yang terbentuk duluan (or keduanya)
                bool p1_ok = (g_rules[r].sig_engulfing && sell_eng_valid && sell_stoch_valid);
                bool p2_ok = (g_rules[r].sig_hammer_ss && sell_ss_valid  && sell_stoch_valid);
-               bool p3_ok = (g_rules[r].sig_bound_repeat && sell_bd_instant);
+               bool p3_ok = (g_rules[r].sig_bound_repeat && sell_bd_instant_gate);
                
                if(p1_ok)
                {
@@ -7990,7 +7990,7 @@ void OnTick()
                   double dummy_anchor = bid + (atr_50 * 2.0);
                   chosen_sl    = ComputeStopLossPrice(sym, sig_tf, POSITION_TYPE_SELL, dummy_anchor, bid, spread, digits, g_rules[r].sl_mode, g_rules[r].sl_value, g_rules[r].sl_target_buy, g_rules[r].sl_target_sell, r);
                }
-               else if(sell_bd_instant)
+               else if(sell_bd_instant_gate)
                {
                   trigger_sell = true;
                   sig_name     = "BDx2";
