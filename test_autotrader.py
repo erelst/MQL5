@@ -1840,6 +1840,8 @@ def check_detected_mode_manual_pending():
     assert "DetectedPurgeChildrenBySourceId" in src and "DetectedRuleTfTag" in src
     assert "DetectedRunDeferredPurge" in src and "g_detected_deferred_purge_sid" in src
     assert "DetectedFindChildByParentLevel" in src and "kuota max order" in src
+    assert "DetectedSymbolsMatch" in src and "DetectedPendingRangeMatchesChild" in src
+    assert "void DetectedTryAdoptManualPending(const ulong order_ticket)" in src
     assert "StringFormat(\"%dx\", mo)" in src or 'StringFormat("%dx", mo)' in src
     assert "bool                 detected_mode" in src
     assert "BTN_DIR_DETECTED" in src and "BTN_DET_PEND" in src
@@ -1857,7 +1859,7 @@ def check_detected_mode_manual_pending():
     assert "penanda" in src and "DetectedRemoveChildRule" in src and "penanda #%I64u hilang" in src
     assert "detected_parent_idx >= 0) return false" in src
     assert "DetectedHandoffToMarker" in src and "0.5 * atr_full" in src
-    assert "child.max_orders = 1" in src
+    assert "child.max_orders = (pmax > 0) ? pmax : 1" in src
     assert "DetectedMarkerTakeProfit" in src and "DetectedMarkerComment" in src
     assert "DetectedPurgeIdleChildrenOnSymbol" in src
     assert "2.0 * atr_full" in src

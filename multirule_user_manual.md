@@ -129,7 +129,9 @@ Seluruh kejadian penting — mulai dari pembukaan order lengkap dengan komentar 
 
 Volume atau risiko pada pending manual **tidak dipakai**. Begitu child masuk sistem (sinyal EA membuka posisi, atau penanda terisi), lot, SL, TP, trail, dan partial mengikuti **parent**.
 
-Kuota entri **child** (`max order` pada baris `└`) **bukan** field `MAX` di form parent. Awalnya **1×** per level (simbol + tipe pending + **harga persis sama**). **Bukan** rule parent baru: pasang lagi pending manual di **titik yang sama** → EA **menaikkan** `max order` child yang sudah ada (+1), memperbarui penanda, **tanpa** baris child ganda.
+Kuota entri **child** (kolom `MAX` pada baris `└`) **mengikuti parent** saat child pertama dibuat: parent **`MAX = N`** → child mulai **Nx**; parent **UNL** → child mulai **1x**. Level = simbol + tipe pending + **harga persis sama** + **SL/rentang sama** (keduanya tanpa SL, atau SL identik untuk bound rentang).
+
+**Menambah kuota tanpa rule baru:** pasang lagi pending manual di **titik yang sama** (sesuai level di atas) → EA **`max_orders` child +1**, komentar penanda diperbarui (`2x`, `3x`, …), **tanpa** baris child ganda.
 
 Komentar penanda memuat kuota, mis. `>4070 M5 2x` (= hingga **2** entri sinyal pada child itu). Setelah kuota habis atau menang perlombaan multi-parent, child/penanda grup dibersihkan. Level baru (harga atau tipe beda) → child baru **1×**.
 

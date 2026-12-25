@@ -423,6 +423,7 @@ void DetectedRemoveParentAndChildren(const int parent_idx);
 void DetectedRemoveChildRule(const int child_idx);
 void DetectedRunDeferredPurge();
 void DetectedRefreshMarkerPending(const int child_idx);
+void DetectedSyncChildrenConfigFromParent(const int parent_idx);
 string FindExactOrMarketWatchSymbol(string input_sym);
 bool EvaluatePriceFilter(double price, string filter_str);
 double ParseDoubleClean(string text);
@@ -2236,8 +2237,34 @@ bool DetectedAnchorPricesMatch(const string sym, const double a, const double b,
    return (MathAbs(na - nb) <= pt * 0.5);
 }
 
+bool DetectedSymbolsMatch(const string sym_a, const string sym_b)
+{
+   string a = FindExactOrMarketWatchSymbol(sym_a);
+   if(a == "") a = sym_a;
+   string b = FindExactOrMarketWatchSymbol(sym_b);
+   if(b == "") b = sym_b;
+   if(StringCompare(a, b, false) == 0) return true;
+   string au = a; StringToUpper(au);
+   string bu = b; StringToUpper(bu);
+   if(StringFind(bu, au) == 0 || StringFind(au, bu) == 0) return true;
+   return false;
+}
+
+bool DetectedPendingRangeMatchesChild(const int child_idx, const double user_p, const double user_sl, const int digits)
+{
+   if(!IsDetectedChildRule(child_idx)) return false;
+   bool want_range = (user_sl > 0.0);
+   if(g_rules[child_idx].detected_has_range != want_range) return false;
+   if(!want_range) return true;
+   double w = MathAbs(user_p - user_sl);
+   bool high = (user_sl > user_p);
+   string sym = g_rules[child_idx].symbol;
+   if(!DetectedAnchorPricesMatch(sym, g_rules[child_idx].detected_range_width, w, digits)) return false;
+   return (g_rules[child_idx].detected_range_high_side == high);
+}
+
 int DetectedFindChildByParentLevel(const int parent_idx, const string sym, const ENUM_ORDER_TYPE ot,
-                                   const double anchor_price, const int digits)
+                                   const double anchor_price, const double user_sl, const int digits)
 {
    if(parent_idx < 0) return -1;
    for(int i = 0; i < ArraySize(g_rules); i++)
@@ -2245,8 +2272,9 @@ int DetectedFindChildByParentLevel(const int parent_idx, const string sym, const
       if(!IsDetectedChildRule(i)) continue;
       if(g_rules[i].detected_parent_idx != parent_idx) continue;
       if(g_rules[i].detected_marker_type != ot) continue;
-      if(StringCompare(g_rules[i].symbol, sym, false) != 0) continue;
+      if(!DetectedSymbolsMatch(g_rules[i].symbol, sym)) continue;
       if(!DetectedAnchorPricesMatch(sym, g_rules[i].detected_anchor_price, anchor_price, digits)) continue;
+      if(!DetectedPendingRangeMatchesChild(i, anchor_price, user_sl, digits)) continue;
       return i;
    }
    return -1;
@@ -2524,7 +2552,8 @@ void DetectedCopyTemplateFromParent(const int parent_idx, AutoTraderRule &child)
    child.detected_marker_price = 0.0;
    child.detected_race_winner = false;
    child.orders_opened_count = 0;
-   child.max_orders = 1; // ponytail: child = satu siklus; parent UNL tidak menurun
+   int pmax = g_rules[parent_idx].max_orders;
+   child.max_orders = (pmax > 0) ? pmax : 1;
    child.active = true;
    child.bull_bound_entered_time = 0;
    child.bear_bound_entered_time = 0;
@@ -2641,19 +2670,29 @@ void DetectedPurgeIdleChildrenOnSymbol(const string sym, const int keep_child_id
    }
 }
 
-void DetectedTryAdoptManualPending(const int parent_idx, const ulong order_ticket)
+void DetectedSyncChildrenConfigFromParent(const int parent_idx)
 {
-   if(!IsDetectedParentRule(parent_idx) || !g_rules[parent_idx].active) return;
-   if(!TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) || !MQLInfoInteger(MQL_TRADE_ALLOWED))
+   if(!IsDetectedParentRule(parent_idx)) return;
+   for(int i = 0; i < ArraySize(g_rules); i++)
    {
-      static datetime s_det_algot_warn = 0;
-      if(TimeCurrent() - s_det_algot_warn >= 60)
-      {
-         s_det_algot_warn = TimeCurrent();
-         Print("Detected Mode: nyalakan Algo Trading (tombol AutoTrading + izin pada EA) agar pending manual bisa di-adopt.");
-      }
-      return;
+      if(!IsDetectedChildRule(i) || g_rules[i].detected_parent_idx != parent_idx) continue;
+      g_rules[i].enable_trail        = g_rules[parent_idx].enable_trail;
+      g_rules[i].enable_partial      = g_rules[parent_idx].enable_partial;
+      g_rules[i].partial_mode        = g_rules[parent_idx].partial_mode;
+      g_rules[i].partial_value       = g_rules[parent_idx].partial_value;
+      g_rules[i].trail_max_dist      = g_rules[parent_idx].trail_max_dist;
+      g_rules[i].atr_multiplier      = g_rules[parent_idx].atr_multiplier;
+      g_rules[i].trail_be_rem_dist_pct = g_rules[parent_idx].trail_be_rem_dist_pct;
+      g_rules[i].trail_ext_rem_dist_pct = g_rules[parent_idx].trail_ext_rem_dist_pct;
+      g_rules[i].be_mode             = g_rules[parent_idx].be_mode;
+      g_rules[i].trail_be_profit_mult = g_rules[parent_idx].trail_be_profit_mult;
+      SyncTrackingConfigForRule(i);
+      DetectedRefreshMarkerPending(i);
    }
+}
+
+void DetectedTryAdoptManualPending(const ulong order_ticket)
+{
    if(DetectedFindChildBySourceId(order_ticket) >= 0) return;
    if(!DetectedOrderInfoSelectByTicket(order_ticket)) return;
    ulong o_magic = m_order.Magic();
@@ -2664,58 +2703,38 @@ void DetectedTryAdoptManualPending(const int parent_idx, const ulong order_ticke
    }
    string sym = m_order.Symbol();
    SymbolSelect(sym, true);
-   if(!DetectedParentSymbolMatch(parent_idx, sym)) return;
    ENUM_ORDER_TYPE ot = m_order.OrderType();
    if(!DetectedOrderTypeOk(ot)) return;
-   if(!DetectedParentPendingOk(parent_idx, ot)) return;
 
    double user_p = m_order.PriceOpen();
    double user_sl = m_order.StopLoss();
    int digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
 
-   if(!DetectedDeleteManualPending(order_ticket))
+   bool any_parent = false;
+   for(int p0 = 0; p0 < ArraySize(g_rules); p0++)
    {
-      PrintFormat("Detected: cannot delete manual pending %I64u err=%d %s", order_ticket, GetLastError(), m_trade.ResultRetcodeDescription());
+      if(!IsDetectedParentRule(p0) || !g_rules[p0].active) continue;
+      if(!DetectedParentSymbolMatch(p0, sym)) continue;
+      if(!DetectedParentPendingOk(p0, ot)) continue;
+      any_parent = true;
+      break;
+   }
+   if(!any_parent) return;
+
+   if(!TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) || !MQLInfoInteger(MQL_TRADE_ALLOWED))
+   {
+      static datetime s_det_algot_warn = 0;
+      if(TimeCurrent() - s_det_algot_warn >= 60)
+      {
+         s_det_algot_warn = TimeCurrent();
+         Print("Detected Mode: nyalakan Algo Trading (tombol AutoTrading + izin pada EA) agar pending manual bisa di-adopt.");
+      }
       return;
    }
 
-   int digits_g = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
-   bool bump_only = true;
-   for(int pb = 0; pb < ArraySize(g_rules); pb++)
+   if(!DetectedDeleteManualPending(order_ticket))
    {
-      if(!IsDetectedParentRule(pb) || !g_rules[pb].active) continue;
-      if(!DetectedParentSymbolMatch(pb, sym)) continue;
-      if(!DetectedParentPendingOk(pb, ot)) continue;
-      if(DetectedFindChildByParentLevel(pb, sym, ot, user_p, digits_g) < 0)
-      {
-         bump_only = false;
-         break;
-      }
-   }
-
-   if(bump_only)
-   {
-      bool bumped = false;
-      for(int p = 0; p < ArraySize(g_rules); p++)
-      {
-         if(!IsDetectedParentRule(p) || !g_rules[p].active) continue;
-         if(!DetectedParentSymbolMatch(p, sym)) continue;
-         if(!DetectedParentPendingOk(p, ot)) continue;
-         int cidx = DetectedFindChildByParentLevel(p, sym, ot, user_p, digits_g);
-         if(cidx < 0) continue;
-         if(g_rules[cidx].max_orders <= 0) g_rules[cidx].max_orders = 1;
-         g_rules[cidx].max_orders++;
-         g_rules[cidx].active = true;
-         DetectedRefreshMarkerPending(cidx);
-         bumped = true;
-         PrintFormat("Detected: parent #%d child #%d %s kuota max order -> %dx (level sama)",
-                     p + 1, cidx + 1, sym, g_rules[cidx].max_orders);
-      }
-      if(bumped)
-      {
-         SaveStateToFile();
-         UpdateDashboardUI();
-      }
+      PrintFormat("Detected: cannot delete manual pending %I64u err=%d %s", order_ticket, GetLastError(), m_trade.ResultRetcodeDescription());
       return;
    }
 
@@ -2726,15 +2745,15 @@ void DetectedTryAdoptManualPending(const int parent_idx, const ulong order_ticke
       if(!DetectedParentSymbolMatch(p, sym)) continue;
       if(!DetectedParentPendingOk(p, ot)) continue;
 
-      int exist_c = DetectedFindChildByParentLevel(p, sym, ot, user_p, digits);
+      int exist_c = DetectedFindChildByParentLevel(p, sym, ot, user_p, user_sl, digits);
       if(exist_c >= 0)
       {
-         if(g_rules[exist_c].max_orders <= 0) g_rules[exist_c].max_orders = 1;
          g_rules[exist_c].max_orders++;
          g_rules[exist_c].active = true;
          DetectedRefreshMarkerPending(exist_c);
          any = true;
-         PrintFormat("Detected: parent #%d child #%d kuota max order -> %dx", p + 1, exist_c + 1, g_rules[exist_c].max_orders);
+         PrintFormat("Detected: parent #%d child #%d %s kuota max order -> %dx (level sama)",
+                     p + 1, exist_c + 1, sym, g_rules[exist_c].max_orders);
          continue;
       }
 
@@ -2772,9 +2791,9 @@ void DetectedTryAdoptManualPending(const int parent_idx, const ulong order_ticke
          PrintFormat("Detected: parent #%d child #%d penanda gagal err=%d %s", p + 1, child_idx + 1, GetLastError(), m_trade.ResultRetcodeDescription());
       SyncTrackingConfigForRule(child_idx);
       any = true;
-      PrintFormat("Detected: parent #%d child #%d %s bound=%s tf=%s marker=%I64u",
+      PrintFormat("Detected: parent #%d child #%d %s bound=%s tf=%s mo=%dx marker=%I64u",
                   p + 1, child_idx + 1, sym, DetectedChildBoundLabel(child_idx), DetectedRuleTfTag(child_idx),
-                  g_rules[child_idx].detected_marker_ticket);
+                  g_rules[child_idx].max_orders, g_rules[child_idx].detected_marker_ticket);
    }
 
    if(any)
@@ -2823,19 +2842,30 @@ void DetectedReconcileMarkerTicket(const int child_idx)
 {
    if(DetectedOrderAlive(g_rules[child_idx].detected_marker_ticket)) return;
    string sym = g_rules[child_idx].symbol;
-   string needle = StringFormat("R%d", child_idx + 1);
+   double mk_p = g_rules[child_idx].detected_marker_price;
+   ulong best_t = 0;
+   double best_d = 1.0e18;
    for(int i = OrdersTotal() - 1; i >= 0; i--)
    {
       if(!DetectedSelectOrderPoolIndex(i)) continue;
       ulong t = m_order.Ticket();
       if(t == 0) continue;
       if(m_order.Magic() != InpMagicNumber) continue;
-      if(m_order.Symbol() != sym) continue;
-      if(StringFind(m_order.Comment(), needle) < 0) continue;
+      if(!DetectedSymbolsMatch(m_order.Symbol(), sym)) continue;
       if(StringFind(m_order.Comment(), MR_DET_COMMENT_TAG) < 0) continue;
-      g_rules[child_idx].detected_marker_ticket = t;
-      g_rules[child_idx].detected_marker_price = m_order.PriceOpen();
-      return;
+      if(m_order.OrderType() != g_rules[child_idx].detected_marker_type) continue;
+      double op = m_order.PriceOpen();
+      double d = (mk_p > 0.0) ? MathAbs(op - mk_p) : 0.0;
+      double pt = SymbolInfoDouble(sym, SYMBOL_POINT);
+      if(pt <= 0) pt = _Point;
+      if(mk_p > 0.0 && d > pt * 3.0) continue;
+      if(d < best_d) { best_d = d; best_t = t; }
+   }
+   if(best_t > 0)
+   {
+      g_rules[child_idx].detected_marker_ticket = best_t;
+      if(DetectedOrderInfoSelectByTicket(best_t))
+         g_rules[child_idx].detected_marker_price = m_order.PriceOpen();
    }
 }
 
@@ -2895,16 +2925,14 @@ void ProcessDetectedModeEngine()
    }
 
    for(int p = 0; p < ArraySize(g_rules); p++)
+      if(IsDetectedParentRule(p) && g_rules[p].active)
+         DetectedDiagPendingScan(p);
+   for(int o = OrdersTotal() - 1; o >= 0; o--)
    {
-      if(!IsDetectedParentRule(p) || !g_rules[p].active) continue;
-      DetectedDiagPendingScan(p);
-      for(int o = OrdersTotal() - 1; o >= 0; o--)
-      {
-         if(!DetectedSelectOrderPoolIndex(o)) continue;
-         ulong t = m_order.Ticket();
-         if(t == 0) continue;
-         DetectedTryAdoptManualPending(p, t);
-      }
+      if(!DetectedSelectOrderPoolIndex(o)) continue;
+      ulong otkt = m_order.Ticket();
+      if(otkt == 0) continue;
+      DetectedTryAdoptManualPending(otkt);
    }
 
    for(int c = 0; c < ArraySize(g_rules); c++)
@@ -6723,6 +6751,8 @@ void OnChartEvent(const int id,
         g_selected_rule_idx = target_idx;
          g_editing_rule_idx  = -1;
          SyncTrackingConfigForRule(target_idx);
+         if(IsDetectedParentRule(target_idx))
+            DetectedSyncChildrenConfigFromParent(target_idx);
          SaveStateToFile();
          CreateDashboardUI();
          if(g_form_direction == TRADE_DIR_DETECTED || g_rules[target_idx].detected_mode)
