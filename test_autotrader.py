@@ -1838,7 +1838,7 @@ def check_bound_repeat_signal():
     assert "BTN_SIG_BOUND" in src and "BoundRepeatOnClose" in src
     assert "buy_bd_instant_gate" in src and "sell_bd_instant_gate" in src
     assert 'sig_name    = "BDx2"' in src
-    assert 'COMBO: BDx2' in src
+    assert 'COMBO: BDx2+HA' in src
     assert "p3_ok = (g_rules[r].sig_bound_repeat && buy_bd_instant)" in src
     assert "FileWriteInteger(handle, 14)" in src and "state_ver >= 14" in src
     print("test_bound_repeat_signal: OK (UI, persist v14, OnTick gates)")

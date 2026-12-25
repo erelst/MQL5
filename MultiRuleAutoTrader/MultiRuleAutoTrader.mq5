@@ -3303,7 +3303,7 @@ string GetShortSignalCode(string sig_name)
    {
       if(StringFind(sig_name, "ENG") >= 0) return "CB:ENG";
       if(StringFind(sig_name, "HAMMER") >= 0) return "CB:HMR";
-      if(StringFind(sig_name, "BOUND") >= 0) return "CB:BDx2";
+      if(StringFind(sig_name, "BDx2+HA") >= 0) return "CB:BDHA";
       if(StringFind(sig_name, "SHOOTING") >= 0) return "CB:SS";
       return "COMBO";
    }
@@ -7600,7 +7600,7 @@ void OnTick()
                else if(p3_ok)
                {
                   trigger_buy = true;
-                  sig_name    = "COMBO: BDx2";
+                  sig_name    = "COMBO: BDx2+HA";
                   double dummy_anchor = ask - (atr_50 * 2.0);
                   chosen_sl   = ComputeStopLossPrice(sym, sig_tf, POSITION_TYPE_BUY, dummy_anchor, ask, spread, digits, g_rules[r].sl_mode, g_rules[r].sl_value, g_rules[r].sl_target_buy, g_rules[r].sl_target_sell, r);
                }
@@ -7964,7 +7964,7 @@ void OnTick()
                else if(p3_ok)
                {
                   trigger_sell = true;
-                  sig_name     = "COMBO: BDx2";
+                  sig_name     = "COMBO: BDx2+HA";
                   double dummy_anchor = bid + (atr_50 * 2.0);
                   chosen_sl    = ComputeStopLossPrice(sym, sig_tf, POSITION_TYPE_SELL, dummy_anchor, bid, spread, digits, g_rules[r].sl_mode, g_rules[r].sl_value, g_rules[r].sl_target_buy, g_rules[r].sl_target_sell, r);
                }
