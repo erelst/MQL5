@@ -124,8 +124,7 @@ Seluruh kejadian penting — mulai dari pembukaan order lengkap dengan komentar 
 
 ### 8.1 Menyalakan aturan induk
 
-1. Susun aturan seperti biasa (sinyal, lot, SL, TP, trail, partial, *Start Guard*, dan seterusnya).
-2. Pilih **`DETECTED`** di baris arah (sebelah BUY & SELL / BUY ONLY / SELL ONLY). Simbol default menjadi **`ALL`** (bukan simbol broker, melainkan **cakupan scan** semua simbol akun); Anda bisa mengubahnya ke simbol tunggal (mis. `XAUUSD`).
+1. Pilih **`DETECTED`** di baris arah — form mengisi default induk: **MAX UNL**, **TP RR 1.2**, **CONT ON**, **Multi-TP 1**, **TRAIL OFF**, **DELAY TF CLOSE**, **PARTIAL OFF**, **Start Guard timer 00:00** (siap entri tanpa tunggu). Simbol default **`ALL`** (bukan simbol broker, melainkan **cakupan scan** semua simbol akun); Anda bisa mengubahnya ke simbol tunggal (mis. `XAUUSD`).
 3. Di baris **BOUNDS**, siklus jenis pending yang di-adopt: **Limit & Stop** (default), **Limit Only**, atau **Stop Only** (berlaku buy dan sell).
 4. Tekan **`+ ADD AUTO TRADER RULE`**. Parent ditandai **`*`** dan tipe **`DET PARENT`**, arah kolom **`DETECTED`**.
 

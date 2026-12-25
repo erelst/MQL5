@@ -1882,6 +1882,8 @@ def check_detected_mode_manual_pending():
     assert "child.max_orders = (pmax > 0) ? pmax : 1" in src
     assert "DetectedMarkerTakeProfit" in src and "DetectedMarkerComment" in src
     assert "DetectedPurgeIdleChildrenOnSymbol" in src
+    assert "ApplyDetectedParentFormDefaults" in src and "g_form_rr           = 1.2" in src
+    assert "ApplyDetectedParentFormDefaults();" in src
     assert "2.0 * atr_full" in src
 
     assert "ORDER_TYPE_SELL_LIMIT" in src and "ORDER_TYPE_BUY_LIMIT" in src

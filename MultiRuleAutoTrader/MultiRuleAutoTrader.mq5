@@ -2369,6 +2369,23 @@ void InitDetectedFields(AutoTraderRule &rule)
    rule.detected_race_winner       = false;
 }
 
+
+void ApplyDetectedParentFormDefaults()
+{
+   g_form_max_orders   = 0;
+   g_form_rr           = 1.2;
+   g_form_tp_mode      = TP_MODE_RR;
+   g_form_continuation = true;
+   g_form_multi_tp     = 1;
+   g_form_trail_on     = false;
+   g_form_delay_close  = true;
+   g_form_partial_on   = false;
+   g_form_sg_mode      = START_GUARD_TIMER;
+   g_form_sg_hour      = 0;
+   g_form_sg_min       = 0;
+   g_form_sg_sec       = 0;
+}
+
 bool DetectedParentSymbolMatch(const int parent, const string sym)
 {
    string ps = g_rules[parent].symbol;
@@ -6515,6 +6532,7 @@ void OnChartEvent(const int id,
            g_form_direction = TRADE_DIR_DETECTED;
            g_form_sym = "ALL";
            if(g_form_det_pend < DET_PEND_BOTH || g_form_det_pend > DET_PEND_STOP) g_form_det_pend = DET_PEND_BOTH;
+           ApplyDetectedParentFormDefaults();
         }
          if(g_form_direction != TRADE_DIR_DETECTED)
          {
