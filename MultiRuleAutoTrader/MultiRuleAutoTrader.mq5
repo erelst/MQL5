@@ -2517,6 +2517,65 @@ bool DetectedShouldHandoff(const int child_idx, const double marker_p, const dou
    return (out_dist <= out_near);
 }
 
+void DetectedChildRangeLoHi(const int child_idx, const int digits, double &lo, double &hi)
+{
+   lo = 0.0;
+   hi = 0.0;
+   if(child_idx < 0 || child_idx >= ArraySize(g_rules)) return;
+   double anchor = g_rules[child_idx].detected_anchor_price;
+   lo = anchor;
+   hi = anchor;
+   if(!g_rules[child_idx].detected_has_range) return;
+   double w = g_rules[child_idx].detected_range_width;
+   if(g_rules[child_idx].detected_range_high_side)
+   {
+      lo = anchor;
+      hi = NormalizeDouble(anchor + w, digits);
+   }
+   else
+   {
+      lo = NormalizeDouble(anchor - w, digits);
+      hi = anchor;
+   }
+}
+
+double DetectedMarkerOffsetBasePrice(const int child_idx, const int digits)
+{
+   double lo = 0.0, hi = 0.0;
+   DetectedChildRangeLoHi(child_idx, digits, lo, hi);
+   if(!IsDetectedChildRule(child_idx)) return 0.0;
+   ENUM_ORDER_TYPE ot = g_rules[child_idx].detected_marker_type;
+   if(!g_rules[child_idx].detected_has_range)
+      return g_rules[child_idx].detected_anchor_price;
+   if(ot == ORDER_TYPE_SELL_LIMIT || ot == ORDER_TYPE_BUY_STOP) return hi;
+   if(ot == ORDER_TYPE_BUY_LIMIT || ot == ORDER_TYPE_SELL_STOP) return lo;
+   return g_rules[child_idx].detected_anchor_price;
+}
+
+double DetectedMarkerPriceForChild(const int child_idx, const double atr_full)
+{
+   if(!IsDetectedChildRule(child_idx)) return 0.0;
+   string sym = g_rules[child_idx].symbol;
+   ENUM_ORDER_TYPE ot = g_rules[child_idx].detected_marker_type;
+   int digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
+   double base_p = DetectedMarkerOffsetBasePrice(child_idx, digits);
+   if(base_p <= 0.0) return 0.0;
+   SymbolSelect(sym, true);
+   if(!m_symbol_info.Name(sym)) return base_p;
+   m_symbol_info.RefreshRates();
+   double spread = m_symbol_info.Ask() - m_symbol_info.Bid();
+   if(spread < 0.0) spread = 0.0;
+   double d = DetectedMarkerOffsetDist(sym, atr_full, spread);
+   switch(ot)
+   {
+      case ORDER_TYPE_SELL_LIMIT: return NormalizeDouble(base_p + d, digits);
+      case ORDER_TYPE_BUY_LIMIT:  return NormalizeDouble(base_p - d, digits);
+      case ORDER_TYPE_SELL_STOP:  return NormalizeDouble(base_p - d, digits);
+      case ORDER_TYPE_BUY_STOP:   return NormalizeDouble(base_p + d, digits);
+      default: return base_p;
+   }
+}
+
 double DetectedMarkerPriceFromUser(const string sym, const ENUM_ORDER_TYPE ot, const double user_p, const double atr_full, const int digits)
 {
    SymbolSelect(sym, true);
@@ -2711,8 +2770,7 @@ void DetectedHandoffToMarker(const int child_idx, const double atr_full)
    g_rules[child_idx].bear_bound_exit_time = 0;
 
    int digits = (int)SymbolInfoInteger(g_rules[child_idx].symbol, SYMBOL_DIGITS);
-   ENUM_ORDER_TYPE ot = g_rules[child_idx].detected_marker_type;
-   double new_marker = DetectedMarkerPriceFromUser(sym, ot, marker_p, atr_full, digits);
+   double new_marker = DetectedMarkerPriceForChild(child_idx, atr_full);
    g_rules[child_idx].detected_marker_price = new_marker;
    DetectedPlaceMarkerPending(child_idx);
    SaveStateToFile();
@@ -2863,7 +2921,6 @@ void DetectedTryAdoptManualPending(const ulong order_ticket)
          child.detected_range_width = MathAbs(user_p - user_sl);
          child.detected_range_high_side = (user_sl > user_p);
       }
-      child.detected_marker_price = DetectedMarkerPriceFromUser(sym, ot, user_p, atr_full, digits);
       child.detected_race_winner = true;
 
       int insert_at = p + 1;
@@ -2872,6 +2929,7 @@ void DetectedTryAdoptManualPending(const ulong order_ticket)
       DetectedInsertRuleAt(insert_at, child);
       int child_idx = insert_at;
       DetectedApplyBounds(child_idx);
+      g_rules[child_idx].detected_marker_price = DetectedMarkerPriceForChild(child_idx, atr_full);
       if(!DetectedPlaceMarkerPending(child_idx))
          PrintFormat("Detected: parent #%d child #%d penanda gagal err=%d %s", p + 1, child_idx + 1, GetLastError(), m_trade.ResultRetcodeDescription());
       SyncTrackingConfigForRule(child_idx);

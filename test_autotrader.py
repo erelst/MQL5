@@ -1863,6 +1863,7 @@ def check_detected_mode_manual_pending():
     assert "MR_DET_HANDOFF_SPREAD_MULT" in src
     assert "ORDER_TIME_GTC, 0, cmt" in src
     assert "DetectedModifyMarkerComment" in src and "TRADE_ACTION_MODIFY" in src
+    assert "DetectedMarkerPriceForChild" in src and "DetectedMarkerOffsetBasePrice" in src
     assert "child.max_orders = (pmax > 0) ? pmax : 1" in src
     assert "DetectedMarkerTakeProfit" in src and "DetectedMarkerComment" in src
     assert "DetectedPurgeIdleChildrenOnSymbol" in src

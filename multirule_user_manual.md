@@ -166,16 +166,13 @@ Untuk setiap pending (termasuk yang sudah ada saat EA dimuat ulang):
 | Buy stop | `BUY BOUND`: harga **>** level pending | Rentang **min–max** |
 | Sell stop | `SELL BOUND`: harga **<** level pending | Rentang **min–max** |
 
-Lebar rentang (jarak pending–SL) **dipertahankan** saat bound digeser ke penanda berikutnya (§8.5).
+Lebar rentang (jarak pending–SL) **dipertahankan** saat bound digeser ke penanda berikutnya (§8.5). Anchor logis child tetap di harga pending saat adopt; bila bound berupa rentang, **jarak pemasangan penanda** (2×ATR) dihitung dari **ujung terjauh** rentang: sell limit dan buy stop dari **harga tertinggi** band, buy limit dan sell stop dari **harga terendah**, supaya penanda tidak terlalu dekat ke pasar.
 
 Grace **1,5× timeframe** dan penguncian pasca-rugi (§4) tetap berlaku pada child seperti aturan biasa.
 
 ### 8.4 Penanda pending EA (marker)
 
-Setelah adopt, EA membuka **pending penanda** sejenis dengan order Anda, **menjauh dari pasar** sejauh **2 × ATR(14)** penuh pada timeframe aturan:
-
-- Sell limit / buy stop → penanda **di atas** level pending awal.
-- Buy limit / sell stop → penanda **di bawah** level pending awal.
+Setelah adopt, EA membuka **pending penanda** sejenis dengan order Anda, **menjauh dari pasar** sejauh **2 × ATR(14)** penuh pada timeframe aturan dari titik acuan berikut: tanpa SL, acuan = harga pending; dengan SL (bound rentang), acuan = ujung terjauh rentang (sell limit / buy stop → tertinggi; buy limit / sell stop → terendah), lalu penanda ditempatkan **di atas** (sell limit, buy stop) atau **di bawah** (buy limit, sell stop) acuan itu. Handoff memakai aturan yang sama setelah anchor bergeser.
 
 Penanda memakai magic EA (`882201`), lot minimal simbol, SL **50% ATR**, **TP pada harga pending manual awal** (hanya sebagai penanda visual, bukan target trading child), dan komentar pending memuat **Price Bound** + **TF** aturan (mis. `>4070 M5` atau `>4070 M5+M1` bila fallback M1 ON pada parent M5; rentang `4040-4078`). Jika penanda terisi sebelum handoff, posisi itu tetap dikelola EA (trail, partial, dan seterusnya).
 
