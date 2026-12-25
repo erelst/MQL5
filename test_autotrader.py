@@ -1861,7 +1861,8 @@ def check_detected_mode_manual_pending():
     assert "DetectedHandoffToMarker" in src and "DetectedShouldHandoff" in src
     assert "DetectedHandoffNearDist" in src and "DetectedClosedBarTrueRange" in src
     assert "MR_DET_HANDOFF_SPREAD_MULT" in src
-    assert "ORDER_TIME_GTC, 0, 0, cmt" in src
+    assert "ORDER_TIME_GTC, 0, cmt" in src
+    assert "DetectedModifyMarkerComment" in src and "TRADE_ACTION_MODIFY" in src
     assert "child.max_orders = (pmax > 0) ? pmax : 1" in src
     assert "DetectedMarkerTakeProfit" in src and "DetectedMarkerComment" in src
     assert "DetectedPurgeIdleChildrenOnSymbol" in src

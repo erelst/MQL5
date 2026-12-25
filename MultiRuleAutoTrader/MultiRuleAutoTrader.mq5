@@ -2117,6 +2117,30 @@ bool DetectedDeleteManualPending(const ulong ticket)
    return false;
 }
 
+bool DetectedModifyMarkerComment(const ulong ticket, const string cmt)
+{
+   if(!DetectedOrderInfoSelectByTicket(ticket)) return false;
+   MqlTradeRequest req;
+   MqlTradeResult res;
+   ZeroMemory(req);
+   ZeroMemory(res);
+   req.action     = TRADE_ACTION_MODIFY;
+   req.order      = ticket;
+   req.symbol     = m_order.Symbol();
+   req.price      = m_order.PriceOpen();
+   req.sl         = m_order.StopLoss();
+   req.tp         = m_order.TakeProfit();
+   req.type       = m_order.OrderType();
+   req.type_time  = (ENUM_ORDER_TYPE_TIME)m_order.TypeTime();
+   req.expiration = m_order.TimeExpiration();
+   req.magic      = InpMagicNumber;
+   req.comment    = cmt;
+   m_trade.SetTypeFillingBySymbol(req.symbol);
+   if(OrderSend(req, res) && res.retcode == TRADE_RETCODE_DONE)
+      return true;
+   return false;
+}
+
 bool DetectedOrderInfoSelectByTicket(const ulong ticket)
 {
    if(ticket == 0) return false;
@@ -2293,9 +2317,8 @@ void DetectedRefreshMarkerPending(const int child_idx)
          string cmt = DetectedMarkerComment(child_idx);
          if(StringCompare(m_order.Comment(), cmt) != 0)
          {
-            m_trade.SetExpertMagicNumber(InpMagicNumber);
-            m_trade.OrderModify(mk, m_order.PriceOpen(), m_order.StopLoss(), m_order.TakeProfit(),
-                               ORDER_TIME_GTC, 0, 0, cmt);
+            if(!DetectedModifyMarkerComment(mk, cmt))
+               PrintFormat("Detected: gagal ubah komentar penanda #%I64u err=%d", mk, GetLastError());
          }
          return;
       }
@@ -2647,13 +2670,13 @@ bool DetectedPlaceMarkerPending(const int child_idx)
    m_trade.SetExpertMagicNumber(InpMagicNumber);
    bool ok = false;
    if(ot == ORDER_TYPE_BUY_LIMIT)
-      ok = m_trade.BuyLimit(lot, price, sym, sl, tp, ORDER_TIME_GTC, 0, 0, cmt);
+      ok = m_trade.BuyLimit(lot, price, sym, sl, tp, ORDER_TIME_GTC, 0, cmt);
    else if(ot == ORDER_TYPE_SELL_LIMIT)
-      ok = m_trade.SellLimit(lot, price, sym, sl, tp, ORDER_TIME_GTC, 0, 0, cmt);
+      ok = m_trade.SellLimit(lot, price, sym, sl, tp, ORDER_TIME_GTC, 0, cmt);
    else if(ot == ORDER_TYPE_BUY_STOP)
-      ok = m_trade.BuyStop(lot, price, sym, sl, tp, ORDER_TIME_GTC, 0, 0, cmt);
+      ok = m_trade.BuyStop(lot, price, sym, sl, tp, ORDER_TIME_GTC, 0, cmt);
    else if(ot == ORDER_TYPE_SELL_STOP)
-      ok = m_trade.SellStop(lot, price, sym, sl, tp, ORDER_TIME_GTC, 0, 0, cmt);
+      ok = m_trade.SellStop(lot, price, sym, sl, tp, ORDER_TIME_GTC, 0, cmt);
    if(!ok)
       return false;
    g_rules[child_idx].detected_marker_ticket = m_trade.ResultOrder();
