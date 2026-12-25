@@ -4741,9 +4741,8 @@ void CreateDashboardUI()
       CreateButton("BTN_TOGGLE_SIG_MODE", root_x + 365, row_b_y, 155, 20, sm_str, sm_bg, sm_cl, sm_cl);
    }
    
-   // Row B2: BDx2 (ANY) / BDx2+HA (COMBO) — baris terpisah agar terlihat di kedua mode
+   // Row B2: toggle BDx2 / BDx2+HA (tanpa sub-label; masih bagian SIGNALS)
    int row_b2_y = upper_y + 76;
-   CreateLabel("LBL_BDX2", root_x + 22, row_b2_y + 3, "BDx2:", CLR_TEXT_PURE, 8, true);
    color bound_bg = g_form_sig_bound ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG;
    color bound_cl = g_form_sig_bound ? CLR_BEAR_NEON : CLR_TEXT_MED;
    string bound_txt;
