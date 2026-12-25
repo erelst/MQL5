@@ -30,7 +30,7 @@ EA ini **bukan** janji profit. Lot besar, Multi-TP, dan trail salah atur tetap b
 | §9 | FAQ singkat |
 | §10 | Peringatan risiko |
 
-**Referensi teknis:** [`MultiRuleAutoTrader/README.md`](MultiRuleAutoTrader/README.md), [`RANCANGAN_MULTIRULE_V3.md`](RANCANGAN_MULTIRULE_V3.md).
+**Referensi teknis:** [`MultiRuleAutoTrader/README.md`](MultiRuleAutoTrader/README.md), [`RANCANGAN_MULTIRULE_V3.md`](RANCANGAN_MULTIRULE_V3.md) **Gaya penulisan:** [`RuleDocs.md`](RuleDocs.md).
 
 ---
 
