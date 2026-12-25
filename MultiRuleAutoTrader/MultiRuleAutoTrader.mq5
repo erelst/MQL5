@@ -7583,7 +7583,7 @@ void OnTick()
                // Jika kedua paket aktif, menerima mana saja yang terbentuk duluan (or keduanya)
                bool p1_ok = (g_rules[r].sig_engulfing && buy_eng_valid && buy_stoch_valid);
                bool p2_ok = (g_rules[r].sig_hammer_ss && buy_hmr_valid && buy_stoch_valid);
-               bool p3_ok = (g_rules[r].sig_bound_repeat && buy_bd_instant && buy_stoch_valid);
+               bool p3_ok = (g_rules[r].sig_bound_repeat && buy_bd_instant);
                
                if(p1_ok)
                {
@@ -7600,7 +7600,7 @@ void OnTick()
                else if(p3_ok)
                {
                   trigger_buy = true;
-                  sig_name    = "COMBO: [BDx2 & STOCH+HA]";
+                  sig_name    = "COMBO: BDx2";
                   double dummy_anchor = ask - (atr_50 * 2.0);
                   chosen_sl   = ComputeStopLossPrice(sym, sig_tf, POSITION_TYPE_BUY, dummy_anchor, ask, spread, digits, g_rules[r].sl_mode, g_rules[r].sl_value, g_rules[r].sl_target_buy, g_rules[r].sl_target_sell, r);
                }
@@ -7630,7 +7630,7 @@ void OnTick()
                else if(buy_bd_instant)
                {
                   trigger_buy = true;
-                  sig_name    = "Bound Repeat x2 (BDx2)";
+                  sig_name    = "BDx2";
                   double dummy_anchor = ask - (atr_50 * 2.0);
                   chosen_sl   = ComputeStopLossPrice(sym, sig_tf, POSITION_TYPE_BUY, dummy_anchor, ask, spread, digits, g_rules[r].sl_mode, g_rules[r].sl_value, g_rules[r].sl_target_buy, g_rules[r].sl_target_sell, r);
                }
@@ -7947,7 +7947,7 @@ void OnTick()
                // Jika kedua paket aktif, menerima mana saja yang terbentuk duluan (or keduanya)
                bool p1_ok = (g_rules[r].sig_engulfing && sell_eng_valid && sell_stoch_valid);
                bool p2_ok = (g_rules[r].sig_hammer_ss && sell_ss_valid  && sell_stoch_valid);
-               bool p3_ok = (g_rules[r].sig_bound_repeat && sell_bd_instant && sell_stoch_valid);
+               bool p3_ok = (g_rules[r].sig_bound_repeat && sell_bd_instant);
                
                if(p1_ok)
                {
@@ -7964,7 +7964,7 @@ void OnTick()
                else if(p3_ok)
                {
                   trigger_sell = true;
-                  sig_name     = "COMBO: [BDx2 & STOCH+HA]";
+                  sig_name     = "COMBO: BDx2";
                   double dummy_anchor = bid + (atr_50 * 2.0);
                   chosen_sl    = ComputeStopLossPrice(sym, sig_tf, POSITION_TYPE_SELL, dummy_anchor, bid, spread, digits, g_rules[r].sl_mode, g_rules[r].sl_value, g_rules[r].sl_target_buy, g_rules[r].sl_target_sell, r);
                }
@@ -7993,7 +7993,7 @@ void OnTick()
                else if(sell_bd_instant)
                {
                   trigger_sell = true;
-                  sig_name     = "Bound Repeat x2 (BDx2)";
+                  sig_name     = "BDx2";
                   double dummy_anchor = bid + (atr_50 * 2.0);
                   chosen_sl    = ComputeStopLossPrice(sym, sig_tf, POSITION_TYPE_SELL, dummy_anchor, bid, spread, digits, g_rules[r].sl_mode, g_rules[r].sl_value, g_rules[r].sl_target_buy, g_rules[r].sl_target_sell, r);
                }
