@@ -1,27 +1,39 @@
-# RuleDocs — aturan penulisan dokumentasi
+# RuleDocs — gaya komunikasi USER ↔ AI dan dokumentasi
 
-Dokumen ini menjadi referensi saat menambah atau menyunting **`multirule_user_manual.md`**, **`MultiRuleAutoTrader/README.md`**, dan teks UI yang menjelaskan perilaku EA. Ikuti gaya di bawah agar konsisten dengan preferensi pemilik produk.
+Dokumen ini berlaku untuk **percakapan Anda dengan asisten AI** (penjelasan, konfirmasi, rencana, `(no edit)` / tanya saja) **dan** untuk menambah atau menyunting **`multirule_user_manual.md`**, **`MultiRuleAutoTrader/README.md`**, serta teks UI. Ikuti gaya di bawah agar jawaban chat dan doc konsisten.
 
 ## Tujuan
 
-Manual dan README **untuk pengguna**, bukan spesifikasi engineer. Satu topik bisa dibaca sekali jalan tanpa melompat antar bullet panjang.
+Jawaban di chat: **langsung ke inti**, paragraf singkat mengalir, tanpa daftar panjang kalau satu kalimat user sudah merangkum. Manual dan README **untuk pengguna**, bukan spesifikasi engineer. Satu topik bisa dibaca atau didengar sekali jalan.
 
 ## Prinsip singkat
 
 1. **Paragraf dulu.** Utamakan 1–3 kalimat yang mengalir. Tabel dan bullet hanya jika benar-benar memperjelas (misalnya matriks bound limit/stop).
 2. **Satu kalimat inti.** Jika user bisa merangkum fitur dalam satu kalimat, doc mengikuti rangkuman itu dan menambah detail minimal di belakang.
 3. **Nama singkat di UI.** Pakai label pendek di tombol/kolom/log (contoh **BDx2**). Penjelasan mekanisme di manual, bukan di label panjang.
-4. **Pisahkan “apa” dan “kenapa API”.** Jangan isi manual dengan signature `CTrade`, versi file persist kecuali § yang memang tentang backup state.
+4. **Pisahkan “apa” dan “kenapa API”.** Jangan isi manual dengan signature `CTrade`, versi file persist kecuali § yang memang tentang backup state. Di chat, API hanya saat debug atau user minta rinci.
 5. **Bahasa Indonesia** untuk manual pengguna; istilah teknis MT5 (TF, lot, pending) boleh tetap seperti di terminal.
 6. **Jangan membesar-besarkan.** Hindari ulang penjelasan yang sama di §2, §3, dan README. Satu paragraf otoritatif, sisanya merujuk.
 
+## Khusus percakapan (chat)
+
+| Situasi | Cara jawab |
+|--------|------------|
+| User minta konfirmasi (*“Begitu kan?” / “Benar?”*) | **Ya/tidak** di kalimat pertama, lalu 1–2 kalimat penjelas jika perlu. |
+| User bilang jawaban terlalu panjang | Rangkum seperti **Contoh F**; jangan mengulang bullet lama. |
+| User minta `(no edit)` | Hanya jelaskan perilaku atau spec; **jangan** ubah kode/repo kecuali diminta lain. |
+| User minta implement | Ringkas apa yang berubah **setelah** selesai; detail teknis minimal. |
+| User pakai istilah sendiri (BDx2, handoff, delay untuk entri) | **Ikuti istilah user** di jawaban, selaraskan manual bila sama makna. |
+
+Contoh A dan F lahir dari chat ini: AI yang panjang → user minta singkat → jawaban satu inti.
+
 ## Contoh gaya yang disukai (dari pemilik produk)
 
-Gunakan sebagai **template nada dan panjang**, bukan salin mentah tanpa konteks.
+Gunakan sebagai **template nada dan panjang** di chat **dan** di manual, bukan salin mentah tanpa konteks.
 
 ### Contoh A — salah vs benar (delay BDx2, sebelum diselaraskan)
 
-**Terlalu panjang (hindari sebagai jawaban utama):**
+**Terlalu panjang (hindari sebagai jawaban utama di chat):**
 
 > Penghitungan memang menggantung delay TF CLOSE; counter hanya maju saat mode close; entri melewati gate delay; mode % TF tidak memajukan counter dengan cara yang sama…
 
@@ -39,7 +51,7 @@ Jika user menulis:
 
 > *TF Delay ini hanya untuk penentuan entrinya, bound siklus tetap memakai close. Benar?*
 
-Manual mengikuti **struktur itu**: kalimat 1 = entri + delay, kalimat 2 = siklus + close. Detail “setengah kali” boleh satu paragraf terpisah di §3, bukan dibuat sub-bullet di paragraf yang sama.
+Jawaban chat dan manual mengikuti **struktur itu**: kalimat 1 = entri + delay, kalimat 2 = siklus + close. Detail “setengah kali” boleh satu paragraf terpisah di §3, bukan sub-bullet di jawaban konfirmasi.
 
 ### Contoh D — penamaan COMBO
 
@@ -53,14 +65,14 @@ Manual mengikuti **struktur itu**: kalimat 1 = entri + delay, kalimat 2 = siklus
 
 User: *“tinggal bilang BDx2 instan tidak ikut delay”*
 
-Doc: satu kalimat seperti contoh A/B, tanpa daftar lima penyebab.
+Jawaban chat: satu kalimat seperti contoh A/B, tanpa daftar lima penyebab.
 
 ## Checklist saat menambah fitur baru
 
 | Langkah | Tindakan |
 |--------|----------|
-| 1 | Tulis **satu paragraf** user-facing ala contoh B/D. |
-| 2 | Tambahkan ke § yang tepat di `multirule_user_manual.md`. |
+| 1 | Di chat, konfirmasi perilaku dengan user ala contoh B/D bila perlu. |
+| 2 | Tulis **satu paragraf** user-facing ke `multirule_user_manual.md`. |
 | 3 | Satu kalimat di `MultiRuleAutoTrader/README.md` jika terlihat di dasbor. |
 | 4 | Perbarui smoke di `test_autotrader.py` jika ada string/UI/persist wajib. |
 | 5 | Hindari paragraf ganda antara README dan manual. |
@@ -71,21 +83,27 @@ Doc: satu kalimat seperti contoh A/B, tanpa daftar lima penyebab.
 - Nama fungsi MQL5 tanpa terjemahan perilaku di chart.
 - Daftar edge case engineer kecuali pengguna perlu tahu (misalnya penanda bisa terisi di simbol sangat cepat).
 
+Di chat, commit hash boleh disebut singkat setelah implement; jangan jadikan commit narasi utama saat user hanya bertanya `(no edit)`.
+
 ## File terkait
 
 | File | Peran |
 |------|--------|
 | `multirule_user_manual.md` | Sumber utama perilaku untuk user |
 | `MultiRuleAutoTrader/README.md` | Ringkasan fitur + tautan manual |
-| `RuleDocs.md` | Panduan gaya (file ini) |
+| `RuleDocs.md` | Panduan gaya chat + doc (file ini) |
 | `RANCANGAN_*.md` | Rancangan historis; selaraskan dengan kode jika bertentangan |
 
 ## Prompt singkat untuk maintainer / agent
 
-Saat user meminta update docs:
+**Di chat dengan user:**
 
-> Tulis seperti **RuleDocs.md**: paragraf singkat mengalir, satu inti per topik; untuk BDx2 gunakan pola contoh B dan D. Jangan penjelasan API kecuali diminta. Singkat seperti konfirmasi user (“delay untuk entri”, “siklus pakai close”).
+> Ikuti **RuleDocs.md**: jawaban paragraf singkat, satu inti; konfirmasi user diikuti struktur kalimat mereka; hindari penjelasan berlapis kecuali diminta. `(no edit)` = tidak sentuh kode.
+
+**Saat update docs:**
+
+> Tulis seperti contoh B/D di **RuleDocs.md**; singkat seperti konfirmasi user (“delay untuk entri”, “siklus pakai close”). API/fungsi hanya bila user minta debug.
 
 ---
 
-*Disusun dari preferensi penulisan dan contoh kalimat user (BDx2, delay, COMBO BDx2+HA, Detected handoff). Desember 2025.*
+*Disusun dari percakapan USER ↔ AI dan preferensi penulisan (BDx2, delay, COMBO BDx2+HA, Detected handoff). Desember 2025.*
