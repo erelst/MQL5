@@ -2295,7 +2295,7 @@ void DetectedRefreshMarkerPending(const int child_idx)
          {
             m_trade.SetExpertMagicNumber(InpMagicNumber);
             m_trade.OrderModify(mk, m_order.PriceOpen(), m_order.StopLoss(), m_order.TakeProfit(),
-                               ORDER_TIME_GTC, 0, cmt);
+                               ORDER_TIME_GTC, 0, 0, cmt);
          }
          return;
       }
