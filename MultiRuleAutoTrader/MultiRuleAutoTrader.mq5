@@ -129,6 +129,7 @@ struct AutoTraderRule
    bool                 sig_engulfing;     // Strong Engulfing Reversal
    bool                 sig_hammer_ss;     // Strong Hammer (Buy) / Strong Shooting Star (Sell)
    bool                 sig_stoch_ha;      // Stochastic + Heikin Ashi Reversal
+   bool                 sig_bound_repeat;  // Bound exit x2 instant re-entry (Any/Combo)
    ENUM_SIGNAL_MODE     signal_mode;       // ANY (OR) vs COMBO (AND)
    bool                 allow_m1_fallback; // M1 signal fallback for M5 rules (default true)
    // V11: Start Guard & Partial Close Configuration
@@ -155,6 +156,14 @@ struct AutoTraderRule
    datetime             bear_bound_entered_time; // When price was inside bear bound
    datetime             bull_bound_exit_time;    // When price left bull bound (starts 1.5x TF grace)
    datetime             bear_bound_exit_time;    // When price left bear bound (starts 1.5x TF grace)
+   int                  br_buy_half;
+   int                  br_sell_half;
+   double               br_buy_kali;
+   double               br_sell_kali;
+   bool                 br_buy_was_in;
+   bool                 br_sell_was_in;
+   datetime             br_buy_count_bar;
+   datetime             br_sell_count_bar;
    datetime             last_bull_bar[2];        // [0]=own TF, [1]=M1 fallback (M5 rules only)
    datetime             last_bear_bar[2];
    datetime             bull_last_checked_bar[2];// TF Close check per signal TF
@@ -229,6 +238,7 @@ input group "=== SIGNALS & COMBO CONFIGURATION ==="
 input bool                 InpDefaultSigEng    = true;           // Default Enable Engulfing Reversal
 input bool                 InpDefaultSigHmrSS  = true;           // Default Enable Hammer/Shooting Star
 input bool                 InpDefaultSigStochHA= true;           // Default Enable Stoch + Heikin Ashi
+input bool                 InpDefaultSigBoundRepeat = false;      // Default Bound exit x2 re-entry
 input ENUM_SIGNAL_MODE     InpDefaultSigMode   = SIGNAL_MODE_ANY;// Default Signal Mode (ANY/COMBO)
 
 input group "=== STOP LOSS & TAKE PROFIT SETTINGS ==="
@@ -345,6 +355,7 @@ ulong                g_next_cycle_id    = 1;
 bool                 g_form_sig_eng     = true;
 bool                 g_form_sig_hmr     = true;
 bool                 g_form_sig_stoch   = true;
+bool                 g_form_sig_bound   = false;
 ENUM_SIGNAL_MODE     g_form_sig_mode    = SIGNAL_MODE_ANY;
 string               g_form_bmax        = "ALL";
 string               g_form_smin        = "ALL";
@@ -741,6 +752,155 @@ bool EvaluatePriceFilter(double price, string filter_str)
    
    // Strict Validation: Plain number without operator or range is rejected
    return false;
+}
+
+bool BoundRepeatFilterUsable(string filter_str)
+{
+   StringTrimLeft(filter_str);
+   StringTrimRight(filter_str);
+   StringToUpper(filter_str);
+   if(filter_str == "" || filter_str == "ALL" || filter_str == "BEBAS" || filter_str == "FREE")
+      return false;
+   return true;
+}
+
+void BoundRepeatResetCounters(AutoTraderRule &rule)
+{
+   rule.br_buy_half = 0;
+   rule.br_sell_half = 0;
+   rule.br_buy_kali = 0.0;
+   rule.br_sell_kali = 0.0;
+   rule.br_buy_was_in = false;
+   rule.br_sell_was_in = false;
+   rule.br_buy_count_bar = 0;
+   rule.br_sell_count_bar = 0;
+}
+
+bool BoundRepeatOutsideAligned(const bool is_buy, double close_p, string filter_str)
+{
+   if(!BoundRepeatFilterUsable(filter_str)) return false;
+   if(EvaluatePriceFilter(close_p, filter_str)) return false;
+   string f = filter_str;
+   StringTrimLeft(f);
+   StringTrimRight(f);
+   StringToUpper(f);
+   int dash_pos = StringFind(f, "-");
+   if(dash_pos > 0)
+   {
+      double min_val = StringToDouble(StringSubstr(f, 0, dash_pos));
+      double max_val = StringToDouble(StringSubstr(f, dash_pos + 1));
+      if(min_val > max_val) { double tmp = min_val; min_val = max_val; max_val = tmp; }
+      if(is_buy) return (close_p > max_val);
+      return (close_p < min_val);
+   }
+   if(StringFind(f, "<=") == 0 || StringFind(f, "=<") == 0)
+   {
+      double val = StringToDouble(StringSubstr(f, 2));
+      if(is_buy) return (close_p >= val);
+      return (close_p < val);
+   }
+   if(StringFind(f, ">=") == 0 || StringFind(f, "=>") == 0)
+   {
+      double val = StringToDouble(StringSubstr(f, 2));
+      if(is_buy) return (close_p > val);
+      return (close_p <= val);
+   }
+   if(StringFind(f, "<") == 0)
+   {
+      double val = StringToDouble(StringSubstr(f, 1));
+      if(is_buy) return (close_p >= val);
+      return (close_p < val);
+   }
+   if(StringFind(f, ">") == 0)
+   {
+      double val = StringToDouble(StringSubstr(f, 1));
+      if(is_buy) return (close_p > val);
+      return (close_p <= val);
+   }
+   return false;
+}
+
+void BoundRepeatOnClose(const int r, const bool is_buy, const double close_p, const datetime bar_id)
+{
+   if(r < 0 || r >= ArraySize(g_rules) || !g_rules[r].sig_bound_repeat) return;
+   string filt = is_buy ? g_rules[r].bull_price_filter : g_rules[r].bear_price_filter;
+   if(!BoundRepeatFilterUsable(filt)) return;
+   if(is_buy)
+   {
+      if(g_rules[r].br_buy_count_bar == bar_id) return;
+      g_rules[r].br_buy_count_bar = bar_id;
+   }
+   else
+   {
+      if(g_rules[r].br_sell_count_bar == bar_id) return;
+      g_rules[r].br_sell_count_bar = bar_id;
+   }
+   bool inside = EvaluatePriceFilter(close_p, filt);
+   bool out_al = BoundRepeatOutsideAligned(is_buy, close_p, filt);
+   if(is_buy)
+   {
+      int half = g_rules[r].br_buy_half;
+      if(inside)
+      {
+         if(half == 0) half = 1;
+         else if(half == 2) { g_rules[r].br_buy_kali += 1.0; half = 0; }
+      }
+      else if(out_al)
+      {
+         if(half == 1) { g_rules[r].br_buy_kali += 1.0; half = 0; }
+         else if(half == 0) half = 2;
+      }
+      g_rules[r].br_buy_half = half;
+   }
+   else
+   {
+      int half = g_rules[r].br_sell_half;
+      if(inside)
+      {
+         if(half == 0) half = 1;
+         else if(half == 2) { g_rules[r].br_sell_kali += 1.0; half = 0; }
+      }
+      else if(out_al)
+      {
+         if(half == 1) { g_rules[r].br_sell_kali += 1.0; half = 0; }
+         else if(half == 0) half = 2;
+      }
+      g_rules[r].br_sell_half = half;
+   }
+}
+
+
+bool BoundRepeatBarClosePrice(const string sym, const ENUM_TIMEFRAMES tf, const int shift, const bool use_ha, double &out_close)
+{
+   out_close = 0.0;
+   if(use_ha && GetHeikinAshiClose(sym, tf, shift, out_close))
+      return true;
+   out_close = iClose(sym, tf, shift);
+   return (out_close > 0.0);
+}
+
+bool GetHeikinAshiClose(const string sym, const ENUM_TIMEFRAMES tf, const int shift, double &out_close)
+{
+   int bars_needed = 30 + shift;
+   MqlRates raw_rates[];
+   ArraySetAsSeries(raw_rates, false);
+   if(CopyRates(sym, tf, 0, bars_needed, raw_rates) < bars_needed) return false;
+   int n = ArraySize(raw_rates);
+   double ha_open[];
+   double ha_close[];
+   ArrayResize(ha_open, n);
+   ArrayResize(ha_close, n);
+   ha_open[0] = (raw_rates[0].open + raw_rates[0].close) / 2.0;
+   ha_close[0] = (raw_rates[0].open + raw_rates[0].high + raw_rates[0].low + raw_rates[0].close) / 4.0;
+   for(int b = 1; b < n; b++)
+   {
+      ha_close[b] = (raw_rates[b].open + raw_rates[b].high + raw_rates[b].low + raw_rates[b].close) / 4.0;
+      ha_open[b]  = (ha_open[b-1] + ha_close[b-1]) / 2.0;
+   }
+   int idx = n - 1 - shift;
+   if(idx < 0) return false;
+   out_close = ha_close[idx];
+   return true;
 }
 
 //+------------------------------------------------------------------+
@@ -2690,6 +2850,7 @@ void DetectedCopyTemplateFromParent(const int parent_idx, AutoTraderRule &child)
    child.detected_anchor_price = 0.0;
    child.detected_marker_price = 0.0;
    child.detected_race_winner = false;
+   BoundRepeatResetCounters(child);
    child.orders_opened_count = 0;
    int pmax = g_rules[parent_idx].max_orders;
    child.max_orders = (pmax > 0) ? pmax : 1;
@@ -3142,6 +3303,7 @@ string GetShortSignalCode(string sig_name)
    {
       if(StringFind(sig_name, "ENG") >= 0) return "CB:ENG";
       if(StringFind(sig_name, "HAMMER") >= 0) return "CB:HMR";
+      if(StringFind(sig_name, "BOUND") >= 0) return "CB:BDx2";
       if(StringFind(sig_name, "SHOOTING") >= 0) return "CB:SS";
       return "COMBO";
    }
@@ -3149,6 +3311,7 @@ string GetShortSignalCode(string sig_name)
    if(StringFind(sig_name, "Hammer") >= 0) return "HMR";
    if(StringFind(sig_name, "Shooting") >= 0) return "SS";
    if(StringFind(sig_name, "Stochastic") >= 0) return "STOCH";
+   if(StringFind(sig_name, "BOUND") >= 0 || StringFind(sig_name, "Bound Repeat") >= 0) return "BDx2";
    return "SIG";
 }
 
@@ -4477,7 +4640,7 @@ void CreateDashboardUI()
    int prev_x  = root_x + form_w + 22;
    
    // 1A. Form Deck (Kiri) - Diperlebar
-   CreateRect("CARD_FORM_DECK", root_x + 14, upper_y, form_w, 338, CLR_CARD_BG, CLR_BORDER_HARD);
+   CreateRect("CARD_FORM_DECK", root_x + 14, upper_y, form_w, 360, CLR_CARD_BG, CLR_BORDER_HARD);
    
    string form_header_txt = (g_editing_rule_idx >= 0) ? StringFormat("EDIT RULE #%d CONFIGURATION", g_editing_rule_idx + 1) : "ADD AUTO TRADER RULE";
    color form_header_clr = (g_editing_rule_idx >= 0) ? CLR_GOLD_NEON : CLR_CYAN_NEON;
@@ -4561,8 +4724,16 @@ void CreateDashboardUI()
       CreateButton("BTN_TOGGLE_SIG_MODE", root_x + 365, row_b_y, 155, 20, sm_str, sm_bg, sm_cl, sm_cl);
    }
    
-   // Row C: Stop Loss Mode & Value / Target (y = upper_y + 72)
-   int row_c_y = upper_y + 72;
+   // Row B2: Bound exit x2 (BDx2)
+   int row_b2_y = upper_y + 70;
+   color bound_bg = g_form_sig_bound ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG;
+   color bound_cl = g_form_sig_bound ? CLR_BEAR_NEON : CLR_TEXT_MED;
+   string bound_txt = g_form_sig_bound ? "[x] BDx2 (2x keluar bound)" : "[ ] BDx2 (2x keluar bound)";
+   CreateButton("BTN_SIG_BOUND", root_x + 85, row_b2_y, 200, 20, bound_txt, bound_bg, bound_cl, bound_cl);
+   CreateLabel("LBL_SIG_BOUND_HINT", root_x + 292, row_b2_y + 3, "Any: close biasa | Combo: close Heikin Ashi", CLR_TEXT_MED, 7, false);
+
+   // Row C: Stop Loss Mode & Value / Target (y = upper_y + 94)
+   int row_c_y = upper_y + 94;
    CreateLabel("LBL_SL_MODE", root_x + 22, row_c_y + 3, "SL MODE:", CLR_TEXT_PURE, 8, true);
    
    string sl_btn_lbl = "SL: ATR%";
@@ -4617,7 +4788,7 @@ void CreateDashboardUI()
    }
    
    // Row D: Take Profit Mode & Ratio / Target & Timeframe (y = upper_y + 96)
-   int row_d_y = upper_y + 96;
+   int row_d_y = upper_y + 118;
    CreateLabel("LBL_TP_MODE", root_x + 22, row_d_y + 3, "TP MODE:", CLR_TEXT_PURE, 8, true);
    string tp_btn_lbl = (g_form_tp_mode == TP_MODE_TARGET) ? "TP: TARGET" : "TP: RR";
    color  tp_btn_clr = (g_form_tp_mode == TP_MODE_TARGET) ? CLR_BULL_NEON : CLR_CYAN_NEON;
@@ -4743,7 +4914,7 @@ void CreateDashboardUI()
    }
    
    // Row E: Lot Mode & Value & Multiplier (y = upper_y + 120)
-   int row_e_y = upper_y + 120;
+   int row_e_y = upper_y + 142;
    CreateLabel("LBL_LOT_MODE", root_x + 22, row_e_y + 3, "LOT MODE:", CLR_TEXT_PURE, 8, true);
    string cur_code = AccountInfoString(ACCOUNT_CURRENCY);
    if(cur_code == "") cur_code = "USD";
@@ -4774,7 +4945,7 @@ void CreateDashboardUI()
    CreateButton("BTN_TOGGLE_CONT", root_x + 442, row_e_y, 82, 20, cont_str, cont_bg, cont_clr, cont_clr);
    
    // Row F: Trailing EWMA TR Settings (y = upper_y + 144)
-   int row_f_y = upper_y + 144;
+   int row_f_y = upper_y + 166;
    CreateLabel("LBL_TRAIL", root_x + 22, row_f_y + 3, "TRAIL EWMA:", CLR_TEXT_PURE, 8, true);
    string trail_mode_str = g_form_trail_on ? "ON" : "OFF";
    color trail_mode_clr = g_form_trail_on ? CLR_GOLD_NEON : CLR_TEXT_MED;
@@ -4799,7 +4970,7 @@ void CreateDashboardUI()
    CreateEdit("INP_ATR_MULT", root_x + 472, row_f_y, 45, 20, FormatFloatClean(g_form_atr_mult, 2), CLR_CANVAS_BG, CLR_CYAN_NEON);
    
    // Row G: % TF Progress Delay vs TF Close (y = upper_y + 168)
-   int row_g_y = upper_y + 168;
+   int row_g_y = upper_y + 190;
    CreateLabel("LBL_DELAY_MODE", root_x + 22, row_g_y + 3, "DELAY MODE:", CLR_TEXT_PURE, 8, true);
    string delay_mode_str = g_form_delay_close ? "TF CLOSE" : "% TF PROGRESS";
    color delay_mode_clr = g_form_delay_close ? CLR_GOLD_NEON : CLR_CYAN_NEON;
@@ -4813,7 +4984,7 @@ void CreateDashboardUI()
    }
    
    // Row G2: Start Guard — Timer (MM:SS) vs WIB Clock (HH:MM:SS) (y = upper_y + 192)
-   int row_g2_y = upper_y + 192;
+   int row_g2_y = upper_y + 214;
    CreateLabel("LBL_SG_MODE", root_x + 22, row_g2_y + 3, "START GUARD:", CLR_TEXT_PURE, 8, true);
    string sg_btn_lbl = (g_form_sg_mode == START_GUARD_WIB) ? "JAM WIB" : "TIMER";
    color  sg_btn_clr = (g_form_sg_mode == START_GUARD_WIB) ? CLR_GOLD_NEON : CLR_CYAN_NEON;
@@ -4841,7 +5012,7 @@ void CreateDashboardUI()
    }
    
    // Row G3: Partial Close Configuration (y = upper_y + 216)
-   int row_g3_y = upper_y + 216;
+   int row_g3_y = upper_y + 238;
    CreateLabel("LBL_PARTIAL", root_x + 22, row_g3_y + 3, "PARTIAL:", CLR_TEXT_PURE, 8, true);
    string part_on_lbl = g_form_partial_on ? "ON" : "OFF";
    color  part_on_clr = g_form_partial_on ? CLR_BULL_NEON : CLR_TEXT_MED;
@@ -4867,7 +5038,7 @@ void CreateDashboardUI()
    CreateLabel("LBL_PARTIAL_HINT", root_x + 278, row_g3_y + 3, part_hint, CLR_TEXT_MED, 7, false);
    
    // Row H: Price Bounds with Grace Period Note (y = upper_y + 240)
-   int row_h_y = upper_y + 240;
+   int row_h_y = upper_y + 262;
    if(g_form_direction == TRADE_DIR_BOTH)
    {
       CreateLabel("LBL_BULL_MAX", root_x + 22, row_h_y + 3, "BUY BOUND:", CLR_BULL_NEON, 8, true);
@@ -4898,7 +5069,7 @@ void CreateDashboardUI()
       CreateLabel("LBL_GRACE_NOTE", root_x + 22, row_h_y + 24, "Detected: simbol default ALL (bisa diubah). Pending manual magic 0.", CLR_TEXT_MED, 7, false);
    
    // Row I: Form Action Buttons (y = upper_y + 290)
-   int row_i_y = upper_y + 290;
+   int row_i_y = upper_y + 312;
    if(g_editing_rule_idx >= 0)
    {
       CreateButton("BTN_SUBMIT_RULE", root_x + 22, row_i_y, 280, 28, "UPDATE RULE #" + IntegerToString(g_editing_rule_idx + 1), CLR_TAB_ACTIVE_BG, CLR_GOLD_NEON, CLR_GOLD_NEON);
@@ -4912,13 +5083,13 @@ void CreateDashboardUI()
    }
    
    // 1B. Live Simulation & Active Settings Box (Kanan) - Lebih Ramping & Bermanfaat
-   CreateRect("CARD_SIM_BOX", prev_x, upper_y, prev_w, 338, CLR_CANVAS_BG, CLR_BORDER_HARD);
+   CreateRect("CARD_SIM_BOX", prev_x, upper_y, prev_w, 360, CLR_CANVAS_BG, CLR_BORDER_HARD);
    CreateRect("SIM_BOX_TOP", prev_x, upper_y, prev_w, 24, CLR_CARD_BG, CLR_BORDER_HARD);
    CreateLabel("SIM_BOX_TITLE", prev_x + 10, upper_y + 5, "ACTIVE SETTINGS & TRAIL SIMULATION", CLR_CYAN_NEON, 8, true);
    CreateLabel("SIM_BOX_TAG", prev_x + prev_w - 95, upper_y + 5, "[LIVE ENGINE]", CLR_GOLD_NEON, 8, true);
    
    // ================= SECTION 2: RULES TABLE (BOTTOM) =================
-   int table_y = upper_y + 343;
+   int table_y = upper_y + 365;
    CreateRect("CARD_TABLE", root_x + 14, table_y, win_w - 28, 270, CLR_CANVAS_BG, CLR_BORDER_HARD);
    
    // Table Header Bar (Dynamic Sort Buttons)
@@ -5207,7 +5378,7 @@ void UpdateDashboardUI()
    int root_y  = 20;
    int win_w   = 1040;
    int upper_y = root_y + 44;
-   int table_y = upper_y + 343;
+   int table_y = upper_y + 365;
    int start_y = table_y + 28;
    
    RenderTableHeaders(root_x, table_y);
@@ -5382,7 +5553,7 @@ void SaveStateToFile()
    if(handle != INVALID_HANDLE)
    {
       FileWriteInteger(handle, g_master_power_enabled ? 1 : 0);
-      FileWriteInteger(handle, 13); // v13 = Detected race_winner sibling children
+      FileWriteInteger(handle, 14); // v14 = sig_bound_repeat + br counters
       
       int total_rules = ArraySize(g_rules);
       FileWriteInteger(handle, total_rules);
@@ -5475,6 +5646,11 @@ void SaveStateToFile()
          FileWriteDouble(handle, g_rules[i].detected_anchor_price);
          FileWriteDouble(handle, g_rules[i].detected_marker_price);
          FileWriteInteger(handle, g_rules[i].detected_race_winner ? 1 : 0);
+         FileWriteInteger(handle, g_rules[i].sig_bound_repeat ? 1 : 0);
+         FileWriteInteger(handle, g_rules[i].br_buy_half);
+         FileWriteInteger(handle, g_rules[i].br_sell_half);
+         FileWriteDouble(handle, g_rules[i].br_buy_kali);
+         FileWriteDouble(handle, g_rules[i].br_sell_kali);
       }
 
       // 3. Persistent Add/Edit form state (so re-attach keeps last typed values)
@@ -5587,7 +5763,9 @@ void LoadStateFromFile()
       g_rules[0].sig_engulfing     = InpDefaultSigEng;
       g_rules[0].sig_hammer_ss     = InpDefaultSigHmrSS;
       g_rules[0].sig_stoch_ha      = InpDefaultSigStochHA;
+      g_rules[0].sig_bound_repeat  = InpDefaultSigBoundRepeat;
       g_rules[0].signal_mode       = InpDefaultSigMode;
+      BoundRepeatResetCounters(g_rules[0]);
       g_rules[0].trail_be_rem_dist_pct = InpTrailBERemDistPct;
       g_rules[0].trail_ext_rem_dist_pct = InpTrailExtRemDistPct;
       g_rules[0].allow_m1_fallback = true;
@@ -5748,6 +5926,19 @@ void LoadStateFromFile()
                g_rules[i].partial_value    = InpPartialValue;
                InitDetectedFields(g_rules[i]);
             }
+               if(state_ver >= 14 && !FileIsEnding(handle))
+               {
+                  g_rules[i].sig_bound_repeat = (FileReadInteger(handle) == 1);
+                  g_rules[i].br_buy_half = FileReadInteger(handle);
+                  g_rules[i].br_sell_half = FileReadInteger(handle);
+                  g_rules[i].br_buy_kali = FileReadDouble(handle);
+                  g_rules[i].br_sell_kali = FileReadDouble(handle);
+               }
+               else
+               {
+                  g_rules[i].sig_bound_repeat = false;
+                  BoundRepeatResetCounters(g_rules[i]);
+               }
          }
          else if(state_ver >= 9)
          {
@@ -6353,6 +6544,13 @@ void OnChartEvent(const int id,
          CreateDashboardUI();
          return;
       }
+      else if(sparam == g_prefix + "BTN_SIG_BOUND")
+      {
+         CaptureFormInputs();
+         g_form_sig_bound = !g_form_sig_bound;
+         CreateDashboardUI();
+         return;
+      }
       else if(sparam == g_prefix + "BTN_SIG_STOCH")
       {
          CaptureFormInputs();
@@ -6538,6 +6736,7 @@ void OnChartEvent(const int id,
          g_form_sig_eng    = InpDefaultSigEng;
          g_form_sig_hmr    = InpDefaultSigHmrSS;
          g_form_sig_stoch  = InpDefaultSigStochHA;
+         g_form_sig_bound  = InpDefaultSigBoundRepeat;
          g_form_sig_mode   = InpDefaultSigMode;
          g_form_bmax       = "ALL";
          g_form_smin       = "ALL";
@@ -6844,7 +7043,9 @@ void OnChartEvent(const int id,
          g_rules[target_idx].sig_engulfing       = g_form_sig_eng;
          g_rules[target_idx].sig_hammer_ss       = g_form_sig_hmr;
          g_rules[target_idx].sig_stoch_ha        = g_form_sig_stoch;
+         g_rules[target_idx].sig_bound_repeat    = g_form_sig_bound;
          g_rules[target_idx].signal_mode         = g_form_sig_mode;
+         BoundRepeatResetCounters(g_rules[target_idx]);
          g_rules[target_idx].continuation_mode   = g_form_continuation;
          g_rules[target_idx].start_guard_mode    = g_form_sg_mode;
          g_rules[target_idx].start_guard_hour    = sg_h_val;
@@ -6954,6 +7155,7 @@ void OnChartEvent(const int id,
             g_form_sig_eng      = g_rules[i].sig_engulfing;
             g_form_sig_hmr      = g_rules[i].sig_hammer_ss;
             g_form_sig_stoch    = g_rules[i].sig_stoch_ha;
+            g_form_sig_bound    = g_rules[i].sig_bound_repeat;
             g_form_sig_mode     = g_rules[i].signal_mode;
             g_form_continuation = g_rules[i].continuation_mode;
             g_form_max_orders   = g_rules[i].max_orders;
@@ -7033,6 +7235,7 @@ void OnChartEvent(const int id,
                   g_rules[i].bull_last_checked_bar[k] = 0;
                   g_rules[i].bear_last_checked_bar[k] = 0;
                }
+               BoundRepeatResetCounters(g_rules[i]);
             }
             g_selected_rule_idx = i;
             SaveStateToFile();
@@ -7257,8 +7460,17 @@ void OnTick()
          }
       }
       
+      bool buy_bd_instant_gate = (g_rules[r].sig_bound_repeat
+         && g_rules[r].br_buy_kali >= 2.0
+         && bull_bound_now
+         && BoundRepeatFilterUsable(g_rules[r].bull_price_filter));
+      bool sell_bd_instant_gate = (g_rules[r].sig_bound_repeat
+         && g_rules[r].br_sell_kali >= 2.0
+         && bear_bound_now
+         && BoundRepeatFilterUsable(g_rules[r].bear_price_filter));
+
       // A. CHECK BUY REVERSAL SIGNALS
-      if((g_rules[r].direction == TRADE_DIR_BOTH || g_rules[r].direction == TRADE_DIR_BUY) && bull_bound_eligible)
+      if((g_rules[r].direction == TRADE_DIR_BOTH || g_rules[r].direction == TRADE_DIR_BUY) && (bull_bound_eligible || buy_bd_instant_gate))
       {
          for(int c = 0; c < cand_total; c++)
          {
@@ -7312,7 +7524,19 @@ void OnTick()
                   delay_gate_ok = true;
             }
             
-            if(!delay_gate_ok) continue;
+            if(g_rules[r].sig_bound_repeat && g_rules[r].delay_is_tf_close && delay_gate_ok && c == 0)
+            {
+               double br_c = 0.0;
+               bool use_ha = (g_rules[r].signal_mode == SIGNAL_MODE_COMBO);
+               if(BoundRepeatBarClosePrice(sym, sig_tf, 1, use_ha, br_c))
+               {
+                  datetime closed_bt = (datetime)(cur_bar_open_time - sig_tf_sec);
+                  BoundRepeatOnClose(r, true, br_c, closed_bt);
+               }
+            }
+            
+            bool buy_bd_instant = buy_bd_instant_gate;
+            if(!delay_gate_ok && !buy_bd_instant) continue;
             
             // Check Individual Signals for BUY
             bool buy_eng_valid   = false;
@@ -7359,6 +7583,7 @@ void OnTick()
                // Jika kedua paket aktif, menerima mana saja yang terbentuk duluan (or keduanya)
                bool p1_ok = (g_rules[r].sig_engulfing && buy_eng_valid && buy_stoch_valid);
                bool p2_ok = (g_rules[r].sig_hammer_ss && buy_hmr_valid && buy_stoch_valid);
+               bool p3_ok = (g_rules[r].sig_bound_repeat && buy_bd_instant && buy_stoch_valid);
                
                if(p1_ok)
                {
@@ -7371,6 +7596,13 @@ void OnTick()
                   trigger_buy = true;
                   sig_name    = "COMBO: [HAMMER & STOCH+HA]";
                   chosen_sl   = hmr_sl_level;
+               }
+               else if(p3_ok)
+               {
+                  trigger_buy = true;
+                  sig_name    = "COMBO: [BDx2 & STOCH+HA]";
+                  double dummy_anchor = ask - (atr_50 * 2.0);
+                  chosen_sl   = ComputeStopLossPrice(sym, sig_tf, POSITION_TYPE_BUY, dummy_anchor, ask, spread, digits, g_rules[r].sl_mode, g_rules[r].sl_value, g_rules[r].sl_target_buy, g_rules[r].sl_target_sell, r);
                }
             }
             else
@@ -7392,6 +7624,13 @@ void OnTick()
                {
                   trigger_buy = true;
                   sig_name    = "Stochastic + Heikin Ashi Buy";
+                  double dummy_anchor = ask - (atr_50 * 2.0);
+                  chosen_sl   = ComputeStopLossPrice(sym, sig_tf, POSITION_TYPE_BUY, dummy_anchor, ask, spread, digits, g_rules[r].sl_mode, g_rules[r].sl_value, g_rules[r].sl_target_buy, g_rules[r].sl_target_sell, r);
+               }
+               else if(buy_bd_instant)
+               {
+                  trigger_buy = true;
+                  sig_name    = "Bound Repeat x2 (BDx2)";
                   double dummy_anchor = ask - (atr_50 * 2.0);
                   chosen_sl   = ComputeStopLossPrice(sym, sig_tf, POSITION_TYPE_BUY, dummy_anchor, ask, spread, digits, g_rules[r].sl_mode, g_rules[r].sl_value, g_rules[r].sl_target_buy, g_rules[r].sl_target_sell, r);
                }
@@ -7580,6 +7819,8 @@ void OnTick()
                g_rules[r].bull_bound_exit_time    = 0;
                g_rules[r].bear_bound_entered_time = 0;
                g_rules[r].bear_bound_exit_time    = 0;
+               if(StringFind(sig_name, "BDx2") >= 0 || StringFind(sig_name, "Bound Repeat") >= 0)
+                  BoundRepeatResetCounters(g_rules[r]);
                
                g_rules[r].orders_opened_count++;
                DetectedOnChildSignalEntry(r);
@@ -7595,7 +7836,7 @@ void OnTick()
       }
       
       // B. CHECK SELL REVERSAL SIGNALS
-      if((g_rules[r].direction == TRADE_DIR_BOTH || g_rules[r].direction == TRADE_DIR_SELL) && bear_bound_eligible)
+      if((g_rules[r].direction == TRADE_DIR_BOTH || g_rules[r].direction == TRADE_DIR_SELL) && (bear_bound_eligible || sell_bd_instant_gate))
       {
          for(int c = 0; c < cand_total; c++)
          {
@@ -7647,7 +7888,19 @@ void OnTick()
                   delay_gate_ok = true;
             }
             
-            if(!delay_gate_ok) continue;
+            if(g_rules[r].sig_bound_repeat && g_rules[r].delay_is_tf_close && delay_gate_ok && c == 0)
+            {
+               double br_c = 0.0;
+               bool use_ha = (g_rules[r].signal_mode == SIGNAL_MODE_COMBO);
+               if(BoundRepeatBarClosePrice(sym, sig_tf, 1, use_ha, br_c))
+               {
+                  datetime closed_bt = (datetime)(cur_bar_open_time - sig_tf_sec);
+                  BoundRepeatOnClose(r, false, br_c, closed_bt);
+               }
+            }
+            
+            bool sell_bd_instant = sell_bd_instant_gate;
+            if(!delay_gate_ok && !sell_bd_instant) continue;
             
             // Check Individual Signals for SELL
             bool sell_eng_valid   = false;
@@ -7694,6 +7947,7 @@ void OnTick()
                // Jika kedua paket aktif, menerima mana saja yang terbentuk duluan (or keduanya)
                bool p1_ok = (g_rules[r].sig_engulfing && sell_eng_valid && sell_stoch_valid);
                bool p2_ok = (g_rules[r].sig_hammer_ss && sell_ss_valid  && sell_stoch_valid);
+               bool p3_ok = (g_rules[r].sig_bound_repeat && sell_bd_instant && sell_stoch_valid);
                
                if(p1_ok)
                {
@@ -7706,6 +7960,13 @@ void OnTick()
                   trigger_sell = true;
                   sig_name     = "COMBO: [SHOOTING & STOCH+HA]";
                   chosen_sl    = ss_sl_level;
+               }
+               else if(p3_ok)
+               {
+                  trigger_sell = true;
+                  sig_name     = "COMBO: [BDx2 & STOCH+HA]";
+                  double dummy_anchor = bid + (atr_50 * 2.0);
+                  chosen_sl    = ComputeStopLossPrice(sym, sig_tf, POSITION_TYPE_SELL, dummy_anchor, bid, spread, digits, g_rules[r].sl_mode, g_rules[r].sl_value, g_rules[r].sl_target_buy, g_rules[r].sl_target_sell, r);
                }
             }
             else
@@ -7726,6 +7987,13 @@ void OnTick()
                {
                   trigger_sell = true;
                   sig_name     = "Stochastic + Heikin Ashi Sell";
+                  double dummy_anchor = bid + (atr_50 * 2.0);
+                  chosen_sl    = ComputeStopLossPrice(sym, sig_tf, POSITION_TYPE_SELL, dummy_anchor, bid, spread, digits, g_rules[r].sl_mode, g_rules[r].sl_value, g_rules[r].sl_target_buy, g_rules[r].sl_target_sell, r);
+               }
+               else if(sell_bd_instant)
+               {
+                  trigger_sell = true;
+                  sig_name     = "Bound Repeat x2 (BDx2)";
                   double dummy_anchor = bid + (atr_50 * 2.0);
                   chosen_sl    = ComputeStopLossPrice(sym, sig_tf, POSITION_TYPE_SELL, dummy_anchor, bid, spread, digits, g_rules[r].sl_mode, g_rules[r].sl_value, g_rules[r].sl_target_buy, g_rules[r].sl_target_sell, r);
                }
@@ -7914,6 +8182,8 @@ void OnTick()
                g_rules[r].bull_bound_exit_time    = 0;
                g_rules[r].bear_bound_entered_time = 0;
                g_rules[r].bear_bound_exit_time    = 0;
+               if(StringFind(sig_name, "BDx2") >= 0 || StringFind(sig_name, "Bound Repeat") >= 0)
+                  BoundRepeatResetCounters(g_rules[r]);
                
                g_rules[r].orders_opened_count++;
                DetectedOnChildSignalEntry(r);

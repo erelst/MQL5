@@ -1831,11 +1831,22 @@ def check_v11_start_guard_be_postloss_partial_margin_realtime():
     print("test_v11_start_guard_be_postloss_partial_margin_realtime: OK (Start Guard, Strict BE Cont, Per-Dir Post-Loss SL Lock, Partial Close, OrderCheck Binary Search, Realtime Reset)")
 
 
+
+def check_bound_repeat_signal():
+    src = open(SRC).read()
+    assert "sig_bound_repeat" in src and "InpDefaultSigBoundRepeat" in src
+    assert "BTN_SIG_BOUND" in src and "BoundRepeatOnClose" in src
+    assert "buy_bd_instant_gate" in src and "sell_bd_instant_gate" in src
+    assert "Bound Repeat x2 (BDx2)" in src
+    assert "COMBO: [BDx2 & STOCH+HA]" in src
+    assert "FileWriteInteger(handle, 14)" in src and "state_ver >= 14" in src
+    print("test_bound_repeat_signal: OK (UI, persist v14, OnTick gates)")
+
 def check_detected_mode_manual_pending():
     """Smoke wiring for Detected Mode parent scanner + child rules from manual pendings."""
     src = open(SRC).read()
 
-    assert "FileWriteInteger(handle, 13);" in src
+    assert "FileWriteInteger(handle, 13);" in src or "FileWriteInteger(handle, 14);" in src
     assert "state_ver >= 12" in src and "detected_race_winner" in src
     assert "DetectedPurgeChildrenBySourceId" in src and "DetectedRuleTfTag" in src
     assert "DetectedRunDeferredPurge" in src and "g_detected_deferred_purge_sid" in src
