@@ -4820,7 +4820,7 @@ void CreateDashboardUI()
    int root_x = 20;
    int root_y = 20;
    int win_w  = 1040;
-   int win_h  = 706;
+   int win_h  = 650;
    
    CreateRect("WIN_BG", root_x, root_y, win_w, win_h, CLR_PANEL_BG, CLR_BORDER_HARD);
    CreateRect("WIN_TOP", root_x, root_y, win_w, 36, CLR_CARD_BG, CLR_BORDER_HARD);
@@ -4838,7 +4838,7 @@ void CreateDashboardUI()
    int prev_x  = root_x + form_w + 22;
    
    // 1A. Form Deck (Kiri) - Diperlebar
-   CreateRect("CARD_FORM_DECK", root_x + 14, upper_y, form_w, 378, CLR_CARD_BG, CLR_BORDER_HARD);
+   CreateRect("CARD_FORM_DECK", root_x + 14, upper_y, form_w, 320, CLR_CARD_BG, CLR_BORDER_HARD);
    
    string form_header_txt = (g_editing_rule_idx >= 0) ? StringFormat("EDIT RULE #%d CONFIGURATION", g_editing_rule_idx + 1) : "ADD AUTO TRADER RULE";
    color form_header_clr = (g_editing_rule_idx >= 0) ? CLR_GOLD_NEON : CLR_CYAN_NEON;
@@ -5350,7 +5350,7 @@ void CreateDashboardUI()
    }
    
    // Row I: Form Action Buttons (y = upper_y + 290)
-   int row_i_y = upper_y + 322;
+   int row_i_y = upper_y + 280;
    if(g_editing_rule_idx >= 0)
    {
       CreateButton("BTN_SUBMIT_RULE", root_x + 22, row_i_y, 280, 28, "UPDATE RULE #" + IntegerToString(g_editing_rule_idx + 1), CLR_TAB_ACTIVE_BG, CLR_GOLD_NEON, CLR_GOLD_NEON);
@@ -5364,13 +5364,13 @@ void CreateDashboardUI()
    }
    
    // 1B. Live Simulation & Active Settings Box (Kanan) - Lebih Ramping & Bermanfaat
-   CreateRect("CARD_SIM_BOX", prev_x, upper_y, prev_w, 378, CLR_CANVAS_BG, CLR_BORDER_HARD);
+   CreateRect("CARD_SIM_BOX", prev_x, upper_y, prev_w, 320, CLR_CANVAS_BG, CLR_BORDER_HARD);
    CreateRect("SIM_BOX_TOP", prev_x, upper_y, prev_w, 24, CLR_CARD_BG, CLR_BORDER_HARD);
    CreateLabel("SIM_BOX_TITLE", prev_x + 10, upper_y + 5, "ACTIVE SETTINGS & TRAIL SIMULATION", CLR_CYAN_NEON, 8, true);
    CreateLabel("SIM_BOX_TAG", prev_x + prev_w - 95, upper_y + 5, "[LIVE ENGINE]", CLR_GOLD_NEON, 8, true);
    
    // ================= SECTION 2: RULES TABLE (BOTTOM) =================
-   int table_y = upper_y + 383;
+   int table_y = upper_y + 325;
    CreateRect("CARD_TABLE", root_x + 14, table_y, win_w - 28, 270, CLR_CANVAS_BG, CLR_BORDER_HARD);
    
    // Table Header Bar (Dynamic Sort Buttons)
@@ -5523,7 +5523,15 @@ void UpdatePreviewTerminalBox()
    }
    
    string sig_list = "";
-   if(prev_sm == "COMBO (AND)" || prev_sm == "MODE: COMBO")
+   if(g_form_sig_mode == SIGNAL_MODE_GRID || prev_sm == "GRID")
+   {
+      string cur_g = AccountInfoString(ACCOUNT_CURRENCY);
+      if(cur_g == "") cur_g = "USD";
+      sig_list = StringFormat("GRID | maxL %d mult %.2f step %.2fxATR | TP %.0f %s | cut>=%d block>=%d",
+                              g_form_grid_max_layers, g_form_grid_lot_mult, g_form_grid_step_atr,
+                              g_form_grid_basket_tp, cur_g, g_form_grid_cut_rev, g_form_grid_block_rev);
+   }
+   else if(prev_sm == "COMBO (AND)" || prev_sm == "MODE: COMBO")
    {
       if(prev_eng) sig_list += (sig_list == "" ? "" : " | ") + "ENG & STOCH+HA";
       if(prev_hmr) sig_list += (sig_list == "" ? "" : " | ") + (prev_dir == "SELL ONLY" ? "SHOOTING & STOCH+HA" : (prev_dir == "BUY ONLY" ? "HAMMER & STOCH+HA" : "HMR/SS & STOCH+HA"));
@@ -5582,7 +5590,11 @@ void UpdatePreviewTerminalBox()
    // 4 CATEGORIZED VISUAL SECTIONS (All Bold)
    // [1] TARGET & EKSEKUSI
    string l1 = StringFormat("[1] TARGET : %s (%s) | %s | %s", prev_sym, prev_tf, prev_dir, prev_rule_tag);
-   string l2 = StringFormat("    Lot: %s | Multi TP: %dx | Entry: %dx | Mode: %s", prev_lot, prev_mtp, prev_mult, prev_sm);
+   string l2;
+   if(g_form_sig_mode == SIGNAL_MODE_GRID || prev_sm == "GRID")
+      l2 = StringFormat("    Lot awal: %s | Step %.2fxATR exp %.2f | Mode: %s", prev_lot, g_form_grid_step_atr, g_form_grid_step_exp, prev_sm);
+   else
+      l2 = StringFormat("    Lot: %s | Multi TP: %dx | Entry: %dx | Mode: %s", prev_lot, prev_mtp, prev_mult, prev_sm);
    
    // [2] PROTEKSI SL & TP (SL First, TP Second)
    string l3 = "[2] PROTEKSI SL & TP :";
@@ -5659,7 +5671,7 @@ void UpdateDashboardUI()
    int root_y  = 20;
    int win_w   = 1040;
    int upper_y = root_y + 44;
-   int table_y = upper_y + 383;
+   int table_y = upper_y + 325;
    int start_y = table_y + 28;
    
    RenderTableHeaders(root_x, table_y);

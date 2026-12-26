@@ -84,9 +84,9 @@ User: *“hedge on itu buka posisi berbeda bersamaan?”*
 
 Jawaban: **Ya**, satu kalimat inti (hedge ON = posisi lawan sekaligus sebagai rem), lalu beda OFF vs ON hanya jika user minta rinci.
 
-### Contoh H — mode GRID vs ANY/COMBO (rencana)
+### Contoh H — mode GRID vs ANY/COMBO
 
-> **GRID** (mode sinyal ketiga): bound = zona; basket grid + martingale; arah form = **leg pertama**, bukan “Only”. ANY/COMBO tidak berubah. UI form cabang terpisah (basket trail, bukan trail per posisi reversal).
+> **GRID** (mode sinyal ketiga): bound = zona; basket grid + martingale; arah form = **leg pertama**, bukan “Only”. ANY/COMBO tidak berubah. Form ber-tab **TRADE / SIGNAL / EXIT / CYCLE** (ala ExpV2); isi tab berganti total untuk GRID (basket trail, bukan trail reversal).
 
 ## Checklist saat menambah fitur baru
 
