@@ -39,7 +39,7 @@ Tersedia 3 kelompok sinyal pembalikan arah yang dapat dipilih secara fleksibel:
 
 **BDx2:** 2× keluar bound searah lalu masuk lagi; entri ikut `DELAY MODE` (TF CLOSE atau % TF, 0% = awal lilin); ANY = close biasa, COMBO = close Heikin Ashi (`BDx2+HA`), tanpa STOCH.
 
-**GRID:** mode sinyal ketiga (ANY → COMBO → GRID). Panduan pengguna: [`multirule_user_manual.md`](../multirule_user_manual.md) **§8** (terpisah dari reversal §3–§7). Rujukan perilaku: [`ThrustGrid_EA/PRD.md`](../ThrustGrid_EA/PRD.md), [`ThrustGrid_EA/Intensi.md`](../ThrustGrid_EA/Intensi.md); kode: [`MR_GridBasket.mqh`](../Include/MultiRule/MR_GridBasket.mqh).
+**GRID:** mode sinyal ketiga (ANY → COMBO → GRID). Panduan pengguna: [`multirule_user_manual.md`](../multirule_user_manual.md) **§8** (terpisah dari reversal §3–§7). Rujukan perilaku: [`ThrustGrid_EA/PRD.md`](../ThrustGrid_EA/PRD.md), [`ThrustGrid_EA/Intensi.md`](../ThrustGrid_EA/Intensi.md); helper basket di `MultiRuleAutoTrader.mq5`, thrust/exit [`Include/ThrustGrid/`](../Include/ThrustGrid/).
 
 **Detected re-attach:** penanda child dihitung ulang dengan ATR terbaru hanya digeser bila jaraknya lebih jauh dari bound; child ikut parent terbaru; dilewati selama masih di dalam bound atau toleransi 1,5× TF. **EDIT** juga tidak mereset state bound/hitungan BDx2 selama harga masih di dalam bound atau toleransi 1,5× TF.
 

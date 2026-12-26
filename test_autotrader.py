@@ -1857,7 +1857,7 @@ def check_signal_mode_grid():
     src = open(SRC).read()
     assert "SIGNAL_MODE_GRID" in src
     assert "ProcessGridBasketForRule" in src
-    assert "MR_GridBasket.mqh" in src
+    assert "GridStepDist" in src and "GridBasketNetMoney" in src
     assert "BTN_TAB_0" in src and "BTN_TAB_3" in src
     assert "INP_GRID_MAX_LAYERS" in src
     assert "SignalModeLabel" in src and '"GRID"' in src
