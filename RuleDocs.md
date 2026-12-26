@@ -69,7 +69,7 @@ Jawaban chat: satu kalimat seperti contoh A/B, tanpa daftar lima penyebab.
 
 ## Istilah chat (hedge, counter — rencana GRID / ThrustGrid)
 
-Gunakan definisi ini di chat dan manual MultiRule; **`ThrustGrid_EA/Intensi.md`** tidak diubah.
+Gunakan definisi ini di chat dan manual MultiRule. **Rujukan resmi:** [`ThrustGrid_EA/PRD.md`](ThrustGrid_EA/PRD.md), [`ThrustGrid_EA/Intensi.md`](ThrustGrid_EA/Intensi.md) — **`Intensi.md` tidak diubah** saat fitur GRID ditambahkan ke MultiRule; manual §3.1 menjelaskan adaptasi (bound = zona).
 
 | Istilah | Arti untuk user |
 |--------|------------------|

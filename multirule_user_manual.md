@@ -1,6 +1,6 @@
 # Panduan Pengguna MultiRule Auto Trader (User Manual)
 
-**MultiRule Auto Trader** (`MultiRuleAutoTrader.mq5`) memungkinkan Anda menjalankan banyak skenario reversal dari **satu chart**: simbol berbeda, timeframe berbeda, lot dan rasio RR berbeda, tanpa mengganti EA. Setiap aturan punya Start Guard, filter harga realtime, Multi-TP, Partial Close, trailing EWMA, dan opsional **Detected Mode** untuk pending manual. Daftar aturan tersimpan per akun (`EAT_MultiRules_<NomorAkun>.bin`) dan hidup kembali setelah restart terminal.
+**MultiRule Auto Trader** (`MultiRuleAutoTrader.mq5`) memungkinkan Anda menjalankan banyak skenario dari **satu chart**: reversal (ANY/COMBO), **basket grid + martingale** (mode **GRID**), simbol dan timeframe berbeda, tanpa mengganti EA. Setiap aturan punya Start Guard, filter harga realtime, dan opsional **Detected Mode** untuk pending manual. Daftar aturan tersimpan per akun (`EAT_MultiRules_<NomorAkun>.bin`) dan hidup kembali setelah restart terminal.
 
 Panduan ini menjelaskan dasbor, alur entri, siklus `CONT`, mesin trail, serta **Detected Mode** supaya Anda mengatur EA tanpa menebak-nebak.
 
@@ -23,14 +23,14 @@ EA ini **bukan** janji profit. Lot besar, Multi-TP, dan trail salah atur tetap b
 |--------|--------|
 | §1 | Dasbor, Magic `882201`, persistensi state |
 | §2 | Simbol, TF, Start Guard, delay lilin |
-| §3 | Price bound, sinyal ANY / COMBO |
+| §3 | Price bound, sinyal ANY / COMBO / **GRID** |
 | §4 | `CONT: OFF` vs `CONT: ON` |
 | §5–7 | SL/TP, partial close, EWMA trail |
 | §8 | **Detected Mode** (parent, child, pending manual) |
 | §9 | FAQ singkat |
 | §10 | Peringatan risiko |
 
-**Referensi teknis:** [`MultiRuleAutoTrader/README.md`](MultiRuleAutoTrader/README.md), [`RANCANGAN_MULTIRULE_V3.md`](RANCANGAN_MULTIRULE_V3.md) **Gaya penulisan:** [`RuleDocs.md`](RuleDocs.md).
+**Referensi teknis:** [`MultiRuleAutoTrader/README.md`](MultiRuleAutoTrader/README.md), [`RANCANGAN_MULTIRULE_V3.md`](RANCANGAN_MULTIRULE_V3.md). **Adaptasi grid:** [`ThrustGrid_EA/PRD.md`](ThrustGrid_EA/PRD.md), [`ThrustGrid_EA/Intensi.md`](ThrustGrid_EA/Intensi.md) (sumber perilaku basket; zona HTF diganti price bound di MultiRule). **Gaya penulisan:** [`RuleDocs.md`](RuleDocs.md).
 
 ---
 
@@ -38,9 +38,11 @@ EA ini **bukan** janji profit. Lot besar, Multi-TP, dan trail salah atur tetap b
 
 MultiRule Auto Trader dirancang agar Anda cukup memasangnya pada satu chart saja dengan opsi *Allow Algo Trading* aktif, lalu mengendalikan banyak simbol dan timeframe sekaligus dari satu tempat. Begitu terpasang, EA bekerja menggunakan identitas **Magic Number** khusus (bawaan `882201`). Identitas ini menjadi batas tegas agar EA hanya menghitung, membuka, menutup sebagian, dan menggeser Stop Loss maupun Take Profit pada posisi yang memang dibuka oleh EA ini sendiri. Transaksi manual Anda maupun transaksi milik EA lain di akun yang sama dibiarkan berjalan tanpa pernah disentuh atau ikut memengaruhi perhitungan aturan biasa — **kecuali** alur khusus Detected Mode (§8).
 
+Form aturan disusun **ber-tab** seperti ExpV2: **1. TRADE** (simbol, arah, TF, delay, bound), **2. SIGNAL** (ANY / COMBO / **GRID**), **3. EXIT** (SL/TP reversal atau target basket), **4. CYCLE** (lot, CONT, kuota). Isi tab menyesuaikan mode yang dipilih sehingga pengaturan reversal tidak tercampur dengan grid.
+
 Tampilan dasbor di chart dibagi ke dalam area kendali yang saling terhubung secara langsung. Di pojok kanan atas terdapat saklar utama bertuliskan `ALL ACTIVE` atau `ALL PAUSED`; menekan tombol ini akan menghentikan atau menyalakan kembali seluruh aktivitas EA seketika tanpa menghapus aturan yang ada. Di sisi kiri atas terdapat form tempat Anda menyusun aturan baru atau menyunting aturan lama. Setiap isian yang Anda ketik di form akan langsung terbaca pada kotak preview di sisi kanan atas yang merangkum target eksekusi, proteksi Stop Loss dan Take Profit, sinyal, *Start Guard*, *Partial Close*, serta simulasi *Auto Trail*. Semua isian form yang sedang Anda ketik juga tidak akan hilang ketika Anda mengklik tombol pengalih mode di form, mengganti timeframe chart, maupun membuka ulang terminal.
 
-Di bagian bawah dasbor terpampang tabel daftar seluruh aturan Anda, lengkap dengan navigasi halaman `< PREV` dan `NEXT >` yang muncul otomatis apabila jumlah aturan lebih dari lima. Anda dapat mengklik judul kolom mana saja untuk mengurutkan tampilan tabel tanpa mengganggu urutan asli eksekusi mesin, menekan tombol status `ACTIVE`/`PAUSED` untuk menyalakan atau menjeda suatu aturan, menekan `EDIT` untuk memuat isi aturan ke form kiri, atau menekan `X` untuk menghapusnya. Aturan **anak Detected Mode** ditandai garis **`└`** dan tidak memiliki tombol `EDIT`. Seluruh daftar aturan dan kondisi form tersebut otomatis disimpan ke dalam file biner khusus per nomor akun (`EAT_MultiRules_<NomorAkun>.bin`, format **versi 13** yang tetap kompatibel membaca file versi lama), sehingga saat terminal dimuat ulang EA langsung melanjutkan pemantauan dan mengadopsi kembali posisi aktif miliknya secara otomatis.
+Di bagian bawah dasbor terpampang tabel daftar seluruh aturan Anda, lengkap dengan navigasi halaman `< PREV` dan `NEXT >` yang muncul otomatis apabila jumlah aturan lebih dari lima. Anda dapat mengklik judul kolom mana saja untuk mengurutkan tampilan tabel tanpa mengganggu urutan asli eksekusi mesin, menekan tombol status `ACTIVE`/`PAUSED` untuk menyalakan atau menjeda suatu aturan, menekan `EDIT` untuk memuat isi aturan ke form kiri, atau menekan `X` untuk menghapusnya. Aturan **anak Detected Mode** ditandai garis **`└`** dan tidak memiliki tombol `EDIT`. Seluruh daftar aturan dan kondisi form tersebut otomatis disimpan ke dalam file biner khusus per nomor akun (`EAT_MultiRules_<NomorAkun>.bin`, format **versi 15**; aturan lama tetap terbaca, field baru seperti mode **GRID** diisi default aman), sehingga saat terminal dimuat ulang EA langsung melanjutkan pemantauan dan mengadopsi kembali posisi aktif miliknya secara otomatis.
 
 ---
 
@@ -69,9 +71,17 @@ Syarat entri harus **realtime** di detik evaluasi, bukan kondisi lama yang ditab
 
 **Sinyal di form:** `ENG`, `HMR/SS`, `STOCH+HA`. **ANY** = salah satu yang aktif cukup. **COMBO** = hanya **ENG** atau **HMR/SS** yang wajib berpasangan **STOCH+HA** (`ENG & STOCH+HA`, `HMR/SS & STOCH+HA`).
 
-**Mode GRID:** pilih **MODE: GRID** di tab **SIGNAL** (siklus ANY → COMBO → GRID). **Price bound** menggantikan zona HTF: basket **grid + martingale**, tutup **kolektif** (tab EXIT). Arah form = **leg pertama** (label **BUY** / **SELL**, bukan “Only”). **MAX LAYER** menggantikan kuota MAX order reversal. ANY dan COMBO tidak berubah.
+**Mode GRID:** ringkasan di **§3.1**. ANY dan COMBO tidak berubah.
 
 **BDx2:** pola masuk/keluar bound dihitung dari **close** (ANY = lilin biasa, COMBO = **BDx2+HA** = close Heikin Ashi saja, tanpa Stochastic). Setengah kali / satu kali penuh sampai **≥ 2×** keluar bound searah setup → masuk bound lagi = sinyal BDx2 (tanpa ENG/HMR/STOCH). Bound wajib terdefinisi (bukan `ALL`). **Waktu open BDx2 mengikuti DELAY MODE** yang sama: **TF CLOSE** = tunggu lilin tutup, **% TF** = tunggu progres % (pakai **0%** jika ingin secepat mungkin di awal lilin). Penghitungan “kali” memakai close pada momen yang sama (lilin tutup atau titik % TF).
+
+### 3.1 Mode GRID (basket grid + martingale)
+
+Mode **GRID** adalah sinyal ketiga (putaran tombol **MODE:** ANY → COMBO → **GRID** di tab **2. SIGNAL**). Logika layer, martingale, dan tutup basket mengadaptasi rancangan **ThrustGrid** ([`ThrustGrid_EA/PRD.md`](ThrustGrid_EA/PRD.md), [`ThrustGrid_EA/Intensi.md`](ThrustGrid_EA/Intensi.md)): profit modest per siklus, perlebar trailing saat dorongan searah, jangan menambah layer saat dorongan kuat melawan, dan tutup kolektif bila pemicu reversal kuat. Di MultiRule, **ZoneEngine / bias HTF tidak dipakai**; **price bound** (+ grace 1,5× TF dan **DELAY MODE** untuk layer pertama) Anda yang menentukan “zona kerja”. Label arah menjadi **BUY** / **SELL** (leg pembuka basket, bukan larangan mutlak satu sisi; recovery berlawanan mengikuti gate thrust, bukan flip instan hanya karena rugi).
+
+Satu aturan GRID menjalankan **siklus basket**: layer pertama setelah bound/delay lolos, layer berikutnya jika jarak **step** (ATR× pengali, melebar per layer) terpenuhi dan skor reversal belum memblokir. Lot naik per **MULT** martingale hingga **MAX LAYER** (menggantikan kuota **MAX** reversal di form). Tab **3. EXIT** menampung target **basket TP**, trailing basket, **cut** / **block** thrust, dan SL darurat basket (bukan RR per tiket). Tab **TRADE** menyembunyikan **PARTIAL**, **ENTRY MULT**, dan **MULTI TP** reversal. Setelah basket ditutup (profit, cut, atau guard), EA menunggu pemicu baru; tidak otomatis balik arah hanya karena rugi. **Hedge ON** (posisi lawan sebagai rem) belum menjadi default UI; lihat [`RuleDocs.md`](RuleDocs.md).
+
+**Detected + GRID:** parent **DETECTED** dengan mode **GRID** memakai default grid ketat (mis. **max layer 6**); child mewarisi parameter grid dari parent, bound dari pending seperti §8.
 
 ---
 
@@ -126,7 +136,7 @@ Seluruh kejadian penting — mulai dari pembukaan order lengkap dengan komentar 
 
 ### 8.1 Menyalakan aturan induk
 
-1. Pilih **`DETECTED`** di baris arah — form mengisi default induk: **MAX UNL**, **TP RR 1.2**, **CONT ON**, **Multi-TP 1**, **TRAIL OFF**, **DELAY TF CLOSE**, **PARTIAL OFF**, **Start Guard timer 00:00** (siap entri tanpa tunggu). Simbol default **`ALL`** (bukan simbol broker, melainkan **cakupan scan** semua simbol akun); Anda bisa mengubahnya ke simbol tunggal (mis. `XAUUSD`).
+1. Pilih **`DETECTED`** di baris arah — form mengisi default induk reversal: **MAX UNL**, **TP RR 1.2**, **CONT ON**, **Multi-TP 1**, **TRAIL OFF**, **DELAY TF CLOSE**, **PARTIAL OFF**, **Start Guard timer 00:00**. Jika mode sinyal parent **GRID**, default grid (layer, mult, basket) diterapkan dengan **max layer 6** pada parent. Simbol default **`ALL`** (cakupan scan semua simbol akun); bisa diubah ke simbol tunggal (mis. `XAUUSD`).
 3. Di baris **BOUNDS**, siklus jenis pending yang di-adopt: **Limit & Stop** (default), **Limit Only**, atau **Stop Only** (berlaku buy dan sell).
 4. Tekan **`+ ADD AUTO TRADER RULE`**. Parent ditandai **`*`** dan tipe **`DET PARENT`**, arah kolom **`DETECTED`**.
 
@@ -217,6 +227,9 @@ Parent arah **`DETECTED`** + simbol **`ALL`** (cakupan seluruh akun, bukan chart
 
 **Mengapa child hilang sendiri?**  
 Tidak ada penanda dan tidak ada posisi terbuka untuk rule child tersebut.
+
+**Apa beda GRID dengan reversal ANY/COMBO?**  
+Reversal menunggu sinyal lilin (ENG/HMR/STOCH/BDx2) dan biasanya SL/TP per posisi. **GRID** mengumpulkan banyak layer dalam bound dengan martingale dan menutup **satu basket**; rujukan bisnis [`Intensi.md`](ThrustGrid_EA/Intensi.md), implementasi zona diganti bound MultiRule.
 
 ---
 

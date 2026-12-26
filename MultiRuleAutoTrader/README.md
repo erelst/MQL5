@@ -39,7 +39,7 @@ Tersedia 3 kelompok sinyal pembalikan arah yang dapat dipilih secara fleksibel:
 
 **BDx2:** 2× keluar bound searah lalu masuk lagi; entri ikut `DELAY MODE` (TF CLOSE atau % TF, 0% = awal lilin); ANY = close biasa, COMBO = close Heikin Ashi (`BDx2+HA`), tanpa STOCH.
 
-**GRID:** mode sinyal ketiga (ANY/COMBO/GRID); bound = zona; basket grid+martingale; form ber-tab ExpV2.
+**GRID:** mode sinyal ketiga (ANY → COMBO → GRID). Basket **grid + martingale** dalam **price bound** (menggantikan zona HTF ThrustGrid). Form ber-tab ExpV2. Rujukan perilaku: [`ThrustGrid_EA/PRD.md`](../ThrustGrid_EA/PRD.md), [`ThrustGrid_EA/Intensi.md`](../ThrustGrid_EA/Intensi.md); kode: [`MR_GridBasket.mqh`](../Include/MultiRule/MR_GridBasket.mqh).
 
 **Detected re-attach:** penanda child dihitung ulang dengan ATR terbaru hanya digeser bila jaraknya lebih jauh dari bound; child ikut parent terbaru; dilewati selama masih di dalam bound atau toleransi 1,5× TF. **EDIT** juga tidak mereset state bound/hitungan BDx2 selama harga masih di dalam bound atau toleransi 1,5× TF.
 
@@ -183,7 +183,13 @@ Menggantikan ATR lambat dengan rasio volatilitas *Relative Volatility* ($\text{R
 | `InpDefaultSigEng` | `true` | Default aktifkan Strong Engulfing Reversal |
 | `InpDefaultSigHmrSS` | `true` | Default aktifkan Strong Hammer / Shooting Star |
 | `InpDefaultSigStochHA` | `true` | Default aktifkan Stochastic + Heikin Ashi |
-| `InpDefaultSigMode` | `SIGNAL_MODE_ANY` | Default mode sinyal: `ANY (OR)` atau `COMBO (AND)` |
+| `InpDefaultSigMode` | `SIGNAL_MODE_ANY` | Default mode sinyal: `ANY`, `COMBO`, atau `GRID` |
+| `InpGridMaxLayers` | `8` | Max layer per siklus basket (rule GRID) |
+| `InpGridLotMult` | `1.40` | Pengali lot tiap layer |
+| `InpGridStepAtrMult` | `1.00` | Jarak grid = ATR(14) × mult |
+| `InpGridBasketTpMoney` | `15` | Target tutup basket (mata uang akun) |
+| `InpGridCutReversal` | `55` | Skor reversal: tutup basket kolektif |
+| `InpGridBlockLayer` | `45` | Skor reversal: blok layer baru |
 | `InpEnableTrail` | `true` | Default aktifkan Trailing Engine EWMA TR |
 | `InpTrailBEMode` | `TRAIL_BE_PROXIMITY` | Mode Trail BE: Proximity TP atau Running Profit |
 | `InpTrailBERemDistPct` | `0.20` | Ambang sisa jarak TP untuk memicu BE (0.20 = 20%) |
