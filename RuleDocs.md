@@ -86,7 +86,7 @@ Jawaban: **Ya**, satu kalimat inti (hedge ON = posisi lawan sekaligus sebagai re
 
 ### Contoh H — mode GRID vs ANY/COMBO
 
-> **GRID** (mode sinyal ketiga): bound = zona; basket grid + martingale; arah form = **leg pertama**, bukan “Only”. ANY/COMBO tidak berubah. Form ber-tab **TRADE / SIGNAL / EXIT / CYCLE** (ala ExpV2); isi tab berganti total untuk GRID (basket trail, bukan trail reversal).
+> **GRID** (mode sinyal ketiga): bab terpisah **§8** di [`multirule_user_manual.md`](multirule_user_manual.md); rujukan perilaku [`ThrustGrid_EA/PRD.md`](ThrustGrid_EA/PRD.md) + [`Intensi.md`](ThrustGrid_EA/Intensi.md). §3–§7 tetap reversal saja.
 
 ## Checklist saat menambah fitur baru
 
