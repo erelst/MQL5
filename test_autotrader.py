@@ -1865,6 +1865,7 @@ def check_signal_mode_grid():
     assert "grid_max_layers" in src and "GridApplyDefaults" in src
     assert "ApplyGridFormDefaults" in src
     assert "int win_h  = 650;" in src and "BTN_TAB_0" in src
+    assert "Partial (reversal only" in src or "if(!form_grid_sig)" in src.split("LBL_PARTIAL")[1][:200]
     print("test_signal_mode_grid: OK (enum, engine, tabs, persist v15)")
 
 

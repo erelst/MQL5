@@ -5207,11 +5207,14 @@ void CreateDashboardUI()
    CreateButton("BTN_TOGGLE_LOT_MODE", root_x + 85, row_e_y, 75, 20, lot_mode_str, CLR_CANVAS_BG, lot_mode_clr, CLR_BORDER_HARD);
    CreateEdit("INP_LOT", root_x + 165, row_e_y, 50, 20, DoubleToString(g_form_lot_val, 2), CLR_CANVAS_BG, CLR_TEXT_PURE);
    
+   if(!form_grid_sig)
+   {
    CreateLabel("LBL_ENTRI_MULT", root_x + 225, row_e_y + 3, "ENTRY MULT:", CLR_TEXT_PURE, 8, true);
    CreateEdit("INP_ENTRI_MULT", root_x + 305, row_e_y, 35, 20, IntegerToString(g_form_entry_mult), CLR_CANVAS_BG, CLR_GOLD_NEON);
    
    CreateLabel("LBL_MULTI_TP", root_x + 348, row_e_y + 3, "MULTI TP:", CLR_TEXT_PURE, 8, true);
    CreateEdit("INP_MULTI_TP", root_x + 405, row_e_y, 30, 20, IntegerToString(g_form_multi_tp), CLR_CANVAS_BG, CLR_GOLD_NEON);
+   }
 
    string cont_str = g_form_continuation ? "CONT: ON" : "CONT: OFF";
    color  cont_bg  = g_form_continuation ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG;
@@ -5291,8 +5294,10 @@ void CreateDashboardUI()
       CreateLabel("LBL_SG_HINT", root_x + 340, row_g2_y + 3, "Boleh entri setelah jam WIB", CLR_TEXT_MED, 7, false);
    }
    
-   // Row G3: Partial Close Configuration (y = upper_y + 216)
+   // Row G3: Partial (reversal only; hidden in GRID mode)
    int row_g3_y = upper_y + 248;
+   if(!form_grid_sig)
+   {
    CreateLabel("LBL_PARTIAL", root_x + 22, row_g3_y + 3, "PARTIAL:", CLR_TEXT_PURE, 8, true);
    string part_on_lbl = g_form_partial_on ? "ON" : "OFF";
    color  part_on_clr = g_form_partial_on ? CLR_BULL_NEON : CLR_TEXT_MED;
@@ -5316,6 +5321,7 @@ void CreateDashboardUI()
    CreateButton("BTN_TOGGLE_PARTIAL_MODE", root_x + 128, row_g3_y, 82, 20, part_mode_lbl, CLR_CANVAS_BG, part_mode_clr, CLR_BORDER_HARD);
    CreateEdit("INP_PARTIAL_VAL", root_x + 216, row_g3_y, 54, 20, FormatFloatClean(g_form_partial_val, 2), CLR_CANVAS_BG, CLR_TEXT_PURE);
    CreateLabel("LBL_PARTIAL_HINT", root_x + 278, row_g3_y + 3, part_hint, CLR_TEXT_MED, 7, false);
+   }
    
    // Row H: Price Bounds with Grace Period Note (y = upper_y + 240)
    int row_h_y = upper_y + 272;
@@ -6638,6 +6644,7 @@ int OnInit()
    DetectedSyncAllChildrenOnReattach();
    DetectedRefreshAllMarkersOnReattach();
    ProcessDetectedModeEngine();
+   EnsureGridArrays();
    
    PrintFormat("MultiRuleAutoTrader Initialized | Multi-Rules Active: %d rules loaded", ArraySize(g_rules));
    return(INIT_SUCCEEDED);
