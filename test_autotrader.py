@@ -334,7 +334,12 @@ def check_rule_reactivation():
     """
     src = open(SRC).read()
     assert "g_rules[target_idx].active              = true;" in src
-    assert "g_rules[target_idx].orders_opened_count = 0;" in src
+    assert "if(!keep_runtime_state) g_rules[target_idx].orders_opened_count = 0;" in src
+    # EDIT must not reset bound/grace state while price is inside bound or grace still runs
+    assert "BoundGraceStateActive" in src
+    assert "keep_runtime_state = is_edit_existing && BoundGraceStateActive(g_editing_rule_idx)" in src
+    assert "if(!keep_runtime_state) BoundRepeatResetCounters(g_rules[target_idx]);" in src
+    assert "if(!keep_runtime_state) ArmRuleStartGuard(g_rules[target_idx]);" in src
     assert 'else if(sparam == g_prefix + "BTN_TOGGLE_RULE_"' in src
     assert "g_rules[i].orders_opened_count = 0;" in src
     assert "g_rules[i].bull_bound_entered_time = 0;" in src

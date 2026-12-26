@@ -440,6 +440,7 @@ void DetectedRefreshAllMarkersOnReattach();
 void DetectedSyncAllChildrenOnReattach();
 string FindExactOrMarketWatchSymbol(string input_sym);
 bool EvaluatePriceFilter(double price, string filter_str);
+bool BoundGraceStateActive(const int rule_idx);
 double ParseDoubleClean(string text);
 string FormatFloatClean(double val, int max_dec = 2);
 string FormatRR(double rr);
@@ -754,6 +755,24 @@ bool EvaluatePriceFilter(double price, string filter_str)
    }
    
    // Strict Validation: Plain number without operator or range is rejected
+   return false;
+}
+
+// EDIT rule/parent: true bila harga masih di dalam bound atau masih dalam
+// toleransi 1.5x TF. Selama true, state runtime tidak boleh direset agar
+// mekanisme yang sedang berjalan tidak terulang dari awal.
+bool BoundGraceStateActive(const int rule_idx)
+{
+   if(rule_idx < 0 || rule_idx >= ArraySize(g_rules)) return false;
+   if(g_rules[rule_idx].bull_bound_entered_time > 0 || g_rules[rule_idx].bear_bound_entered_time > 0)
+      return true;
+   string sym = g_rules[rule_idx].symbol;
+   if(sym == "" || sym == "ALL" || !m_symbol_info.Name(sym)) return false;
+   m_symbol_info.RefreshRates();
+   double ask = m_symbol_info.Ask();
+   double bid = m_symbol_info.Bid();
+   if(EvaluatePriceFilter(ask, g_rules[rule_idx].bull_price_filter)) return true;
+   if(EvaluatePriceFilter(bid, g_rules[rule_idx].bear_price_filter)) return true;
    return false;
 }
 
@@ -7101,9 +7120,13 @@ void OnChartEvent(const int id,
             ArrayResize(g_rules, target_idx + 1);
          }
          
-         // Both adding new rule and updating existing rule activate the rule and reset order count
+         // Both adding new rule and updating existing rule activate the rule.
+         // Edit only resets runtime state when price is outside bound and the
+         // 1.5x TF grace is done; otherwise the running mechanism keeps going.
+         bool is_edit_existing = (g_editing_rule_idx >= 0 && g_editing_rule_idx < ArraySize(g_rules));
+         bool keep_runtime_state = is_edit_existing && BoundGraceStateActive(g_editing_rule_idx);
          g_rules[target_idx].active              = true;
-         g_rules[target_idx].orders_opened_count = 0;
+         if(!keep_runtime_state) g_rules[target_idx].orders_opened_count = 0;
          
          g_rules[target_idx].symbol              = valid_sym;
          g_rules[target_idx].direction           = g_form_direction;
@@ -7138,7 +7161,7 @@ void OnChartEvent(const int id,
          g_rules[target_idx].sig_stoch_ha        = g_form_sig_stoch;
          g_rules[target_idx].sig_bound_repeat    = g_form_sig_bound;
          g_rules[target_idx].signal_mode         = g_form_sig_mode;
-         BoundRepeatResetCounters(g_rules[target_idx]);
+         if(!keep_runtime_state) BoundRepeatResetCounters(g_rules[target_idx]);
          g_rules[target_idx].continuation_mode   = g_form_continuation;
          g_rules[target_idx].start_guard_mode    = g_form_sg_mode;
          g_rules[target_idx].start_guard_hour    = sg_h_val;
@@ -7147,27 +7170,30 @@ void OnChartEvent(const int id,
          g_rules[target_idx].enable_partial      = g_form_partial_on;
          g_rules[target_idx].partial_mode        = g_form_partial_mode;
          g_rules[target_idx].partial_value       = partial_val_input;
-         ArmRuleStartGuard(g_rules[target_idx]);
+         if(!keep_runtime_state) ArmRuleStartGuard(g_rules[target_idx]);
          g_rules[target_idx].was_entry_blocked   = false;
-         g_rules[target_idx].buy_loss_lock       = false;
-         g_rules[target_idx].buy_last_loss_sl    = 0.0;
-         g_rules[target_idx].sell_loss_lock      = false;
-         g_rules[target_idx].sell_last_loss_sl   = 0.0;
-         g_rules[target_idx].seq_cycle_active    = false;
-         g_rules[target_idx].seq_cycle_dir       = POSITION_TYPE_BUY;
-         g_rules[target_idx].seq_cycle_sl        = 0.0;
-         g_rules[target_idx].seq_cycle_ticket_cnt= 0;
-         g_rules[target_idx].bull_bound_entered_time = 0;
-         g_rules[target_idx].bear_bound_entered_time = 0;
-         g_rules[target_idx].bull_bound_exit_time    = 0;
-         g_rules[target_idx].bear_bound_exit_time    = 0;
-         for(int k = 0; k < 2; k++)
+         if(!keep_runtime_state)
          {
-            g_rules[target_idx].last_bull_bar[k] = 0;
-            g_rules[target_idx].last_bear_bar[k] = 0;
-            g_rules[target_idx].bull_last_checked_bar[k] = 0;
-           g_rules[target_idx].bear_last_checked_bar[k] = 0;
-        }
+            g_rules[target_idx].buy_loss_lock       = false;
+            g_rules[target_idx].buy_last_loss_sl    = 0.0;
+            g_rules[target_idx].sell_loss_lock      = false;
+            g_rules[target_idx].sell_last_loss_sl   = 0.0;
+            g_rules[target_idx].seq_cycle_active    = false;
+            g_rules[target_idx].seq_cycle_dir       = POSITION_TYPE_BUY;
+            g_rules[target_idx].seq_cycle_sl        = 0.0;
+            g_rules[target_idx].seq_cycle_ticket_cnt= 0;
+            g_rules[target_idx].bull_bound_entered_time = 0;
+            g_rules[target_idx].bear_bound_entered_time = 0;
+            g_rules[target_idx].bull_bound_exit_time    = 0;
+            g_rules[target_idx].bear_bound_exit_time    = 0;
+            for(int k = 0; k < 2; k++)
+            {
+               g_rules[target_idx].last_bull_bar[k] = 0;
+               g_rules[target_idx].last_bear_bar[k] = 0;
+               g_rules[target_idx].bull_last_checked_bar[k] = 0;
+               g_rules[target_idx].bear_last_checked_bar[k] = 0;
+            }
+         }
 
          g_rules[target_idx].detected_mode = (g_form_direction == TRADE_DIR_DETECTED);
          if(g_form_direction == TRADE_DIR_DETECTED)
