@@ -69,6 +69,8 @@ Syarat entri harus **realtime** di detik evaluasi, bukan kondisi lama yang ditab
 
 **Sinyal di form:** `ENG`, `HMR/SS`, `STOCH+HA`. **ANY** = salah satu yang aktif cukup. **COMBO** = hanya **ENG** atau **HMR/SS** yang wajib berpasangan **STOCH+HA** (`ENG & STOCH+HA`, `HMR/SS & STOCH+HA`).
 
+**Mode GRID:** pilih **MODE: GRID** di tab **SIGNAL** (siklus ANY → COMBO → GRID). **Price bound** menggantikan zona HTF: basket **grid + martingale**, tutup **kolektif** (tab EXIT). Arah form = **leg pertama** (label **BUY** / **SELL**, bukan “Only”). **MAX LAYER** menggantikan kuota MAX order reversal. ANY dan COMBO tidak berubah.
+
 **BDx2:** pola masuk/keluar bound dihitung dari **close** (ANY = lilin biasa, COMBO = **BDx2+HA** = close Heikin Ashi saja, tanpa Stochastic). Setengah kali / satu kali penuh sampai **≥ 2×** keluar bound searah setup → masuk bound lagi = sinyal BDx2 (tanpa ENG/HMR/STOCH). Bound wajib terdefinisi (bukan `ALL`). **Waktu open BDx2 mengikuti DELAY MODE** yang sama: **TF CLOSE** = tunggu lilin tutup, **% TF** = tunggu progres % (pakai **0%** jika ingin secepat mungkin di awal lilin). Penghitungan “kali” memakai close pada momen yang sama (lilin tutup atau titik % TF).
 
 ---

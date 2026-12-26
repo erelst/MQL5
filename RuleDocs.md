@@ -67,6 +67,27 @@ User: *“tinggal bilang BDx2 instan tidak ikut delay”*
 
 Jawaban chat: satu kalimat seperti contoh A/B, tanpa daftar lima penyebab.
 
+## Istilah chat (hedge, counter — rencana GRID / ThrustGrid)
+
+Gunakan definisi ini di chat dan manual MultiRule; **`ThrustGrid_EA/Intensi.md`** tidak diubah.
+
+| Istilah | Arti untuk user |
+|--------|------------------|
+| **Hedge OFF** | EA **tidak** membuka posisi lawan hanya untuk menahan rugi mengambang. Keluar/recovery lewat layer searah leg awal (jika masih diizinkan), **tutup basket**, atau **counter** (thesis baru, gate ketat). |
+| **Hedge ON** | EA **boleh** membuka posisi **berlawanan sekaligus** dengan basket (biasanya **parsial**, mis. 50–70% net) sebagai rem saat dorongan mulai melawan. Bukan tutup semua dulu; eksposur bersih dikurangi sambil basket asli masih bisa hidup. |
+| **Counter** | Siklus/thesis **baru** berlawanan dengan alasan kuat (dorongan REVERSING, dll.), **bukan** karena basket baru saja merah. |
+| **Cut basket** | Tutup **kolektif** semua layer satu siklus GRID tanpa menunggu SL per tiket. |
+
+### Contoh G — konfirmasi hedge
+
+User: *“hedge on itu buka posisi berbeda bersamaan?”*
+
+Jawaban: **Ya**, satu kalimat inti (hedge ON = posisi lawan sekaligus sebagai rem), lalu beda OFF vs ON hanya jika user minta rinci.
+
+### Contoh H — mode GRID vs ANY/COMBO (rencana)
+
+> **GRID** (mode sinyal ketiga): bound = zona; basket grid + martingale; arah form = **leg pertama**, bukan “Only”. ANY/COMBO tidak berubah. UI form cabang terpisah (basket trail, bukan trail per posisi reversal).
+
 ## Checklist saat menambah fitur baru
 
 | Langkah | Tindakan |

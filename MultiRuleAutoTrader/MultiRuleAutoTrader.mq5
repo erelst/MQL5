@@ -12,6 +12,7 @@
 #include <Trade\PositionInfo.mqh>
 #include <Trade\SymbolInfo.mqh>
 #include <Trade\OrderInfo.mqh>
+#include <MultiRule/MR_GridBasket.mqh>
 
 //+------------------------------------------------------------------+
 //| ENUMS & STRUCTS                                                  |
@@ -41,7 +42,8 @@ enum ENUM_LOT_MODE
 enum ENUM_SIGNAL_MODE
 {
    SIGNAL_MODE_ANY,   // ANY (OR): Entri jika salah satu sinyal valid
-   SIGNAL_MODE_COMBO  // COMBO (AND): Entri jika semua sinyal terpilih valid
+   SIGNAL_MODE_COMBO, // COMBO (AND): Entri jika semua sinyal terpilih valid
+   SIGNAL_MODE_GRID    // GRID: basket grid + martingale dalam price bound
 };
 
 enum ENUM_TRAIL_BE_MODE
@@ -180,7 +182,21 @@ struct AutoTraderRule
    double               detected_anchor_price;
    double               detected_marker_price;
    bool                 detected_race_winner; // child: only winner trades / has penanda
+   // GRID mode (persisted v15)
+   int                  grid_max_layers;
+   double               grid_lot_mult;
+   double               grid_step_atr_mult;
+   double               grid_step_expand;
+   double               grid_basket_tp_money;
+   double               grid_trail_start_money;
+   double               grid_trail_step_money;
+   double               grid_thrust_hold_mult;
+   double               grid_emergency_sl_money;
+   int                  grid_cut_reversal_score;
+   int                  grid_block_layer_score;
+   bool                 grid_allow_counter;
 };
+
 
 struct SPositionTracking
 {
@@ -239,7 +255,21 @@ input bool                 InpDefaultSigEng    = true;           // Default Enab
 input bool                 InpDefaultSigHmrSS  = true;           // Default Enable Hammer/Shooting Star
 input bool                 InpDefaultSigStochHA= true;           // Default Enable Stoch + Heikin Ashi
 input bool                 InpDefaultSigBoundRepeat = true;       // Default Bound exit x2 re-entry
-input ENUM_SIGNAL_MODE     InpDefaultSigMode   = SIGNAL_MODE_ANY;// Default Signal Mode (ANY/COMBO)
+input ENUM_SIGNAL_MODE     InpDefaultSigMode   = SIGNAL_MODE_ANY;// Default Signal Mode (ANY/COMBO/GRID)
+
+input group "=== GRID BASKET (mode GRID) ==="
+input int                  InpGridMaxLayers    = 8;              // Max grid layers per cycle
+input double               InpGridLotMult      = 1.40;           // Lot multiplier per layer
+input double               InpGridStepAtrMult  = 1.00;           // Grid step = ATR(14) x mult
+input double               InpGridStepExpand   = 1.15;           // Step expansion per layer
+input double               InpGridBasketTpMoney= 15.0;           // Basket TP (account currency)
+input double               InpGridTrailStart   = 8.0;            // Basket trail arm (money)
+input double               InpGridTrailStep    = 4.0;            // Basket trail floor step
+input double               InpGridThrustHoldMult= 2.5;           // Widen trail when thrust OK
+input double               InpGridEmergencySl  = 0.0;            // Basket SL money (0=off)
+input int                  InpGridCutReversal  = 55;             // Cut basket reversal score
+input int                  InpGridBlockLayer   = 45;             // Block new layer reversal score
+input bool                 InpGridAllowCounter = true;           // Allow counter leg (thesis baru)
 
 input group "=== STOP LOSS & TAKE PROFIT SETTINGS ==="
 input ENUM_SL_MODE         InpDefaultSLMode    = SL_MODE_ATR_PCT; // Default Stop Loss Mode
@@ -360,6 +390,25 @@ ENUM_SIGNAL_MODE     g_form_sig_mode    = SIGNAL_MODE_ANY;
 string               g_form_bmax        = "ALL";
 string               g_form_smin        = "ALL";
 int                  g_form_det_pend      = DET_PEND_BOTH;
+int                  g_form_tab           = 0; // 0=TRADE 1=SIGNAL 2=EXIT 3=CYCLE
+
+// GRID form mirrors
+int                  g_form_grid_max_layers = 8;
+double               g_form_grid_lot_mult   = 1.40;
+double               g_form_grid_step_atr   = 1.00;
+double               g_form_grid_step_exp   = 1.15;
+double               g_form_grid_basket_tp  = 15.0;
+double               g_form_grid_trail_start= 8.0;
+double               g_form_grid_trail_step = 4.0;
+double               g_form_grid_thrust_mult= 2.5;
+double               g_form_grid_emerg_sl   = 0.0;
+int                  g_form_grid_cut_rev    = 55;
+int                  g_form_grid_block_rev  = 45;
+bool                 g_form_grid_counter    = true;
+
+SGridRuntime         g_grid_rt[];
+CThrustEngine        g_grid_thrust[];
+CBasketExit          g_grid_bexit[];
 
 int                  g_selected_rule_idx = 0;
 int                  g_editing_rule_idx  = -1; // -1 = Add mode, >=0 = Edit mode
@@ -438,6 +487,7 @@ void DetectedSyncChildrenConfigFromParent(const int parent_idx, const bool respe
 bool DetectedChildBoundOrGraceActive(const int child_idx);
 void DetectedRefreshAllMarkersOnReattach();
 void DetectedSyncAllChildrenOnReattach();
+string SignalModeLabel(const ENUM_SIGNAL_MODE mode);
 string FindExactOrMarketWatchSymbol(string input_sym);
 bool EvaluatePriceFilter(double price, string filter_str);
 bool BoundGraceStateActive(const int rule_idx);
@@ -3095,6 +3145,22 @@ void DetectedSyncChildrenConfigFromParent(const int parent_idx, const bool respe
       g_rules[i].trail_ext_rem_dist_pct = g_rules[parent_idx].trail_ext_rem_dist_pct;
       g_rules[i].be_mode             = g_rules[parent_idx].be_mode;
       g_rules[i].trail_be_profit_mult = g_rules[parent_idx].trail_be_profit_mult;
+      if(g_rules[parent_idx].signal_mode == SIGNAL_MODE_GRID)
+      {
+         g_rules[i].signal_mode = SIGNAL_MODE_GRID;
+         g_rules[i].grid_max_layers = g_rules[parent_idx].grid_max_layers;
+         g_rules[i].grid_lot_mult = g_rules[parent_idx].grid_lot_mult;
+         g_rules[i].grid_step_atr_mult = g_rules[parent_idx].grid_step_atr_mult;
+         g_rules[i].grid_step_expand = g_rules[parent_idx].grid_step_expand;
+         g_rules[i].grid_basket_tp_money = g_rules[parent_idx].grid_basket_tp_money;
+         g_rules[i].grid_trail_start_money = g_rules[parent_idx].grid_trail_start_money;
+         g_rules[i].grid_trail_step_money = g_rules[parent_idx].grid_trail_step_money;
+         g_rules[i].grid_thrust_hold_mult = g_rules[parent_idx].grid_thrust_hold_mult;
+         g_rules[i].grid_emergency_sl_money = g_rules[parent_idx].grid_emergency_sl_money;
+         g_rules[i].grid_cut_reversal_score = g_rules[parent_idx].grid_cut_reversal_score;
+         g_rules[i].grid_block_layer_score = g_rules[parent_idx].grid_block_layer_score;
+         g_rules[i].grid_allow_counter = g_rules[parent_idx].grid_allow_counter;
+      }
       SyncTrackingConfigForRule(i);
       if(!respect_bound_gate) DetectedRefreshMarkerPending(i);
    }
@@ -4451,6 +4517,13 @@ void ProcessAutoTrailSLTP()
 //+------------------------------------------------------------------+
 //| SYMBOL MATCHER HELPER                                            |
 //+------------------------------------------------------------------+
+string SignalModeLabel(const ENUM_SIGNAL_MODE mode)
+{
+   if(mode == SIGNAL_MODE_COMBO) return "COMBO (AND)";
+   if(mode == SIGNAL_MODE_GRID) return "GRID";
+   return "ANY (OR)";
+}
+
 string FindExactOrMarketWatchSymbol(string input_sym)
 {
    StringTrimLeft(input_sym);
@@ -4751,7 +4824,20 @@ void CreateDashboardUI()
    color form_header_clr = (g_editing_rule_idx >= 0) ? CLR_GOLD_NEON : CLR_CYAN_NEON;
    CreateLabel("LBL_FORM_HEADER", root_x + 22, upper_y + 6, form_header_txt, form_header_clr, 9, true);
    
+   int tab_y = upper_y + 22;
+   CreateButton("BTN_TAB_0", root_x + 22,  tab_y, 118, 20, "1. TRADE",
+                (g_form_tab == 0 ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG), (g_form_tab == 0 ? CLR_GOLD_NEON : CLR_TEXT_MED), (g_form_tab == 0 ? CLR_GOLD_NEON : CLR_BORDER_HARD));
+   CreateButton("BTN_TAB_1", root_x + 144, tab_y, 118, 20, "2. SIGNAL",
+                (g_form_tab == 1 ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG), (g_form_tab == 1 ? CLR_GOLD_NEON : CLR_TEXT_MED), (g_form_tab == 1 ? CLR_GOLD_NEON : CLR_BORDER_HARD));
+   CreateButton("BTN_TAB_2", root_x + 266, tab_y, 118, 20, "3. EXIT",
+                (g_form_tab == 2 ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG), (g_form_tab == 2 ? CLR_GOLD_NEON : CLR_TEXT_MED), (g_form_tab == 2 ? CLR_GOLD_NEON : CLR_BORDER_HARD));
+   CreateButton("BTN_TAB_3", root_x + 388, tab_y, 118, 20, "4. CYCLE",
+                (g_form_tab == 3 ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG), (g_form_tab == 3 ? CLR_GOLD_NEON : CLR_TEXT_MED), (g_form_tab == 3 ? CLR_GOLD_NEON : CLR_BORDER_HARD));
+   const bool form_grid_sig = (g_form_sig_mode == SIGNAL_MODE_GRID);
+   
    // Row A: Symbol & Direction Toggle Buttons (y = upper_y + 24)
+   if(g_form_tab == 0)
+   {
    int row_a_y = upper_y + 24;
    CreateLabel("LBL_SYM", root_x + 22, row_a_y + 3, "SYMBOL:", CLR_TEXT_PURE, 8, true);
    CreateEdit("INP_SYM", root_x + 85, row_a_y, 118, 20, g_form_sym, CLR_CANVAS_BG, CLR_CYAN_NEON);
@@ -4769,8 +4855,21 @@ void CreateDashboardUI()
    CreateButton("BTN_DIR_BUY",  root_x + 292, row_a_y, 76, 20, "BUY ONLY",  btn_buy_bg,  btn_buy_cl,  btn_buy_cl);
    CreateButton("BTN_DIR_SELL", root_x + 374, row_a_y, 76, 20, "SELL ONLY", btn_sell_bg, btn_sell_cl, btn_sell_cl);
    CreateButton("BTN_DIR_DETECTED", root_x + 456, row_a_y, 80, 20, "DETECTED", btn_det_bg, btn_det_cl, btn_det_cl);
+   if(form_grid_sig)
+   {
+      ObjectSetString(0, g_prefix + "BTN_DIR_BUY", OBJPROP_TEXT, "BUY");
+      ObjectSetString(0, g_prefix + "BTN_DIR_SELL", OBJPROP_TEXT, "SELL");
+   }
+   else
+   {
+      ObjectSetString(0, g_prefix + "BTN_DIR_BUY", OBJPROP_TEXT, "BUY ONLY");
+      ObjectSetString(0, g_prefix + "BTN_DIR_SELL", OBJPROP_TEXT, "SELL ONLY");
+   }
+   }
    
    // Row B: Sinyal & Mode Combo (y = upper_y + 48)
+   if(g_form_tab == 1 && !form_grid_sig)
+   {
    int row_b_y = upper_y + 48;
    CreateLabel("LBL_SIGS", root_x + 22, row_b_y + 3, "SIGNALS:", CLR_TEXT_PURE, 8, true);
    
@@ -4840,8 +4939,29 @@ void CreateDashboardUI()
       bound_txt = g_form_sig_bound ? "[x] BDx2" : "[ ] BDx2";
    CreateButton("BTN_SIG_BOUND", root_x + 85, row_b2_y, 130, 20, bound_txt, bound_bg, bound_cl, bound_cl);
    CreateLabel("LBL_SIG_BOUND_HINT", root_x + 224, row_b2_y + 3, "2x keluar bound; entri=DELAY; hitung=close", CLR_TEXT_MED, 7, false);
+   }
+
+   if(g_form_tab == 1 && form_grid_sig)
+   {
+   int row_gb_y = upper_y + 48;
+   CreateLabel("LBL_GRID_SIG", root_x + 22, row_gb_y + 3, "GRID:", CLR_TEXT_PURE, 8, true);
+   string smg = "MODE: GRID";
+   CreateButton("BTN_TOGGLE_SIG_MODE", root_x + 85, row_gb_y, 155, 20, smg, CLR_TAB_ACTIVE_BG, CLR_GOLD_NEON, CLR_GOLD_NEON);
+   CreateLabel("LBL_GRID_HINT1", root_x + 22, row_gb_y + 26, "Bound=zona; basket grid+martingale (ThrustGrid adapt)", CLR_TEXT_MED, 7, false);
+   int row_g1_y = upper_y + 82;
+   CreateLabel("LBL_GRID_MAXL", root_x + 22, row_g1_y + 3, "MAX LAYER:", CLR_TEXT_PURE, 8, true);
+   CreateEdit("INP_GRID_MAX_LAYERS", root_x + 100, row_g1_y, 40, 20, IntegerToString(g_form_grid_max_layers), CLR_CANVAS_BG, CLR_GOLD_NEON);
+   CreateLabel("LBL_GRID_MULT", root_x + 150, row_g1_y + 3, "MULT:", CLR_TEXT_PURE, 8, true);
+   CreateEdit("INP_GRID_LOT_MULT", root_x + 195, row_g1_y, 45, 20, FormatFloatClean(g_form_grid_lot_mult, 2), CLR_CANVAS_BG, CLR_GOLD_NEON);
+   CreateLabel("LBL_GRID_STEP", root_x + 250, row_g1_y + 3, "STEPxATR:", CLR_TEXT_PURE, 8, true);
+   CreateEdit("INP_GRID_STEP_ATR", root_x + 318, row_g1_y, 45, 20, FormatFloatClean(g_form_grid_step_atr, 2), CLR_CANVAS_BG, CLR_CYAN_NEON);
+   CreateLabel("LBL_GRID_EXPAND", root_x + 372, row_g1_y + 3, "EXP:", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_GRID_STEP_EXP", root_x + 405, row_g1_y, 40, 20, FormatFloatClean(g_form_grid_step_exp, 2), CLR_CANVAS_BG, CLR_CYAN_NEON);
+   }
 
    // Row C: Stop Loss Mode & Value / Target
+   if(g_form_tab == 2 && !form_grid_sig)
+   {
    int row_c_y = upper_y + 104;
    CreateLabel("LBL_SL_MODE", root_x + 22, row_c_y + 3, "SL MODE:", CLR_TEXT_PURE, 8, true);
    
@@ -5022,7 +5142,32 @@ void CreateDashboardUI()
       }
    }
    
+   }
+   if(g_form_tab == 2 && form_grid_sig)
+   {
+   int row_gx_y = upper_y + 48;
+   string smg2 = "MODE: GRID";
+   CreateButton("BTN_TOGGLE_SIG_MODE", root_x + 85, row_gx_y, 155, 20, smg2, CLR_TAB_ACTIVE_BG, CLR_GOLD_NEON, CLR_GOLD_NEON);
+   int row_gx2_y = upper_y + 76;
+   CreateLabel("LBL_GRID_BTP", root_x + 22, row_gx2_y + 3, "BASKET TP:", CLR_TEXT_PURE, 8, true);
+   CreateEdit("INP_GRID_BASKET_TP", root_x + 100, row_gx2_y, 50, 20, FormatFloatClean(g_form_grid_basket_tp, 1), CLR_CANVAS_BG, CLR_GOLD_NEON);
+   CreateLabel("LBL_GRID_TSTART", root_x + 160, row_gx2_y + 3, "TRAIL:", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_GRID_TRAIL_START", root_x + 205, row_gx2_y, 45, 20, FormatFloatClean(g_form_grid_trail_start, 1), CLR_CANVAS_BG, CLR_CYAN_NEON);
+   CreateLabel("LBL_GRID_TSTEP", root_x + 258, row_gx2_y + 3, "STEP:", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_GRID_TRAIL_STEP", root_x + 300, row_gx2_y, 40, 20, FormatFloatClean(g_form_grid_trail_step, 1), CLR_CANVAS_BG, CLR_CYAN_NEON);
+   int row_gx3_y = upper_y + 104;
+   CreateLabel("LBL_GRID_CUT", root_x + 22, row_gx3_y + 3, "CUT REV:", CLR_TEXT_PURE, 8, true);
+   CreateEdit("INP_GRID_CUT_REV", root_x + 90, row_gx3_y, 35, 20, IntegerToString(g_form_grid_cut_rev), CLR_CANVAS_BG, CLR_BEAR_NEON);
+   CreateLabel("LBL_GRID_BLK", root_x + 135, row_gx3_y + 3, "BLK LAYER:", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_GRID_BLOCK_REV", root_x + 205, row_gx3_y, 35, 20, IntegerToString(g_form_grid_block_rev), CLR_CANVAS_BG, CLR_BEAR_NEON);
+   CreateLabel("LBL_GRID_EMERG", root_x + 250, row_gx3_y + 3, "SL BASKET:", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_GRID_EMERG_SL", root_x + 318, row_gx3_y, 50, 20, FormatFloatClean(g_form_grid_emerg_sl, 1), CLR_CANVAS_BG, CLR_TEXT_MED);
+   CreateLabel("LBL_GRID_EXIT_HINT", root_x + 22, row_gx3_y + 26, "Tutup kolektif basket; hedge OFF fase 1", CLR_TEXT_MED, 7, false);
+   }
+
    // Row E: Lot Mode & Value & Multiplier (y = upper_y + 120)
+   if(g_form_tab == 3)
+   {
    int row_e_y = upper_y + 152;
    CreateLabel("LBL_LOT_MODE", root_x + 22, row_e_y + 3, "LOT MODE:", CLR_TEXT_PURE, 8, true);
    string cur_code = AccountInfoString(ACCOUNT_CURRENCY);
@@ -5052,8 +5197,11 @@ void CreateDashboardUI()
    color  cont_bg  = g_form_continuation ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG;
    color  cont_clr = g_form_continuation ? CLR_GOLD_NEON : CLR_TEXT_MED;
    CreateButton("BTN_TOGGLE_CONT", root_x + 442, row_e_y, 82, 20, cont_str, cont_bg, cont_clr, cont_clr);
+   }
    
    // Row F: Trailing EWMA TR Settings (y = upper_y + 144)
+   if(g_form_tab == 2 && !form_grid_sig)
+   {
    int row_f_y = upper_y + 176;
    CreateLabel("LBL_TRAIL", root_x + 22, row_f_y + 3, "TRAIL EWMA:", CLR_TEXT_PURE, 8, true);
    string trail_mode_str = g_form_trail_on ? "ON" : "OFF";
@@ -5078,7 +5226,10 @@ void CreateDashboardUI()
    CreateLabel("LBL_ATR_MULT_LBL", root_x + 425, row_f_y + 3, "RELVOL:", CLR_TEXT_MED, 7, true);
    CreateEdit("INP_ATR_MULT", root_x + 472, row_f_y, 45, 20, FormatFloatClean(g_form_atr_mult, 2), CLR_CANVAS_BG, CLR_CYAN_NEON);
    
+   }
    // Row G: % TF Progress Delay vs TF Close (y = upper_y + 168)
+   if(g_form_tab == 0)
+   {
    int row_g_y = upper_y + 200;
    CreateLabel("LBL_DELAY_MODE", root_x + 22, row_g_y + 3, "DELAY MODE:", CLR_TEXT_PURE, 8, true);
    string delay_mode_str = g_form_delay_close ? "TF CLOSE" : "% TF PROGRESS";
@@ -5176,6 +5327,7 @@ void CreateDashboardUI()
       CreateLabel("LBL_GRACE_NOTE", root_x + 22, row_h_y + 24, "*Toleransi keluar area: 1.5x TF (nonaktif saat post-loss SL lock)", CLR_TEXT_MED, 7, false);
    else
       CreateLabel("LBL_GRACE_NOTE", root_x + 22, row_h_y + 24, "Detected: simbol default ALL (bisa diubah). Pending manual magic 0.", CLR_TEXT_MED, 7, false);
+   }
    
    // Row I: Form Action Buttons (y = upper_y + 290)
    int row_i_y = upper_y + 322;
@@ -5272,7 +5424,7 @@ void UpdatePreviewTerminalBox()
    double prev_atr_m = g_form_atr_mult;
    int    prev_mult  = g_form_entry_mult;
    int    prev_mtp   = g_form_multi_tp;
-   string prev_sm    = (g_form_sig_mode == SIGNAL_MODE_ANY) ? "ANY (OR)" : "COMBO (AND)";
+   string prev_sm    = SignalModeLabel(g_form_sig_mode);
    bool   prev_eng   = g_form_sig_eng;
    bool   prev_hmr   = g_form_sig_hmr;
    bool   prev_stoch = g_form_sig_stoch;
@@ -5341,7 +5493,7 @@ void UpdatePreviewTerminalBox()
       prev_be_profit_mult = (g_rules[idx].trail_be_profit_mult > 0) ? g_rules[idx].trail_be_profit_mult : 1.5;
       prev_mult  = g_rules[idx].entry_multiplier;
       prev_mtp   = g_rules[idx].multi_tp;
-      prev_sm    = (g_rules[idx].signal_mode == SIGNAL_MODE_ANY) ? "ANY (OR)" : "COMBO (AND)";
+      prev_sm    = SignalModeLabel(g_rules[idx].signal_mode);
       prev_eng   = g_rules[idx].sig_engulfing;
       prev_hmr   = g_rules[idx].sig_hammer_ss;
       prev_stoch = g_rules[idx].sig_stoch_ha;
@@ -5610,7 +5762,7 @@ void UpdateDashboardUI()
       }
       CreateLabel(r_pfx + "FLT", root_x + 614, cur_y + 8, f_str, CLR_TEXT_PURE, 9, true);
       
-      string type_str = (g_rules[i].signal_mode == SIGNAL_MODE_COMBO) ? "COMBO (AND)" : "ANY (OR)";
+      string type_str = SignalModeLabel(g_rules[i].signal_mode);
       color  type_clr = (g_rules[i].signal_mode == SIGNAL_MODE_COMBO) ? CLR_GOLD_NEON : CLR_CYAN_NEON;
       if(g_rules[i].detected_mode || g_rules[i].direction == TRADE_DIR_DETECTED)
       {
@@ -5662,7 +5814,7 @@ void SaveStateToFile()
    if(handle != INVALID_HANDLE)
    {
       FileWriteInteger(handle, g_master_power_enabled ? 1 : 0);
-      FileWriteInteger(handle, 14); // v14 = sig_bound_repeat + br counters
+      FileWriteInteger(handle, 15); // v15 = grid basket params
       
       int total_rules = ArraySize(g_rules);
       FileWriteInteger(handle, total_rules);
@@ -5760,6 +5912,18 @@ void SaveStateToFile()
          FileWriteInteger(handle, g_rules[i].br_sell_half);
          FileWriteDouble(handle, g_rules[i].br_buy_kali);
          FileWriteDouble(handle, g_rules[i].br_sell_kali);
+         FileWriteInteger(handle, g_rules[i].grid_max_layers);
+         FileWriteDouble(handle, g_rules[i].grid_lot_mult);
+         FileWriteDouble(handle, g_rules[i].grid_step_atr_mult);
+         FileWriteDouble(handle, g_rules[i].grid_step_expand);
+         FileWriteDouble(handle, g_rules[i].grid_basket_tp_money);
+         FileWriteDouble(handle, g_rules[i].grid_trail_start_money);
+         FileWriteDouble(handle, g_rules[i].grid_trail_step_money);
+         FileWriteDouble(handle, g_rules[i].grid_thrust_hold_mult);
+         FileWriteDouble(handle, g_rules[i].grid_emergency_sl_money);
+         FileWriteInteger(handle, g_rules[i].grid_cut_reversal_score);
+         FileWriteInteger(handle, g_rules[i].grid_block_layer_score);
+         FileWriteInteger(handle, g_rules[i].grid_allow_counter ? 1 : 0);
       }
 
       // 3. Persistent Add/Edit form state (so re-attach keeps last typed values)
@@ -5840,6 +6004,19 @@ void SaveStateToFile()
 
       FileWriteInteger(handle, g_form_det_pend);
       FileWriteInteger(handle, g_form_det_pend);  // ponytail: dup field for older v12 readers
+      FileWriteInteger(handle, g_form_tab);
+      FileWriteInteger(handle, g_form_grid_max_layers);
+      FileWriteDouble(handle, g_form_grid_lot_mult);
+      FileWriteDouble(handle, g_form_grid_step_atr);
+      FileWriteDouble(handle, g_form_grid_step_exp);
+      FileWriteDouble(handle, g_form_grid_basket_tp);
+      FileWriteDouble(handle, g_form_grid_trail_start);
+      FileWriteDouble(handle, g_form_grid_trail_step);
+      FileWriteDouble(handle, g_form_grid_thrust_mult);
+      FileWriteDouble(handle, g_form_grid_emerg_sl);
+      FileWriteInteger(handle, g_form_grid_cut_rev);
+      FileWriteInteger(handle, g_form_grid_block_rev);
+      FileWriteInteger(handle, g_form_grid_counter ? 1 : 0);
 
       FileClose(handle);
    }
@@ -5875,6 +6052,7 @@ void LoadStateFromFile()
       g_rules[0].sig_bound_repeat  = InpDefaultSigBoundRepeat;
       g_rules[0].signal_mode       = InpDefaultSigMode;
       BoundRepeatResetCounters(g_rules[0]);
+      GridApplyDefaults(g_rules[0]);
       g_rules[0].trail_be_rem_dist_pct = InpTrailBERemDistPct;
       g_rules[0].trail_ext_rem_dist_pct = InpTrailExtRemDistPct;
       g_rules[0].allow_m1_fallback = true;
@@ -6048,6 +6226,23 @@ void LoadStateFromFile()
                   g_rules[i].sig_bound_repeat = false;
                   BoundRepeatResetCounters(g_rules[i]);
                }
+               if(state_ver >= 15 && !FileIsEnding(handle))
+               {
+                  g_rules[i].grid_max_layers = FileReadInteger(handle);
+                  g_rules[i].grid_lot_mult = FileReadDouble(handle);
+                  g_rules[i].grid_step_atr_mult = FileReadDouble(handle);
+                  g_rules[i].grid_step_expand = FileReadDouble(handle);
+                  g_rules[i].grid_basket_tp_money = FileReadDouble(handle);
+                  g_rules[i].grid_trail_start_money = FileReadDouble(handle);
+                  g_rules[i].grid_trail_step_money = FileReadDouble(handle);
+                  g_rules[i].grid_thrust_hold_mult = FileReadDouble(handle);
+                  g_rules[i].grid_emergency_sl_money = FileReadDouble(handle);
+                  g_rules[i].grid_cut_reversal_score = FileReadInteger(handle);
+                  g_rules[i].grid_block_layer_score = FileReadInteger(handle);
+                  g_rules[i].grid_allow_counter = (FileReadInteger(handle) == 1);
+               }
+               else if(state_ver >= 14)
+                  GridApplyDefaults(g_rules[i]);
          }
          else if(state_ver >= 9)
          {
@@ -6283,6 +6478,22 @@ void LoadStateFromFile()
                            if(!FileIsEnding(handle))
                               FileReadInteger(handle); // legacy 2nd field (v12 early builds)
                            if(g_form_det_pend < DET_PEND_BOTH || g_form_det_pend > DET_PEND_STOP) g_form_det_pend = DET_PEND_BOTH;
+                           if(state_ver >= 15 && !FileIsEnding(handle))
+                           {
+                              g_form_tab = FileReadInteger(handle);
+                              g_form_grid_max_layers = FileReadInteger(handle);
+                              g_form_grid_lot_mult = FileReadDouble(handle);
+                              g_form_grid_step_atr = FileReadDouble(handle);
+                              g_form_grid_step_exp = FileReadDouble(handle);
+                              g_form_grid_basket_tp = FileReadDouble(handle);
+                              g_form_grid_trail_start = FileReadDouble(handle);
+                              g_form_grid_trail_step = FileReadDouble(handle);
+                              g_form_grid_thrust_mult = FileReadDouble(handle);
+                              g_form_grid_emerg_sl = FileReadDouble(handle);
+                              g_form_grid_cut_rev = FileReadInteger(handle);
+                              g_form_grid_block_rev = FileReadInteger(handle);
+                              g_form_grid_counter = (FileReadInteger(handle) == 1);
+                           }
                         }
                      }
                      else
@@ -6368,7 +6579,8 @@ void LoadStateFromFile()
       }
       FileClose(handle);
    }
-}
+
+
 
 //+------------------------------------------------------------------+
 //| Expert initialization function                                   |
@@ -6390,6 +6602,7 @@ int OnInit()
    AdoptOpenEAPositions();
    EventSetTimer(2);
    MigrateDetectedDirectionRules();
+   EnsureGridArrays();
    DetectedSyncAllChildrenOnReattach();
    DetectedRefreshAllMarkersOnReattach();
    ProcessDetectedModeEngine();
@@ -6550,6 +6763,23 @@ void CaptureFormInputs()
       string s_val = ObjectGetString(0, g_prefix + "INP_BEAR_MIN", OBJPROP_TEXT);
       if(s_val != "") g_form_smin = s_val;
    }
+
+
+   if(ObjectFind(0, g_prefix + "INP_GRID_MAX_LAYERS") >= 0)
+   {
+      int glm = (int)StringToInteger(ObjectGetString(0, g_prefix + "INP_GRID_MAX_LAYERS", OBJPROP_TEXT));
+      if(glm > 0) g_form_grid_max_layers = glm;
+      double v;
+      v = ParseDoubleClean(ObjectGetString(0, g_prefix + "INP_GRID_LOT_MULT", OBJPROP_TEXT)); if(v > 0) g_form_grid_lot_mult = v;
+      v = ParseDoubleClean(ObjectGetString(0, g_prefix + "INP_GRID_STEP_ATR", OBJPROP_TEXT)); if(v > 0) g_form_grid_step_atr = v;
+      v = ParseDoubleClean(ObjectGetString(0, g_prefix + "INP_GRID_STEP_EXP", OBJPROP_TEXT)); if(v > 0) g_form_grid_step_exp = v;
+      v = ParseDoubleClean(ObjectGetString(0, g_prefix + "INP_GRID_BASKET_TP", OBJPROP_TEXT)); if(v > 0) g_form_grid_basket_tp = v;
+      v = ParseDoubleClean(ObjectGetString(0, g_prefix + "INP_GRID_TRAIL_START", OBJPROP_TEXT)); if(v >= 0) g_form_grid_trail_start = v;
+      v = ParseDoubleClean(ObjectGetString(0, g_prefix + "INP_GRID_TRAIL_STEP", OBJPROP_TEXT)); if(v > 0) g_form_grid_trail_step = v;
+      v = ParseDoubleClean(ObjectGetString(0, g_prefix + "INP_GRID_EMERG_SL", OBJPROP_TEXT)); if(v >= 0) g_form_grid_emerg_sl = v;
+      int cr = (int)StringToInteger(ObjectGetString(0, g_prefix + "INP_GRID_CUT_REV", OBJPROP_TEXT)); if(cr > 0) g_form_grid_cut_rev = cr;
+      int br = (int)StringToInteger(ObjectGetString(0, g_prefix + "INP_GRID_BLOCK_REV", OBJPROP_TEXT)); if(br > 0) g_form_grid_block_rev = br;
+   }
 }
 
 //+------------------------------------------------------------------+
@@ -6670,16 +6900,27 @@ void OnChartEvent(const int id,
          CreateDashboardUI();
          return;
       }
+      else if(sparam == g_prefix + "BTN_TAB_0") { CaptureFormInputs(); g_form_tab = 0; CreateDashboardUI(); return; }
+      else if(sparam == g_prefix + "BTN_TAB_1") { CaptureFormInputs(); g_form_tab = 1; CreateDashboardUI(); return; }
+      else if(sparam == g_prefix + "BTN_TAB_2") { CaptureFormInputs(); g_form_tab = 2; CreateDashboardUI(); return; }
+      else if(sparam == g_prefix + "BTN_TAB_3") { CaptureFormInputs(); g_form_tab = 3; CreateDashboardUI(); return; }
       else if(sparam == g_prefix + "BTN_TOGGLE_SIG_MODE")
       {
          CaptureFormInputs();
          if(g_form_sig_mode == SIGNAL_MODE_ANY)
          {
             g_form_sig_mode = SIGNAL_MODE_COMBO;
-            // Di mode COMBO, paket default aktif dua-duanya (ENG & STOCH+HA serta HMR & STOCH+HA)
             g_form_sig_eng   = true;
             g_form_sig_hmr   = true;
             g_form_sig_stoch = true;
+         }
+         else if(g_form_sig_mode == SIGNAL_MODE_COMBO)
+         {
+            g_form_sig_mode = SIGNAL_MODE_GRID;
+            g_form_trail_on = false;
+            g_form_partial_on = false;
+            g_form_entry_mult = 1;
+            g_form_multi_tp = 1;
          }
          else
          {
@@ -7160,6 +7401,25 @@ void OnChartEvent(const int id,
          g_rules[target_idx].sig_hammer_ss       = g_form_sig_hmr;
          g_rules[target_idx].sig_stoch_ha        = g_form_sig_stoch;
          g_rules[target_idx].sig_bound_repeat    = g_form_sig_bound;
+         if(g_rules[target_idx].signal_mode == SIGNAL_MODE_GRID)
+         {
+            g_rules[target_idx].enable_trail = false;
+            g_rules[target_idx].enable_partial = false;
+            g_rules[target_idx].entry_multiplier = 1;
+            g_rules[target_idx].multi_tp = 1;
+         }
+         g_rules[target_idx].grid_max_layers        = g_form_grid_max_layers;
+         g_rules[target_idx].grid_lot_mult          = g_form_grid_lot_mult;
+         g_rules[target_idx].grid_step_atr_mult     = g_form_grid_step_atr;
+         g_rules[target_idx].grid_step_expand       = g_form_grid_step_exp;
+         g_rules[target_idx].grid_basket_tp_money   = g_form_grid_basket_tp;
+         g_rules[target_idx].grid_trail_start_money = g_form_grid_trail_start;
+         g_rules[target_idx].grid_trail_step_money  = g_form_grid_trail_step;
+         g_rules[target_idx].grid_thrust_hold_mult  = g_form_grid_thrust_mult;
+         g_rules[target_idx].grid_emergency_sl_money= g_form_grid_emerg_sl;
+         g_rules[target_idx].grid_cut_reversal_score= g_form_grid_cut_rev;
+         g_rules[target_idx].grid_block_layer_score = g_form_grid_block_rev;
+         g_rules[target_idx].grid_allow_counter     = g_form_grid_counter;
          g_rules[target_idx].signal_mode         = g_form_sig_mode;
          if(!keep_runtime_state) BoundRepeatResetCounters(g_rules[target_idx]);
          g_rules[target_idx].continuation_mode   = g_form_continuation;
@@ -7276,6 +7536,18 @@ void OnChartEvent(const int id,
             g_form_sig_stoch    = g_rules[i].sig_stoch_ha;
             g_form_sig_bound    = g_rules[i].sig_bound_repeat;
             g_form_sig_mode     = g_rules[i].signal_mode;
+            g_form_grid_max_layers = g_rules[i].grid_max_layers;
+            g_form_grid_lot_mult   = g_rules[i].grid_lot_mult;
+            g_form_grid_step_atr     = g_rules[i].grid_step_atr_mult;
+            g_form_grid_step_exp     = g_rules[i].grid_step_expand;
+            g_form_grid_basket_tp    = g_rules[i].grid_basket_tp_money;
+            g_form_grid_trail_start  = g_rules[i].grid_trail_start_money;
+            g_form_grid_trail_step   = g_rules[i].grid_trail_step_money;
+            g_form_grid_thrust_mult  = g_rules[i].grid_thrust_hold_mult;
+            g_form_grid_emerg_sl     = g_rules[i].grid_emergency_sl_money;
+            g_form_grid_cut_rev      = g_rules[i].grid_cut_reversal_score;
+            g_form_grid_block_rev    = g_rules[i].grid_block_layer_score;
+            g_form_grid_counter      = g_rules[i].grid_allow_counter;
             g_form_continuation = g_rules[i].continuation_mode;
             g_form_max_orders   = g_rules[i].max_orders;
             g_form_bmax         = g_rules[i].bull_price_filter;
@@ -7382,6 +7654,200 @@ void OnTradeTransaction(const MqlTradeTransaction& trans,
       ProcessDetectedModeEngine();
 }
 
+
+void EnsureGridArrays()
+{
+   int n = ArraySize(g_rules);
+   if(ArraySize(g_grid_rt) != n) ArrayResize(g_grid_rt, n);
+   if(ArraySize(g_grid_thrust) != n) ArrayResize(g_grid_thrust, n);
+   if(ArraySize(g_grid_bexit) != n) ArrayResize(g_grid_bexit, n);
+}
+
+void GridApplyDefaults(AutoTraderRule &rule)
+{
+   rule.grid_max_layers        = InpGridMaxLayers;
+   rule.grid_lot_mult          = InpGridLotMult;
+   rule.grid_step_atr_mult     = InpGridStepAtrMult;
+   rule.grid_step_expand       = InpGridStepExpand;
+   rule.grid_basket_tp_money   = InpGridBasketTpMoney;
+   rule.grid_trail_start_money = InpGridTrailStart;
+   rule.grid_trail_step_money  = InpGridTrailStep;
+   rule.grid_thrust_hold_mult  = InpGridThrustHoldMult;
+   rule.grid_emergency_sl_money= InpGridEmergencySl;
+   rule.grid_cut_reversal_score= InpGridCutReversal;
+   rule.grid_block_layer_score = InpGridBlockLayer;
+   rule.grid_allow_counter     = InpGridAllowCounter;
+}
+
+void GridResetRuntimeIdx(const int r)
+{
+   if(r < 0 || r >= ArraySize(g_grid_rt)) return;
+   ZeroMemory(g_grid_rt[r]);
+   g_grid_thrust[r].Reset();
+   g_grid_bexit[r].Reset();
+}
+
+bool GridCloseBasket(const int r, const string reason)
+{
+   if(r < 0 || r >= ArraySize(g_rules)) return false;
+   string sym = g_rules[r].symbol;
+   ulong cid = g_grid_rt[r].cycle_id;
+   const string tag = "MR#" + IntegerToString(r + 1);
+   const string gtag = (cid > 0) ? ("G" + IntegerToString((int)cid)) : "";
+   bool any = false;
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      ulong t = PositionGetTicket(i);
+      if(t == 0 || !PositionSelect(t)) continue;
+      if(PositionGetString(POSITION_SYMBOL) != sym) continue;
+      if((ulong)PositionGetInteger(POSITION_MAGIC) != InpMagicNumber) continue;
+      string cmt = PositionGetString(POSITION_COMMENT);
+      if(StringFind(cmt, tag) < 0) continue;
+      if(cid > 0 && StringFind(cmt, gtag) < 0) continue;
+      if(m_trade.PositionClose(t)) any = true;
+   }
+   if(any)
+      PrintFormat("GRID Rule #%d %s: tutup basket %s", r + 1, sym, reason);
+   GridResetRuntimeIdx(r);
+   g_grid_rt[r].cooldown_until = TimeCurrent() + PeriodSeconds(g_rules[r].timeframe);
+   return any;
+}
+
+void ProcessGridBasketForRule(const int r)
+{
+   if(r < 0 || r >= ArraySize(g_rules)) return;
+   if(g_rules[r].signal_mode != SIGNAL_MODE_GRID) return;
+   EnsureGridArrays();
+
+   string sym = g_rules[r].symbol;
+   if(RuleSymbolIsAll(sym)) return;
+   ENUM_TIMEFRAMES tf = g_rules[r].timeframe;
+   if(!m_symbol_info.Name(sym)) return;
+   m_symbol_info.RefreshRates();
+   double ask = m_symbol_info.Ask();
+   double bid = m_symbol_info.Bid();
+
+   if(!IsRuleStartGuardReady(g_rules[r])) return;
+   if(TimeCurrent() < g_grid_rt[r].cooldown_until) return;
+
+   // thrust update each tick (stub HTF bias 0)
+   g_grid_thrust[r].UpdateOnNewBar(sym, tf, 0);
+   SThrustSnapshot thrust = g_grid_thrust[r].Snapshot();
+
+   ulong cid = g_grid_rt[r].cycle_id;
+   double net = GridBasketNetMoney(sym, InpMagicNumber, r + 1, cid);
+   int live_layers = GridCountLayers(sym, InpMagicNumber, r + 1, cid);
+   g_grid_rt[r].layers = live_layers;
+
+   g_grid_bexit[r].Configure(g_rules[r].grid_basket_tp_money, g_rules[r].grid_trail_start_money,
+                             g_rules[r].grid_trail_step_money, g_rules[r].grid_thrust_hold_mult);
+   ENUM_TG_REASON ex_reason = TG_REASON_NONE;
+   int cycle_dir = g_grid_rt[r].leg_dir;
+   if(cycle_dir == 0 && g_rules[r].direction == TRADE_DIR_BUY) cycle_dir = 1;
+   if(cycle_dir == 0 && g_rules[r].direction == TRADE_DIR_SELL) cycle_dir = -1;
+
+   if(live_layers > 0)
+   {
+      if(g_rules[r].grid_emergency_sl_money > 0.0 && net <= -MathAbs(g_rules[r].grid_emergency_sl_money))
+      {
+         GridCloseBasket(r, "emergency SL basket");
+         return;
+      }
+      if(thrust.reversal_score >= g_rules[r].grid_cut_reversal_score)
+      {
+         GridCloseBasket(r, "cut thrust reversing");
+         return;
+      }
+      if(g_grid_bexit[r].Evaluate(net, thrust, cycle_dir, ex_reason))
+      {
+         GridCloseBasket(r, "basket exit");
+         return;
+      }
+   }
+
+   // --- bound + grace (simplified: reuse bull/bear eligible flags via existing bound state machine done in reversal path is heavy ---
+   // ponytail: require price filter pass for leg direction
+   bool buy_zone = EvaluatePriceFilter(ask, g_rules[r].bull_price_filter);
+   bool sell_zone = EvaluatePriceFilter(bid, g_rules[r].bear_price_filter);
+
+   int open_dir = cycle_dir;
+   if(live_layers == 0)
+   {
+      if(g_rules[r].direction == TRADE_DIR_BUY) open_dir = 1;
+      else if(g_rules[r].direction == TRADE_DIR_SELL) open_dir = -1;
+      else return;
+      if(open_dir > 0 && !buy_zone) return;
+      if(open_dir < 0 && !sell_zone) return;
+      if(thrust.reversal_score >= g_rules[r].grid_block_layer_score) return;
+   }
+   else
+   {
+      if(thrust.reversal_score >= g_rules[r].grid_block_layer_score) return;
+      double step = GridStepDist(sym, tf, g_rules[r].grid_step_atr_mult, live_layers, g_rules[r].grid_step_expand);
+      if(step <= 0) return;
+      if(open_dir > 0 && ask > g_grid_rt[r].last_layer_price - step) return;
+      if(open_dir < 0 && bid < g_grid_rt[r].last_layer_price + step) return;
+      if(live_layers >= g_rules[r].grid_max_layers) return;
+   }
+
+   // delay gate layer 0 only
+   if(live_layers == 0)
+   {
+      bool delay_ok = true;
+      if(g_rules[r].delay_is_tf_close)
+      {
+         datetime bt = (datetime)SeriesInfoInteger(sym, tf, SERIES_LASTBAR_DATE);
+         delay_ok = (bt != g_rules[r].last_bull_bar[0]);
+      }
+      else if(g_rules[r].delay_tf_pct > 0)
+      {
+         datetime ct = iTime(sym, tf, 0);
+         int tf_sec = (int)PeriodSeconds(tf);
+         if(tf_sec > 0)
+         {
+            int elapsed = (int)(TimeCurrent() - ct);
+            delay_ok = (elapsed * 100 >= g_rules[r].delay_tf_pct * tf_sec);
+         }
+      }
+      if(!delay_ok) return;
+   }
+
+   double lot = (live_layers == 0) ? 0.0 : g_grid_rt[r].next_lot;
+   if(live_layers == 0)
+   {
+      lot = CalculateLotSize(sym, g_rules[r].lot_mode, g_rules[r].lot_value, (open_dir > 0 ? ask : bid), 0.0);
+      if(lot <= 0) return;
+   }
+   else if(lot <= 0) lot = NormalizeLotSize(sym, g_rules[r].lot_value);
+
+   if(live_layers == 0)
+   {
+      cid = ++g_next_cycle_id;
+      g_grid_rt[r].cycle_id = cid;
+      g_grid_rt[r].leg_dir = open_dir;
+      g_grid_bexit[r].Reset();
+   }
+
+   string cmt = StringFormat("MR#%d|G%d|L%d", r + 1, (int)cid, live_layers + 1);
+   bool ok = false;
+   if(open_dir > 0) ok = m_trade.Buy(lot, sym, ask, 0.0, 0.0, cmt);
+   else ok = m_trade.Sell(lot, sym, bid, 0.0, 0.0, cmt);
+   if(!ok)
+   {
+      PrintFormat("GRID Rule #%d open fail err=%d", r + 1, GetLastError());
+      return;
+   }
+   g_grid_rt[r].layers = live_layers + 1;
+   g_grid_rt[r].last_layer_price = (open_dir > 0) ? ask : bid;
+   g_grid_rt[r].next_lot = NormalizeLotSize(sym, lot * g_rules[r].grid_lot_mult);
+   if(live_layers == 0)
+   {
+      datetime bt = (datetime)SeriesInfoInteger(sym, tf, SERIES_LASTBAR_DATE);
+      g_rules[r].last_bull_bar[0] = bt;
+   }
+   SaveStateToFile();
+}
+
 //+------------------------------------------------------------------+
 //| Expert tick function (Multi-Rule Realtime Tick Scanning)         |
 //+------------------------------------------------------------------+
@@ -7400,6 +7866,12 @@ void OnTick()
       if(r >= ArraySize(g_rules)) break;
       if(!g_rules[r].active) continue;
       if(IsDetectedParentRule(r)) continue;
+      if(g_rules[r].signal_mode == SIGNAL_MODE_GRID)
+      {
+         ProcessGridBasketForRule(r);
+         continue;
+      }
+
       if(IsDetectedChildRule(r))
       {
          int pidx = g_rules[r].detected_parent_idx;
@@ -7410,7 +7882,7 @@ void OnTick()
       EvaluateClosedSeqCycle(r);
       
       // Check max orders limit (e.g. max_orders = 1 means 1x open then paused)
-      if(g_rules[r].max_orders > 0 && g_rules[r].orders_opened_count >= g_rules[r].max_orders)
+      if(g_rules[r].signal_mode != SIGNAL_MODE_GRID && g_rules[r].max_orders > 0 && g_rules[r].orders_opened_count >= g_rules[r].max_orders)
       {
          if(g_rules[r].active)
          {
@@ -7593,7 +8065,7 @@ void OnTick()
       {
          for(int c = 0; c < cand_total; c++)
          {
-            if(g_rules[r].max_orders > 0 && g_rules[r].orders_opened_count >= g_rules[r].max_orders)
+            if(g_rules[r].signal_mode != SIGNAL_MODE_GRID && g_rules[r].max_orders > 0 && g_rules[r].orders_opened_count >= g_rules[r].max_orders)
                break;
             // Continuation gate for BUY: blocked if any SELL position is open; or if non-continuation and ANY position open; or if continuation ON and any open position not at BE
             if(!g_rules[r].continuation_mode && CountOpenPositions(sym) > 0)
@@ -7943,7 +8415,7 @@ void OnTick()
                
                g_rules[r].orders_opened_count++;
                DetectedOnChildSignalEntry(r);
-               if(g_rules[r].max_orders > 0 && g_rules[r].orders_opened_count >= g_rules[r].max_orders)
+               if(g_rules[r].signal_mode != SIGNAL_MODE_GRID && g_rules[r].max_orders > 0 && g_rules[r].orders_opened_count >= g_rules[r].max_orders)
                {
                   g_rules[r].active = false;
                   PrintFormat("Auto Trader Rule #%d (%s) auto-paused immediately: reached max orders limit (%d)", r + 1, g_rules[r].symbol, g_rules[r].max_orders);
@@ -7959,7 +8431,7 @@ void OnTick()
       {
          for(int c = 0; c < cand_total; c++)
          {
-            if(g_rules[r].max_orders > 0 && g_rules[r].orders_opened_count >= g_rules[r].max_orders)
+            if(g_rules[r].signal_mode != SIGNAL_MODE_GRID && g_rules[r].max_orders > 0 && g_rules[r].orders_opened_count >= g_rules[r].max_orders)
                break;
             // Continuation gate for SELL: blocked if any BUY position is open; or if non-continuation and ANY position open; or if continuation ON and any open position not at BE
             if(!g_rules[r].continuation_mode && CountOpenPositions(sym) > 0)
@@ -8306,7 +8778,7 @@ void OnTick()
                
                g_rules[r].orders_opened_count++;
                DetectedOnChildSignalEntry(r);
-               if(g_rules[r].max_orders > 0 && g_rules[r].orders_opened_count >= g_rules[r].max_orders)
+               if(g_rules[r].signal_mode != SIGNAL_MODE_GRID && g_rules[r].max_orders > 0 && g_rules[r].orders_opened_count >= g_rules[r].max_orders)
                {
                   g_rules[r].active = false;
                   PrintFormat("Auto Trader Rule #%d (%s) auto-paused immediately: reached max orders limit (%d)", r + 1, g_rules[r].symbol, g_rules[r].max_orders);
@@ -8319,4 +8791,5 @@ void OnTick()
    }
    DetectedRunDeferredPurge();
 }
+//+------------------------------------------------------------------+
 //+------------------------------------------------------------------+
