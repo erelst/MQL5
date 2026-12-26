@@ -1858,6 +1858,8 @@ def check_signal_mode_grid():
     assert "SIGNAL_MODE_GRID" in src
     assert "ProcessGridBasketForRule" in src
     assert "GridStepDist" in src and "GridBasketNetMoney" in src
+    assert "ThrustGrid/ThrustEngine.mqh" not in src
+    assert "class CThrustEngine" in src and "class CBasketExit" in src
     assert "BTN_TAB_0" in src and "BTN_TAB_3" in src
     assert "INP_GRID_MAX_LAYERS" in src
     assert "SignalModeLabel" in src and '"GRID"' in src

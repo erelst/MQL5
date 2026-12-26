@@ -12,8 +12,151 @@
 #include <Trade\PositionInfo.mqh>
 #include <Trade\SymbolInfo.mqh>
 #include <Trade\OrderInfo.mqh>
-#include <ThrustGrid/ThrustEngine.mqh>
-#include <ThrustGrid/BasketExit.mqh>
+
+//+------------------------------------------------------------------+
+//| GRID: thrust stub + basket exit (in-EA; no Include/ThrustGrid)     |
+//+------------------------------------------------------------------+
+enum ENUM_TG_THRUST_STATE
+{
+   TG_THRUST_IDLE = 0,
+   TG_THRUST_BUILDING,
+   TG_THRUST_MATURE,
+   TG_THRUST_EXHAUSTING,
+   TG_THRUST_REVERSING
+};
+
+enum ENUM_TG_REASON
+{
+   TG_REASON_NONE = 0,
+   TG_REASON_TRAIL_FLOOR,
+   TG_REASON_BASKET_TP
+};
+
+struct SThrustSnapshot
+{
+   ENUM_TG_THRUST_STATE state;
+   int                  direction;
+   int                  strength;
+   int                  reversal_score;
+   uint                 cause_mask;
+   int                  itm_bars;
+};
+
+class CThrustEngine
+{
+private:
+   SThrustSnapshot m_snap;
+   datetime        m_last_bar;
+
+public:
+   CThrustEngine() { ZeroMemory(m_snap); m_last_bar = 0; m_snap.state = TG_THRUST_IDLE; }
+   void Reset() { ZeroMemory(m_snap); m_snap.state = TG_THRUST_IDLE; m_last_bar = 0; }
+   const SThrustSnapshot &Snapshot() const { return m_snap; }
+
+   bool UpdateOnNewBar(const string sym, const ENUM_TIMEFRAMES ltf, const int htf_bias)
+   {
+      datetime t = iTime(sym, ltf, 1);
+      if(t <= 0 || t == m_last_bar) return false;
+      m_last_bar = t;
+      MqlRates r[];
+      if(CopyRates(sym, ltf, 1, 3, r) < 3) return false;
+      ArraySetAsSeries(r, true);
+      const double body = MathAbs(r[0].close - r[0].open);
+      const int dir = (r[0].close > r[0].open) ? 1 : ((r[0].close < r[0].open) ? -1 : 0);
+      int atr_handle = iATR(sym, ltf, 14);
+      double atr_buf[];
+      double atr = 0.0;
+      if(atr_handle != INVALID_HANDLE && CopyBuffer(atr_handle, 0, 1, 1, atr_buf) == 1)
+         atr = atr_buf[0];
+      if(atr_handle != INVALID_HANDLE) IndicatorRelease(atr_handle);
+      m_snap.direction = dir;
+      m_snap.itm_bars = (dir != 0) ? m_snap.itm_bars + 1 : 0;
+      if(atr > 0.0 && body >= 0.6 * atr) m_snap.cause_mask |= 4u;
+      m_snap.strength = (int)MathMin(100.0, (atr > 0.0) ? (body / atr) * 40.0 + m_snap.itm_bars * 5.0 : 10.0);
+      if(m_snap.itm_bars >= 4 && m_snap.strength >= 35)
+         m_snap.state = TG_THRUST_BUILDING;
+      else if(m_snap.itm_bars >= 8)
+         m_snap.state = TG_THRUST_MATURE;
+      if(dir != 0 && htf_bias != 0 && dir != htf_bias)
+      {
+         m_snap.reversal_score = (int)MathMin(100, m_snap.reversal_score + 15);
+         if(m_snap.reversal_score >= 45) m_snap.state = TG_THRUST_REVERSING;
+      }
+      else if(m_snap.reversal_score > 0)
+         m_snap.reversal_score = MathMax(0, m_snap.reversal_score - 5);
+      return true;
+   }
+};
+
+struct SBasketTrailState
+{
+   bool   armed;
+   double peak_net;
+   double floor_net;
+};
+
+class CBasketExit
+{
+private:
+   SBasketTrailState m_st;
+   double            m_basket_tp;
+   double            m_trail_start;
+   double            m_base_step;
+   double            m_thrust_hold_mult;
+
+public:
+   CBasketExit()
+   {
+      ZeroMemory(m_st);
+      m_basket_tp = 5.0;
+      m_trail_start = 3.0;
+      m_base_step = 1.5;
+      m_thrust_hold_mult = 2.5;
+   }
+   void Configure(const double basket_tp, const double trail_start,
+                  const double base_step, const double thrust_hold_mult)
+   {
+      m_basket_tp = basket_tp;
+      m_trail_start = trail_start;
+      m_base_step = base_step;
+      m_thrust_hold_mult = thrust_hold_mult;
+   }
+   void Reset() { ZeroMemory(m_st); }
+   bool Evaluate(const double net, const SThrustSnapshot &thrust, const int cycle_dir, ENUM_TG_REASON &out_reason)
+   {
+      out_reason = TG_REASON_NONE;
+      if(net >= m_basket_tp && !m_st.armed)
+      {
+         m_st.armed = true;
+         m_st.peak_net = net;
+         m_st.floor_net = net - m_base_step;
+         return false;
+      }
+      if(!m_st.armed)
+      {
+         if(net >= m_trail_start)
+         {
+            m_st.armed = true;
+            m_st.peak_net = net;
+            m_st.floor_net = net - m_base_step;
+         }
+         return false;
+      }
+      if(net > m_st.peak_net) m_st.peak_net = net;
+      double step = m_base_step;
+      const bool thrust_ok = (cycle_dir > 0 && thrust.direction > 0 && thrust.state >= TG_THRUST_BUILDING)
+                        || (cycle_dir < 0 && thrust.direction < 0 && thrust.state >= TG_THRUST_BUILDING);
+      if(thrust_ok && thrust.reversal_score < 45) step *= m_thrust_hold_mult;
+      if(thrust.state == TG_THRUST_REVERSING || thrust.reversal_score >= 55) step = m_base_step;
+      m_st.floor_net = m_st.peak_net - step;
+      if(net <= m_st.floor_net)
+      {
+         out_reason = (net >= m_basket_tp) ? TG_REASON_BASKET_TP : TG_REASON_TRAIL_FLOOR;
+         return true;
+      }
+      return false;
+   }
+};
 
 //+------------------------------------------------------------------+
 //| GRID basket helpers (in-EA; bound = zone)                          |
