@@ -1863,6 +1863,7 @@ def check_signal_mode_grid():
     assert "SignalModeLabel" in src and '"GRID"' in src
     assert "FileWriteInteger(handle, 15)" in src
     assert "grid_max_layers" in src and "GridApplyDefaults" in src
+    assert "ApplyGridFormDefaults" in src
     print("test_signal_mode_grid: OK (enum, engine, tabs, persist v15)")
 
 

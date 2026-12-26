@@ -2442,6 +2442,26 @@ void InitDetectedFields(AutoTraderRule &rule)
 }
 
 
+void ApplyGridFormDefaults(const bool detected_parent = false)
+{
+   g_form_trail_on       = false;
+   g_form_partial_on     = false;
+   g_form_entry_mult     = 1;
+   g_form_multi_tp       = 1;
+   g_form_grid_max_layers = detected_parent ? 6 : InpGridMaxLayers;
+   g_form_grid_lot_mult   = InpGridLotMult;
+   g_form_grid_step_atr     = InpGridStepAtrMult;
+   g_form_grid_step_exp     = InpGridStepExpand;
+   g_form_grid_basket_tp    = InpGridBasketTpMoney;
+   g_form_grid_trail_start  = InpGridTrailStart;
+   g_form_grid_trail_step   = InpGridTrailStep;
+   g_form_grid_thrust_mult  = InpGridThrustHoldMult;
+   g_form_grid_emerg_sl     = InpGridEmergencySl;
+   g_form_grid_cut_rev      = InpGridCutReversal;
+   g_form_grid_block_rev    = InpGridBlockLayer;
+   g_form_grid_counter      = InpGridAllowCounter;
+}
+
 void ApplyDetectedParentFormDefaults()
 {
    g_form_max_orders   = 0;
@@ -6917,10 +6937,7 @@ void OnChartEvent(const int id,
          else if(g_form_sig_mode == SIGNAL_MODE_COMBO)
          {
             g_form_sig_mode = SIGNAL_MODE_GRID;
-            g_form_trail_on = false;
-            g_form_partial_on = false;
-            g_form_entry_mult = 1;
-            g_form_multi_tp = 1;
+            ApplyGridFormDefaults(g_form_direction == TRADE_DIR_DETECTED);
          }
          else
          {
