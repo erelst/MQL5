@@ -51,7 +51,7 @@ private:
 public:
    CThrustEngine() { ZeroMemory(m_snap); m_last_bar = 0; m_snap.state = TG_THRUST_IDLE; }
    void Reset() { ZeroMemory(m_snap); m_snap.state = TG_THRUST_IDLE; m_last_bar = 0; }
-   const SThrustSnapshot &Snapshot() const { return m_snap; }
+   SThrustSnapshot Snapshot() { return m_snap; }
 
    bool UpdateOnNewBar(const string sym, const ENUM_TIMEFRAMES ltf, const int htf_bias)
    {
@@ -122,7 +122,7 @@ public:
       m_thrust_hold_mult = thrust_hold_mult;
    }
    void Reset() { ZeroMemory(m_st); }
-   bool Evaluate(const double net, const SThrustSnapshot &thrust, const int cycle_dir, ENUM_TG_REASON &out_reason)
+   bool Evaluate(const double net, SThrustSnapshot thrust, const int cycle_dir, ENUM_TG_REASON &out_reason)
    {
       out_reason = TG_REASON_NONE;
       if(net >= m_basket_tp && !m_st.armed)
@@ -192,13 +192,13 @@ double GridBasketNetMoney(const string sym, const ulong magic, const int rule_on
    for(int i = PositionsTotal() - 1; i >= 0; i--)
    {
       ulong t = PositionGetTicket(i);
-      if(t == 0 || !PositionSelect(t)) continue;
+      if(t == 0 || !PositionSelectByTicket(t)) continue;
       if(PositionGetString(POSITION_SYMBOL) != sym) continue;
       if((ulong)PositionGetInteger(POSITION_MAGIC) != magic) continue;
       string cmt = PositionGetString(POSITION_COMMENT);
       if(StringFind(cmt, tag) < 0) continue;
       if(cycle_id > 0 && StringFind(cmt, gtag) < 0) continue;
-      net += PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP) + PositionGetDouble(POSITION_COMMISSION);
+      net += PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP);
    }
    return net;
 }
@@ -211,7 +211,7 @@ int GridCountLayers(const string sym, const ulong magic, const int rule_one_base
    for(int i = PositionsTotal() - 1; i >= 0; i--)
    {
       ulong t = PositionGetTicket(i);
-      if(t == 0 || !PositionSelect(t)) continue;
+      if(t == 0 || !PositionSelectByTicket(t)) continue;
       if(PositionGetString(POSITION_SYMBOL) != sym) continue;
       if((ulong)PositionGetInteger(POSITION_MAGIC) != magic) continue;
       string cmt = PositionGetString(POSITION_COMMENT);
@@ -5507,6 +5507,8 @@ void CreateDashboardUI()
    int row_g3_y = upper_y + 248;
    if(!form_grid_sig)
    {
+   string cur_code = AccountInfoString(ACCOUNT_CURRENCY);
+   if(cur_code == "") cur_code = "USD";
    CreateLabel("LBL_PARTIAL", root_x + 22, row_g3_y + 3, "PARTIAL:", CLR_TEXT_PURE, 8, true);
    string part_on_lbl = g_form_partial_on ? "ON" : "OFF";
    color  part_on_clr = g_form_partial_on ? CLR_BULL_NEON : CLR_TEXT_MED;
@@ -6826,8 +6828,7 @@ void LoadStateFromFile()
       }
       FileClose(handle);
    }
-
-
+}
 
 //+------------------------------------------------------------------+
 //| Expert initialization function                                   |
@@ -7943,7 +7944,7 @@ bool GridCloseBasket(const int r, const string reason)
    for(int i = PositionsTotal() - 1; i >= 0; i--)
    {
       ulong t = PositionGetTicket(i);
-      if(t == 0 || !PositionSelect(t)) continue;
+      if(t == 0 || !PositionSelectByTicket(t)) continue;
       if(PositionGetString(POSITION_SYMBOL) != sym) continue;
       if((ulong)PositionGetInteger(POSITION_MAGIC) != InpMagicNumber) continue;
       string cmt = PositionGetString(POSITION_COMMENT);
