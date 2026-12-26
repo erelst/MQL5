@@ -1887,6 +1887,15 @@ def check_detected_mode_manual_pending():
     assert "ApplyDetectedParentFormDefaults();" in src
     assert "2.0 * atr_full" in src
 
+    # reattach: marker only pushed farther, gated by bound/1.5x TF grace; children sync to parent
+    assert "DetectedChildBoundOrGraceActive" in src
+    assert "DetectedRefreshAllMarkersOnReattach" in src
+    assert "DetectedSyncAllChildrenOnReattach" in src
+    assert "DetectedSyncAllChildrenOnReattach();" in src.split("DetectedRefreshAllMarkersOnReattach();")[1]
+    assert "new_d <= old_d" in src
+    assert "respect_bound_gate" in src
+    assert "DetectedSyncChildrenConfigFromParent(target_idx, true)" in src
+
     assert "ORDER_TYPE_SELL_LIMIT" in src and "ORDER_TYPE_BUY_LIMIT" in src
     assert "MR_DET_COMMENT_TAG" in src
     assert "RuleSymbolIsAll" in src

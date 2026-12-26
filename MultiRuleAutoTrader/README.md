@@ -39,6 +39,8 @@ Tersedia 3 kelompok sinyal pembalikan arah yang dapat dipilih secara fleksibel:
 
 **BDx2:** 2× keluar bound searah lalu masuk lagi; entri ikut `DELAY MODE` (TF CLOSE atau % TF, 0% = awal lilin); ANY = close biasa, COMBO = close Heikin Ashi (`BDx2+HA`), tanpa STOCH.
 
+**Detected re-attach:** penanda child dihitung ulang dengan ATR terbaru hanya digeser bila jaraknya lebih jauh dari bound; child ikut parent terbaru; dilewati selama masih di dalam bound atau toleransi 1,5× TF.
+
 
 - **Filter Harga Fleksibel (`<`, `>`, `<=`, `>=`, Rentang `Min-Max`)**:
   - Mendukung operator pembanding langsung (cth: `< 1.0850`, `<= 1.0820`, `>= 1.0910`, `> 1.0900`).

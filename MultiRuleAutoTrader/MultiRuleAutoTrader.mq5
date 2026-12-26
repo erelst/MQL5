@@ -434,7 +434,10 @@ void DetectedRemoveParentAndChildren(const int parent_idx);
 void DetectedRemoveChildRule(const int child_idx);
 void DetectedRunDeferredPurge();
 void DetectedRefreshMarkerPending(const int child_idx);
-void DetectedSyncChildrenConfigFromParent(const int parent_idx);
+void DetectedSyncChildrenConfigFromParent(const int parent_idx, const bool respect_bound_gate = false);
+bool DetectedChildBoundOrGraceActive(const int child_idx);
+void DetectedRefreshAllMarkersOnReattach();
+void DetectedSyncAllChildrenOnReattach();
 string FindExactOrMarketWatchSymbol(string input_sym);
 bool EvaluatePriceFilter(double price, string filter_str);
 double ParseDoubleClean(string text);
@@ -2955,6 +2958,71 @@ void DetectedHandoffToMarker(const int child_idx, const double atr_full)
    UpdateDashboardUI();
 }
 
+// True while child masih di dalam bound atau masih dalam toleransi 1.5x TF.
+// Selama true, penanda dan konfigurasi child tidak boleh diubah.
+bool DetectedChildBoundOrGraceActive(const int child_idx)
+{
+   if(!IsDetectedChildRule(child_idx)) return false;
+   if(g_rules[child_idx].bull_bound_entered_time > 0 || g_rules[child_idx].bear_bound_entered_time > 0)
+      return true;
+   string sym = g_rules[child_idx].symbol;
+   if(!m_symbol_info.Name(sym)) return true;
+   m_symbol_info.RefreshRates();
+   double ask = m_symbol_info.Ask();
+   double bid = m_symbol_info.Bid();
+   bool bull_in = EvaluatePriceFilter(ask, g_rules[child_idx].bull_price_filter);
+   bool bear_in = EvaluatePriceFilter(bid, g_rules[child_idx].bear_price_filter);
+   if(bull_in || bear_in) return true;
+   return false;
+}
+
+// Reattach: hitung ulang penanda semua child dengan ATR terbaru.
+// Hanya geser jika jarak baru LEBIH JAUH dari price bound; sama/dekat = biarkan.
+void DetectedRefreshAllMarkersOnReattach()
+{
+   for(int c = 0; c < ArraySize(g_rules); c++)
+   {
+      if(!IsDetectedChildRule(c)) continue;
+      if(g_rules[c].detected_marker_ticket == 0) continue;
+      if(DetectedChildBoundOrGraceActive(c)) continue;
+      if(DetectedCountOpenForRule(c) > 0) continue;
+      ENUM_TIMEFRAMES tf = g_rules[c].timeframe;
+      double atr_full = DetectedFullAtr(g_rules[c].symbol, tf);
+      if(atr_full <= 0.0) continue;
+      double old_p = g_rules[c].detected_marker_price;
+      double new_p = DetectedMarkerPriceForChild(c, atr_full);
+      if(old_p <= 0.0 || new_p <= 0.0) continue;
+      double base_p = DetectedMarkerOffsetBasePrice(c, (int)SymbolInfoInteger(g_rules[c].symbol, SYMBOL_DIGITS));
+      double old_d = MathAbs(base_p - old_p);
+      double new_d = MathAbs(base_p - new_p);
+      if(new_d <= old_d + (SymbolInfoDouble(g_rules[c].symbol, SYMBOL_POINT) * 0.5)) continue;
+      PrintFormat("Detected: reattach geser penanda child #%d %s jarak %.5f -> %.5f",
+                  c + 1, g_rules[c].symbol, old_d, new_d);
+      DetectedDeleteMarker(c);
+      g_rules[c].detected_marker_price = new_p;
+      if(!DetectedPlaceMarkerPending(c))
+         PrintFormat("Detected: reattach penanda child #%d gagal err=%d", c + 1, GetLastError());
+   }
+}
+
+// Reattach: ikuti parent terbaru untuk child yang belum tersentuh bound/toleransi.
+void DetectedSyncAllChildrenOnReattach()
+{
+   for(int p = 0; p < ArraySize(g_rules); p++)
+   {
+      if(!IsDetectedParentRule(p)) continue;
+      bool has_eligible = false;
+      for(int c = 0; c < ArraySize(g_rules); c++)
+      {
+         if(!IsDetectedChildRule(c) || g_rules[c].detected_parent_idx != p) continue;
+         if(DetectedChildBoundOrGraceActive(c)) continue;
+         has_eligible = true;
+         break;
+      }
+      if(has_eligible) DetectedSyncChildrenConfigFromParent(p, true);
+   }
+}
+
 void DetectedPurgeChildrenBySourceId(const ulong source_id)
 {
    if(source_id == 0) return;
@@ -2991,12 +3059,13 @@ void DetectedPurgeIdleChildrenOnSymbol(const string sym, const int keep_child_id
    }
 }
 
-void DetectedSyncChildrenConfigFromParent(const int parent_idx)
+void DetectedSyncChildrenConfigFromParent(const int parent_idx, const bool respect_bound_gate = false)
 {
    if(!IsDetectedParentRule(parent_idx)) return;
    for(int i = 0; i < ArraySize(g_rules); i++)
    {
       if(!IsDetectedChildRule(i) || g_rules[i].detected_parent_idx != parent_idx) continue;
+      if(respect_bound_gate && DetectedChildBoundOrGraceActive(i)) continue;
       g_rules[i].enable_trail        = g_rules[parent_idx].enable_trail;
       g_rules[i].enable_partial      = g_rules[parent_idx].enable_partial;
       g_rules[i].partial_mode        = g_rules[parent_idx].partial_mode;
@@ -3008,7 +3077,7 @@ void DetectedSyncChildrenConfigFromParent(const int parent_idx)
       g_rules[i].be_mode             = g_rules[parent_idx].be_mode;
       g_rules[i].trail_be_profit_mult = g_rules[parent_idx].trail_be_profit_mult;
       SyncTrackingConfigForRule(i);
-      DetectedRefreshMarkerPending(i);
+      if(!respect_bound_gate) DetectedRefreshMarkerPending(i);
    }
 }
 
@@ -6302,6 +6371,8 @@ int OnInit()
    AdoptOpenEAPositions();
    EventSetTimer(2);
    MigrateDetectedDirectionRules();
+   DetectedSyncAllChildrenOnReattach();
+   DetectedRefreshAllMarkersOnReattach();
    ProcessDetectedModeEngine();
    
    PrintFormat("MultiRuleAutoTrader Initialized | Multi-Rules Active: %d rules loaded", ArraySize(g_rules));
@@ -7118,7 +7189,7 @@ void OnChartEvent(const int id,
          g_editing_rule_idx  = -1;
          SyncTrackingConfigForRule(target_idx);
          if(IsDetectedParentRule(target_idx))
-            DetectedSyncChildrenConfigFromParent(target_idx);
+            DetectedSyncChildrenConfigFromParent(target_idx, true);
          SaveStateToFile();
          CreateDashboardUI();
          if(g_form_direction == TRADE_DIR_DETECTED || g_rules[target_idx].detected_mode)

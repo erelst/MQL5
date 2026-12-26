@@ -198,6 +198,8 @@ Handoff adalah langkah EA memindahkan “tangga” level saat harga mendekati pe
 
 Child tidak bisa diedit lewat `EDIT`. Pemindai jalan tiap tick dan tiap **2 detik** agar simbol di luar chart tetap terdeteksi. Menyimpan parent **DETECTED** baru langsung memicu pemindaian; **re-attach chart tidak diperlukan** selama EA aktif dan **Algo Trading** ON.
 
+**Re-attach dan EDIT parent:** saat EA dipasang ulang, penanda setiap child dihitung lagi dengan ATR terbaru, tetapi hanya digeser bila jarak barunya **lebih jauh** dari price bound; jarak yang sama atau lebih dekat dibiarkan. Child juga menyegarkan diri mengikuti parent terbaru (termasuk setelah parent di-EDIT). Semua pembaruan itu dilewati selama harga masih **di dalam price bound** atau masih dalam **toleransi 1,5× TF**; EA menunggu keluar dan melewati batas tersebut sebelum menyesuaikan.
+
 ---
 
 ## 9. FAQ singkat
