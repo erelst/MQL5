@@ -122,7 +122,7 @@ public:
       m_thrust_hold_mult = thrust_hold_mult;
    }
    void Reset() { ZeroMemory(m_st); }
-   bool Evaluate(const double net, SThrustSnapshot thrust, const int cycle_dir, ENUM_TG_REASON &out_reason)
+   bool Evaluate(const double net, const SThrustSnapshot &thrust, const int cycle_dir, ENUM_TG_REASON &out_reason)
    {
       out_reason = TG_REASON_NONE;
       if(net >= m_basket_tp && !m_st.armed)
