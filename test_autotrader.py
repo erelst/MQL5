@@ -1866,7 +1866,7 @@ def check_signal_mode_grid():
     assert "FileWriteInteger(handle, 15)" in src
     assert "grid_max_layers" in src and "GridApplyDefaults" in src
     assert "ApplyGridFormDefaults" in src
-    assert "int win_h  = 650;" in src and "BTN_TAB_0" in src
+    assert "int win_h  = 560;" in src and "BTN_TAB_0" in src
     assert "Partial (reversal only" in src or "if(!form_grid_sig)" in src.split("LBL_PARTIAL")[1][:200]
     print("test_signal_mode_grid: OK (enum, engine, tabs, persist v15)")
 
@@ -1927,6 +1927,30 @@ def check_detected_mode_manual_pending():
     print("test_detected_mode: OK (v12 persist, ALL symbol, scanner, 2x/0.5x ATR handoff, UI)")
 
 
+def check_det_bound_token_never_leaks():
+    """Token DET:* hanya milik arah Detected. Bila bocor ke BUY&SELL/BUY/SELL,
+    EvaluatePriceFilter menolak 'DET:LS' sehingga rule tidak pernah entri."""
+    src = open(SRC).read()
+
+    # sanitasi di tiga titik: klik arah, submit, dan load state form
+    assert src.count('StringFind(bmax_u, "DET:") == 0') == 1
+    assert src.count('StringFind(b_u, "DET:") == 0') == 1
+    assert src.count('StringFind(fb_u, "DET:") == 0') == 1
+
+    # bound Detected diturunkan tombol filter, bukan teks edit
+    assert 'g_form_bmax = DetectedPendFilterToken((ENUM_DETECTED_PEND_FILTER)g_form_det_pend);' in src
+
+    # filter harga memang menolak token DET (alasan sanitasi diperlukan)
+    body = src.split('bool EvaluatePriceFilter(double price, string filter_str)\n{')[1]
+    assert 'return false;' in body[:4000]
+
+    # pindah tab dan toggle form melepas pilihan baris agar preview ikut FORM
+    assert src.count('if(g_editing_rule_idx < 0) g_selected_rule_idx = -1;') >= 20
+    assert 'int row_i_y = upper_y + 200;' in src
+
+    print("test_det_bound_token: OK (arah/submit/load sanitize, preview ikut form)")
+
+
 def check_ui_layout_no_overlap():
     """Dashboard form layout: no control may collide with the tab strip, another
     control, or leave the deck card, across every reachable tab/mode state."""
@@ -1936,7 +1960,7 @@ def check_ui_layout_no_overlap():
     assert "int row_f_y = upper_y + 104;" in src
     assert "int row_g_y = upper_y + 76;" in src
     assert "int row_h_y = upper_y + 160;" in src
-    assert "int row_i_y = upper_y + 280;" in src
+    assert "int row_i_y = upper_y + 200;" in src
     try:
         import test_ui_layout as L
     except Exception as exc:                       # harness is optional tooling
@@ -1978,6 +2002,7 @@ if __name__ == "__main__":
         check_v11_start_guard_be_postloss_partial_margin_realtime()
         check_bound_repeat_signal()
         check_signal_mode_grid()
+        check_det_bound_token_never_leaks()
         check_ui_layout_no_overlap()
         check_detected_mode_manual_pending()
         print("\nAll 28 MultiRuleAutoTrader and TradeManager unit tests PASSED successfully!")

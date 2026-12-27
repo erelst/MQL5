@@ -142,8 +142,9 @@ Siklus kerja: layer pertama setelah bound/delay lolos; layer berikut jika jarak 
 ### 9.1 Menyalakan aturan induk
 
 1. Pilih **`DETECTED`** di baris arah — form mengisi default induk reversal: **MAX UNL**, **TP RR 1.2**, **CONT ON**, **Multi-TP 1**, **TRAIL OFF**, **DELAY TF CLOSE**, **PARTIAL OFF**, **Start Guard timer 00:00**. Jika mode sinyal parent **GRID**, default grid (layer, mult, basket) diterapkan dengan **max layer 6** pada parent. Simbol default **`ALL`** (cakupan scan semua simbol akun); bisa diubah ke simbol tunggal (mis. `XAUUSD`).
-3. Di baris **BOUNDS**, siklus jenis pending yang di-adopt: **Limit & Stop** (default), **Limit Only**, atau **Stop Only** (berlaku buy dan sell).
-4. Tekan **`+ ADD AUTO TRADER RULE`**. Parent ditandai **`*`** dan tipe **`DET PARENT`**, arah kolom **`DETECTED`**.
+2. Di baris **BOUNDS**, siklus jenis pending yang di-adopt: **Limit & Stop** (default), **Limit Only**, atau **Stop Only** (berlaku buy dan sell).
+   Token internal `DET:LS`/`DET:LIM`/`DET:STP` hanya milik **Detected**. Saat Anda kembali ke arah **BUY & SELL / BUY ONLY / SELL ONLY**, kedua *Price Bound* yang masih membawa token itu otomatis direset ke **`ALL`** agar rule tetap bisa membuka posisi.
+3. Tekan **`+ ADD AUTO TRADER RULE`**. Parent ditandai **`*`** dan tipe **`DET PARENT`**, arah kolom **`DETECTED`**.
 
 Volume atau risiko pada pending manual **tidak dipakai**. Begitu child masuk sistem (sinyal EA membuka posisi, atau penanda terisi), lot, SL, TP, trail, dan partial mengikuti **parent**.
 

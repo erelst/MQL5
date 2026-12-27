@@ -5029,7 +5029,7 @@ void CreateDashboardUI()
    int root_x = 20;
    int root_y = 20;
    int win_w  = 1040;
-   int win_h  = 650;
+   int win_h  = 560;
    
    CreateRect("WIN_BG", root_x, root_y, win_w, win_h, CLR_PANEL_BG, CLR_BORDER_HARD);
    CreateRect("WIN_TOP", root_x, root_y, win_w, 36, CLR_CARD_BG, CLR_BORDER_HARD);
@@ -5047,7 +5047,7 @@ void CreateDashboardUI()
    int prev_x  = root_x + form_w + 22;
    
    // 1A. Form Deck (Kiri) - Diperlebar
-   CreateRect("CARD_FORM_DECK", root_x + 14, upper_y, form_w, 320, CLR_CARD_BG, CLR_BORDER_HARD);
+   CreateRect("CARD_FORM_DECK", root_x + 14, upper_y, form_w, 232, CLR_CARD_BG, CLR_BORDER_HARD);
    
    string form_header_txt = (g_editing_rule_idx >= 0) ? StringFormat("EDIT RULE #%d CONFIGURATION", g_editing_rule_idx + 1) : "ADD AUTO TRADER RULE";
    color form_header_clr = (g_editing_rule_idx >= 0) ? CLR_GOLD_NEON : CLR_CYAN_NEON;
@@ -5566,8 +5566,8 @@ void CreateDashboardUI()
       CreateLabel("LBL_GRACE_NOTE", root_x + 22, row_h_y + 24, "Detected: simbol default ALL (bisa diubah). Pending manual magic 0.", CLR_TEXT_MED, 7, false);
    }
    
-   // Row I: Form Action Buttons — footer kartu (y = upper_y + 280; kartu 320 tall)
-   int row_i_y = upper_y + 280;
+   // Row I: Form Action Buttons — footer kartu (y = upper_y + 200; kartu 232 tall)
+   int row_i_y = upper_y + 200;
    if(g_editing_rule_idx >= 0)
    {
       CreateButton("BTN_SUBMIT_RULE", root_x + 22, row_i_y, 280, 28, "UPDATE RULE #" + IntegerToString(g_editing_rule_idx + 1), CLR_TAB_ACTIVE_BG, CLR_GOLD_NEON, CLR_GOLD_NEON);
@@ -5581,13 +5581,13 @@ void CreateDashboardUI()
    }
    
    // 1B. Live Simulation & Active Settings Box (Kanan) - Lebih Ramping & Bermanfaat
-   CreateRect("CARD_SIM_BOX", prev_x, upper_y, prev_w, 320, CLR_CANVAS_BG, CLR_BORDER_HARD);
+   CreateRect("CARD_SIM_BOX", prev_x, upper_y, prev_w, 232, CLR_CANVAS_BG, CLR_BORDER_HARD);
    CreateRect("SIM_BOX_TOP", prev_x, upper_y, prev_w, 24, CLR_CARD_BG, CLR_BORDER_HARD);
    CreateLabel("SIM_BOX_TITLE", prev_x + 10, upper_y + 5, "ACTIVE SETTINGS & TRAIL SIMULATION", CLR_CYAN_NEON, 8, true);
    CreateLabel("SIM_BOX_TAG", prev_x + prev_w - 95, upper_y + 5, "[LIVE ENGINE]", CLR_GOLD_NEON, 8, true);
    
    // ================= SECTION 2: RULES TABLE (BOTTOM) =================
-   int table_y = upper_y + 325;
+   int table_y = upper_y + 237;
    CreateRect("CARD_TABLE", root_x + 14, table_y, win_w - 28, 270, CLR_CANVAS_BG, CLR_BORDER_HARD);
    
    // Table Header Bar (Dynamic Sort Buttons)
@@ -5888,7 +5888,7 @@ void UpdateDashboardUI()
    int root_y  = 20;
    int win_w   = 1040;
    int upper_y = root_y + 44;
-   int table_y = upper_y + 325;
+   int table_y = upper_y + 237;
    int start_y = table_y + 28;
    
    RenderTableHeaders(root_x, table_y);
@@ -6663,6 +6663,17 @@ void LoadStateFromFile()
          if(form_sf_len > 0) form_bear = FileReadString(handle, form_sf_len);
          g_form_smin = (form_bear != "") ? form_bear : "ALL";
 
+         // File state lama bisa menyimpan token DET:* pada arah non-Detected.
+         if(g_form_direction != TRADE_DIR_DETECTED)
+         {
+            string fb_u = g_form_bmax;
+            string fs_u = g_form_smin;
+            StringToUpper(fb_u);
+            StringToUpper(fs_u);
+            if(StringFind(fb_u, "DET:") == 0) g_form_bmax = "ALL";
+            if(StringFind(fs_u, "DET:") == 0) g_form_smin = "ALL";
+         }
+
          g_form_delay_pct   = FileReadInteger(handle);
          g_form_delay_close = (FileReadInteger(handle) == 1);
 
@@ -7091,6 +7102,7 @@ void OnChartEvent(const int id,
       else if(sparam == g_prefix + "BTN_DIR_BOTH" || sparam == g_prefix + "BTN_DIR_BUY" || sparam == g_prefix + "BTN_DIR_SELL" || sparam == g_prefix + "BTN_DIR_DETECTED")
       {
          CaptureFormInputs();
+         if(g_editing_rule_idx < 0) g_selected_rule_idx = -1;
          
          if(sparam == g_prefix + "BTN_DIR_BOTH") g_form_direction = TRADE_DIR_BOTH;
          else if(sparam == g_prefix + "BTN_DIR_BUY") g_form_direction = TRADE_DIR_BUY;
@@ -7102,13 +7114,27 @@ void OnChartEvent(const int id,
            if(g_form_det_pend < DET_PEND_BOTH || g_form_det_pend > DET_PEND_STOP) g_form_det_pend = DET_PEND_BOTH;
            ApplyDetectedParentFormDefaults();
         }
-         if(g_form_direction != TRADE_DIR_DETECTED)
+        if(g_form_direction != TRADE_DIR_DETECTED)
          {
             string su = g_form_sym;
             StringTrimLeft(su);
             StringTrimRight(su);
             StringToUpper(su);
             if(su == "ALL") g_form_sym = _Symbol;
+            // Token DET:* milik Detected; jangan bocor ke bound arah biasa
+            // (EvaluatePriceFilter menolak 'DET:LS' -> rule tak pernah entri).
+            string bmax_u = g_form_bmax;
+            string smin_u = g_form_smin;
+            StringToUpper(bmax_u);
+            StringToUpper(smin_u);
+            if(StringFind(bmax_u, "DET:") == 0) g_form_bmax = "ALL";
+            if(StringFind(smin_u, "DET:") == 0) g_form_smin = "ALL";
+         }
+        else
+         {
+            // Bound Detected selalu turunan tombol filter pending
+            g_form_bmax = DetectedPendFilterToken((ENUM_DETECTED_PEND_FILTER)g_form_det_pend);
+            g_form_smin = g_form_bmax;
          }
         
         CreateDashboardUI();
@@ -7117,6 +7143,7 @@ void OnChartEvent(const int id,
       else if(sparam == g_prefix + "BTN_DET_PEND")
       {
          CaptureFormInputs();
+         if(g_editing_rule_idx < 0) g_selected_rule_idx = -1;
          CycleDetectedPendFilter(g_form_det_pend);
          CreateDashboardUI();
          return;
@@ -7124,6 +7151,7 @@ void OnChartEvent(const int id,
       else if(sparam == g_prefix + "BTN_SIG_ENG")
       {
          CaptureFormInputs();
+         if(g_editing_rule_idx < 0) g_selected_rule_idx = -1;
          g_form_sig_eng = !g_form_sig_eng;
          CreateDashboardUI();
          return;
@@ -7131,6 +7159,7 @@ void OnChartEvent(const int id,
       else if(sparam == g_prefix + "BTN_SIG_HMR")
       {
          CaptureFormInputs();
+         if(g_editing_rule_idx < 0) g_selected_rule_idx = -1;
          g_form_sig_hmr = !g_form_sig_hmr;
          CreateDashboardUI();
          return;
@@ -7138,6 +7167,7 @@ void OnChartEvent(const int id,
       else if(sparam == g_prefix + "BTN_SIG_BOUND")
       {
          CaptureFormInputs();
+         if(g_editing_rule_idx < 0) g_selected_rule_idx = -1;
          g_form_sig_bound = !g_form_sig_bound;
          CreateDashboardUI();
          return;
@@ -7145,17 +7175,20 @@ void OnChartEvent(const int id,
       else if(sparam == g_prefix + "BTN_SIG_STOCH")
       {
          CaptureFormInputs();
+         if(g_editing_rule_idx < 0) g_selected_rule_idx = -1;
          g_form_sig_stoch = !g_form_sig_stoch;
          CreateDashboardUI();
          return;
       }
-      else if(sparam == g_prefix + "BTN_TAB_0") { CaptureFormInputs(); g_form_tab = 0; CreateDashboardUI(); return; }
-      else if(sparam == g_prefix + "BTN_TAB_1") { CaptureFormInputs(); g_form_tab = 1; CreateDashboardUI(); return; }
-      else if(sparam == g_prefix + "BTN_TAB_2") { CaptureFormInputs(); g_form_tab = 2; CreateDashboardUI(); return; }
-      else if(sparam == g_prefix + "BTN_TAB_3") { CaptureFormInputs(); g_form_tab = 3; CreateDashboardUI(); return; }
+      // Pindah tab = menyusun rule baru; lepas pilihan baris agar preview ikut FORM
+      else if(sparam == g_prefix + "BTN_TAB_0") { CaptureFormInputs(); g_form_tab = 0; if(g_editing_rule_idx < 0) g_selected_rule_idx = -1; CreateDashboardUI(); return; }
+      else if(sparam == g_prefix + "BTN_TAB_1") { CaptureFormInputs(); g_form_tab = 1; if(g_editing_rule_idx < 0) g_selected_rule_idx = -1; CreateDashboardUI(); return; }
+      else if(sparam == g_prefix + "BTN_TAB_2") { CaptureFormInputs(); g_form_tab = 2; if(g_editing_rule_idx < 0) g_selected_rule_idx = -1; CreateDashboardUI(); return; }
+      else if(sparam == g_prefix + "BTN_TAB_3") { CaptureFormInputs(); g_form_tab = 3; if(g_editing_rule_idx < 0) g_selected_rule_idx = -1; CreateDashboardUI(); return; }
       else if(sparam == g_prefix + "BTN_TOGGLE_SIG_MODE")
       {
          CaptureFormInputs();
+         if(g_editing_rule_idx < 0) g_selected_rule_idx = -1;
          if(g_form_sig_mode == SIGNAL_MODE_ANY)
          {
             g_form_sig_mode = SIGNAL_MODE_COMBO;
@@ -7181,6 +7214,7 @@ void OnChartEvent(const int id,
       else if(sparam == g_prefix + "BTN_TOGGLE_LOT_MODE")
       {
          CaptureFormInputs();
+         if(g_editing_rule_idx < 0) g_selected_rule_idx = -1;
          if(g_form_lot_mode == LOT_FIXED)
          {
             g_form_lot_mode = LOT_RISK_PCT;
@@ -7202,6 +7236,7 @@ void OnChartEvent(const int id,
       else if(sparam == g_prefix + "BTN_TOGGLE_CONT")
       {
          CaptureFormInputs();
+         if(g_editing_rule_idx < 0) g_selected_rule_idx = -1;
          g_form_continuation = !g_form_continuation;
          CreateDashboardUI();
          return;
@@ -7209,6 +7244,7 @@ void OnChartEvent(const int id,
       else if(sparam == g_prefix + "BTN_TOGGLE_DELAY_MODE")
       {
          CaptureFormInputs();
+         if(g_editing_rule_idx < 0) g_selected_rule_idx = -1;
          g_form_delay_close = !g_form_delay_close;
          CreateDashboardUI();
          return;
@@ -7216,6 +7252,7 @@ void OnChartEvent(const int id,
       else if(sparam == g_prefix + "BTN_TOGGLE_SG_MODE")
       {
          CaptureFormInputs();
+         if(g_editing_rule_idx < 0) g_selected_rule_idx = -1;
          if(g_form_sg_mode == START_GUARD_TIMER)
          {
             g_form_sg_mode = START_GUARD_WIB;
@@ -7243,6 +7280,7 @@ void OnChartEvent(const int id,
       else if(sparam == g_prefix + "BTN_TOGGLE_PARTIAL")
       {
          CaptureFormInputs();
+         if(g_editing_rule_idx < 0) g_selected_rule_idx = -1;
          g_form_partial_on = !g_form_partial_on;
          CreateDashboardUI();
          return;
@@ -7250,6 +7288,7 @@ void OnChartEvent(const int id,
       else if(sparam == g_prefix + "BTN_TOGGLE_PARTIAL_MODE")
       {
          CaptureFormInputs();
+         if(g_editing_rule_idx < 0) g_selected_rule_idx = -1;
          if(g_form_partial_mode == PARTIAL_MONEY)
          {
             g_form_partial_mode = PARTIAL_REWARD_PCT;
@@ -7271,6 +7310,7 @@ void OnChartEvent(const int id,
       else if(sparam == g_prefix + "BTN_TOGGLE_MAX_ORD")
       {
          CaptureFormInputs();
+         if(g_editing_rule_idx < 0) g_selected_rule_idx = -1;
          if(g_form_max_orders <= 0) g_form_max_orders = 1;
          else g_form_max_orders = 0; // Unlimited
          CreateDashboardUI();
@@ -7279,6 +7319,7 @@ void OnChartEvent(const int id,
       else if(sparam == g_prefix + "BTN_TOGGLE_M1")
       {
          CaptureFormInputs();
+         if(g_editing_rule_idx < 0) g_selected_rule_idx = -1;
          g_form_m1_fallback = !g_form_m1_fallback;
          CreateDashboardUI();
          return;
@@ -7286,6 +7327,7 @@ void OnChartEvent(const int id,
       else if(sparam == g_prefix + "BTN_TOGGLE_TRAIL")
       {
          CaptureFormInputs();
+         if(g_editing_rule_idx < 0) g_selected_rule_idx = -1;
          g_form_trail_on = !g_form_trail_on;
          CreateDashboardUI();
          return;
@@ -7293,6 +7335,7 @@ void OnChartEvent(const int id,
       else if(sparam == g_prefix + "BTN_TOGGLE_BE_MODE")
       {
          CaptureFormInputs();
+         if(g_editing_rule_idx < 0) g_selected_rule_idx = -1;
          g_form_be_mode = (g_form_be_mode == TRAIL_BE_PROXIMITY) ? TRAIL_BE_PROFIT : TRAIL_BE_PROXIMITY;
          CreateDashboardUI();
          return;
@@ -7369,6 +7412,7 @@ void OnChartEvent(const int id,
       else if(StringFind(sparam, g_prefix + "BTN_TH_") == 0)
       {
          CaptureFormInputs();
+         if(g_editing_rule_idx < 0) g_selected_rule_idx = -1;
          string col_key = StringSubstr(sparam, StringLen(g_prefix + "BTN_TH_"));
          ENUM_RULE_SORT_COL target_col = RULE_SORT_NO;
          if(col_key == "NO")         target_col = RULE_SORT_NO;
@@ -7553,6 +7597,18 @@ void OnChartEvent(const int id,
             s_filter = ObjectGetString(0, g_prefix + "INP_BEAR_MIN", OBJPROP_TEXT);
          }
          
+         // Token DET:* hanya sah di arah Detected; arah biasa tak bisa
+         // mengevaluasi 'DET:LS' (EvaluatePriceFilter menolak) -> rule diam.
+         if(g_form_direction != TRADE_DIR_DETECTED)
+         {
+            string b_u = b_filter;
+            string s_u = s_filter;
+            StringToUpper(b_u);
+            StringToUpper(s_u);
+            if(StringFind(b_u, "DET:") == 0) b_filter = "ALL";
+            if(StringFind(s_u, "DET:") == 0) s_filter = "ALL";
+         }
+
          // Strict Validation of Price Filters
          if(b_filter != "" && b_filter != "ALL" && b_filter != "BEBAS" && StringFind(b_filter, "DET:") != 0)
          {
