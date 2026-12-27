@@ -5064,10 +5064,10 @@ void CreateDashboardUI()
                 (g_form_tab == 3 ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG), (g_form_tab == 3 ? CLR_GOLD_NEON : CLR_TEXT_MED), (g_form_tab == 3 ? CLR_GOLD_NEON : CLR_BORDER_HARD));
    const bool form_grid_sig = (g_form_sig_mode == SIGNAL_MODE_GRID);
    
-   // Row A: Symbol & Direction Toggle Buttons (y = upper_y + 24)
+   // Row A: Symbol & Direction Toggle Buttons (y = upper_y + 48; di bawah baris tab +22..+42)
    if(g_form_tab == 0)
    {
-   int row_a_y = upper_y + 24;
+   int row_a_y = upper_y + 48;
    CreateLabel("LBL_SYM", root_x + 22, row_a_y + 3, "SYMBOL:", CLR_TEXT_PURE, 8, true);
    CreateEdit("INP_SYM", root_x + 85, row_a_y, 118, 20, g_form_sym, CLR_CANVAS_BG, CLR_CYAN_NEON);
    
@@ -5176,8 +5176,8 @@ void CreateDashboardUI()
    CreateLabel("LBL_GRID_SIG", root_x + 22, row_gb_y + 3, "GRID:", CLR_TEXT_PURE, 8, true);
    string smg = "MODE: GRID";
    CreateButton("BTN_TOGGLE_SIG_MODE", root_x + 85, row_gb_y, 155, 20, smg, CLR_TAB_ACTIVE_BG, CLR_GOLD_NEON, CLR_GOLD_NEON);
-   CreateLabel("LBL_GRID_HINT1", root_x + 22, row_gb_y + 26, "Bound=zona; basket grid+martingale (ThrustGrid adapt)", CLR_TEXT_MED, 7, false);
-   int row_g1_y = upper_y + 82;
+   CreateLabel("LBL_GRID_HINT1", root_x + 250, row_gb_y + 3, "Bound=zona; basket grid+martingale", CLR_TEXT_MED, 7, false);
+   int row_g1_y = upper_y + 76;
    CreateLabel("LBL_GRID_MAXL", root_x + 22, row_g1_y + 3, "MAX LAYER:", CLR_TEXT_PURE, 8, true);
    CreateEdit("INP_GRID_MAX_LAYERS", root_x + 100, row_g1_y, 40, 20, IntegerToString(g_form_grid_max_layers), CLR_CANVAS_BG, CLR_GOLD_NEON);
    CreateLabel("LBL_GRID_MULT", root_x + 150, row_g1_y + 3, "MULT:", CLR_TEXT_PURE, 8, true);
@@ -5191,7 +5191,7 @@ void CreateDashboardUI()
    // Row C: Stop Loss Mode & Value / Target
    if(g_form_tab == 2 && !form_grid_sig)
    {
-   int row_c_y = upper_y + 104;
+   int row_c_y = upper_y + 48;
    CreateLabel("LBL_SL_MODE", root_x + 22, row_c_y + 3, "SL MODE:", CLR_TEXT_PURE, 8, true);
    
    string sl_btn_lbl = "SL: ATR%";
@@ -5245,8 +5245,8 @@ void CreateDashboardUI()
       }
    }
    
-   // Row D: Take Profit Mode & Ratio / Target & Timeframe (y = upper_y + 96)
-   int row_d_y = upper_y + 128;
+   // Row D: Take Profit Mode & Ratio / Target & Timeframe (y = upper_y + 76)
+   int row_d_y = upper_y + 76;
    CreateLabel("LBL_TP_MODE", root_x + 22, row_d_y + 3, "TP MODE:", CLR_TEXT_PURE, 8, true);
    string tp_btn_lbl = (g_form_tp_mode == TP_MODE_TARGET) ? "TP: TARGET" : "TP: RR";
    color  tp_btn_clr = (g_form_tp_mode == TP_MODE_TARGET) ? CLR_BULL_NEON : CLR_CYAN_NEON;
@@ -5394,10 +5394,10 @@ void CreateDashboardUI()
    CreateLabel("LBL_GRID_EXIT_HINT", root_x + 22, row_gx3_y + 26, "Tutup kolektif basket; hedge OFF fase 1", CLR_TEXT_MED, 7, false);
    }
 
-   // Row E: Lot Mode & Value & Multiplier (y = upper_y + 120)
+   // Row E: Lot Mode & Value & Multiplier (y = upper_y + 48)
    if(g_form_tab == 3)
    {
-   int row_e_y = upper_y + 152;
+   int row_e_y = upper_y + 48;
    CreateLabel("LBL_LOT_MODE", root_x + 22, row_e_y + 3, "LOT MODE:", CLR_TEXT_PURE, 8, true);
    string cur_code = AccountInfoString(ACCOUNT_CURRENCY);
    if(cur_code == "") cur_code = "USD";
@@ -5431,10 +5431,10 @@ void CreateDashboardUI()
    CreateButton("BTN_TOGGLE_CONT", root_x + 442, row_e_y, 82, 20, cont_str, cont_bg, cont_clr, cont_clr);
    }
    
-   // Row F: Trailing EWMA TR Settings (y = upper_y + 144)
+   // Row F: Trailing EWMA TR Settings (y = upper_y + 104)
    if(g_form_tab == 2 && !form_grid_sig)
    {
-   int row_f_y = upper_y + 176;
+   int row_f_y = upper_y + 104;
    CreateLabel("LBL_TRAIL", root_x + 22, row_f_y + 3, "TRAIL EWMA:", CLR_TEXT_PURE, 8, true);
    string trail_mode_str = g_form_trail_on ? "ON" : "OFF";
    color trail_mode_clr = g_form_trail_on ? CLR_GOLD_NEON : CLR_TEXT_MED;
@@ -5459,10 +5459,10 @@ void CreateDashboardUI()
    CreateEdit("INP_ATR_MULT", root_x + 472, row_f_y, 45, 20, FormatFloatClean(g_form_atr_mult, 2), CLR_CANVAS_BG, CLR_CYAN_NEON);
    
    }
-   // Row G: % TF Progress Delay vs TF Close (y = upper_y + 168)
+   // Row G: % TF Progress Delay vs TF Close (y = upper_y + 76)
    if(g_form_tab == 0)
    {
-   int row_g_y = upper_y + 200;
+   int row_g_y = upper_y + 76;
    CreateLabel("LBL_DELAY_MODE", root_x + 22, row_g_y + 3, "DELAY MODE:", CLR_TEXT_PURE, 8, true);
    string delay_mode_str = g_form_delay_close ? "TF CLOSE" : "% TF PROGRESS";
    color delay_mode_clr = g_form_delay_close ? CLR_GOLD_NEON : CLR_CYAN_NEON;
@@ -5475,8 +5475,8 @@ void CreateDashboardUI()
       CreateLabel("LBL_SEC_UNIT", root_x + 360, row_g_y + 3, "% umur lilin (0=instan)", CLR_TEXT_MED, 7, false);
    }
    
-   // Row G2: Start Guard — Timer (MM:SS) vs WIB Clock (HH:MM:SS) (y = upper_y + 192)
-   int row_g2_y = upper_y + 224;
+   // Row G2: Start Guard — Timer (MM:SS) vs WIB Clock (HH:MM:SS) (y = upper_y + 104)
+   int row_g2_y = upper_y + 104;
    CreateLabel("LBL_SG_MODE", root_x + 22, row_g2_y + 3, "START GUARD:", CLR_TEXT_PURE, 8, true);
    string sg_btn_lbl = (g_form_sg_mode == START_GUARD_WIB) ? "JAM WIB" : "TIMER";
    color  sg_btn_clr = (g_form_sg_mode == START_GUARD_WIB) ? CLR_GOLD_NEON : CLR_CYAN_NEON;
@@ -5503,8 +5503,8 @@ void CreateDashboardUI()
       CreateLabel("LBL_SG_HINT", root_x + 340, row_g2_y + 3, "Boleh entri setelah jam WIB", CLR_TEXT_MED, 7, false);
    }
    
-   // Row G3: Partial (reversal only; hidden in GRID mode)
-   int row_g3_y = upper_y + 248;
+   // Row G3: Partial (reversal only; hidden in GRID mode) (y = upper_y + 132)
+   int row_g3_y = upper_y + 132;
    if(!form_grid_sig)
    {
    string cur_code = AccountInfoString(ACCOUNT_CURRENCY);
@@ -5534,8 +5534,8 @@ void CreateDashboardUI()
    CreateLabel("LBL_PARTIAL_HINT", root_x + 278, row_g3_y + 3, part_hint, CLR_TEXT_MED, 7, false);
    }
    
-   // Row H: Price Bounds with Grace Period Note (y = upper_y + 240)
-   int row_h_y = upper_y + 272;
+   // Row H: Price Bounds with Grace Period Note (y = upper_y + 160; note di +184)
+   int row_h_y = upper_y + 160;
    if(g_form_direction == TRADE_DIR_BOTH)
    {
       CreateLabel("LBL_BULL_MAX", root_x + 22, row_h_y + 3, "BUY BOUND:", CLR_BULL_NEON, 8, true);
@@ -5566,7 +5566,7 @@ void CreateDashboardUI()
       CreateLabel("LBL_GRACE_NOTE", root_x + 22, row_h_y + 24, "Detected: simbol default ALL (bisa diubah). Pending manual magic 0.", CLR_TEXT_MED, 7, false);
    }
    
-   // Row I: Form Action Buttons (y = upper_y + 290)
+   // Row I: Form Action Buttons — footer kartu (y = upper_y + 280; kartu 320 tall)
    int row_i_y = upper_y + 280;
    if(g_editing_rule_idx >= 0)
    {
