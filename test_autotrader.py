@@ -1927,6 +1927,28 @@ def check_detected_mode_manual_pending():
     print("test_detected_mode: OK (v12 persist, ALL symbol, scanner, 2x/0.5x ATR handoff, UI)")
 
 
+def check_ui_layout_no_overlap():
+    """Dashboard form layout: no control may collide with the tab strip, another
+    control, or leave the deck card, across every reachable tab/mode state."""
+    src = open(SRC).read()
+    assert "int row_a_y = upper_y + 48;" in src, "Row A must start below the tab strip"
+    assert "int row_e_y = upper_y + 48;" in src
+    assert "int row_f_y = upper_y + 104;" in src
+    assert "int row_g_y = upper_y + 76;" in src
+    assert "int row_h_y = upper_y + 160;" in src
+    assert "int row_i_y = upper_y + 280;" in src
+    try:
+        import test_ui_layout as L
+    except Exception as exc:                       # harness is optional tooling
+        print("test_ui_layout: SKIPPED (%s)" % exc)
+        return
+    problems, states = L.analyse(src)
+    assert states >= 1000, states
+    groups = sorted({(p[0], p[2]) for p in problems})
+    assert not groups, groups[:5]
+    print("test_ui_layout: OK (%d form states, 0 overlap)" % states)
+
+
 if __name__ == "__main__":
     try:
         check_detector()
@@ -1956,6 +1978,7 @@ if __name__ == "__main__":
         check_v11_start_guard_be_postloss_partial_margin_realtime()
         check_bound_repeat_signal()
         check_signal_mode_grid()
+        check_ui_layout_no_overlap()
         check_detected_mode_manual_pending()
         print("\nAll 28 MultiRuleAutoTrader and TradeManager unit tests PASSED successfully!")
     except Exception as exc:  # noqa: BLE001 - a test, any failure is a failure

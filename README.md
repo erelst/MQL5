@@ -83,6 +83,7 @@ DUAL_TIMEFRAME.md                  (dokumen lintas-EA: ATR base TF & duel M5/M1)
 RANCANGAN_MULTIRULE_V3.md          (arsitektur & spesifikasi teknis lengkap MultiRuleAutoTrader v3)
 RANCANGAN_RADAR_V2.md              (arsitektur & spesifikasi teknis lengkap TradeManagerReversalRadar v2)
 test_autotrader.py                 (unit test suite validasi logika entry, trailing, dan UI)
+test_ui_layout.py                  (harness statis tata letak form UI MultiRuleAutoTrader)
 test_stopreverse_expv2.py          (unit test suite validasi StopReverse_ExpV2.mq5)
 test_smc_poi_indicator.py          (unit test suite parity SMC_POI_Indicator.mq5 vs ExpV2)
 .gitignore
