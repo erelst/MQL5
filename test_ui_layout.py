@@ -406,10 +406,36 @@ def analyse(src, verbose=False):
     return problems, states_checked
 
 
+
+def preview_bottom(src):
+    """Lowest y (relative to upper_y) used by preview labels in SIM_L*."""
+    i = src.index("void UpdatePreviewTerminalBox()\n{")
+    j = src.index("\nvoid UpdateDashboardUI()", i)
+    body = src[i:j]
+    line_y = 32                      # line_y = upper_y + 32
+    best = 0
+    for m in re.finditer(r'CreateLabel\("SIM_L\w*", prev_x \+ 10, line_y(?:\s*\+\s*(\d+))?', body):
+        off = int(m.group(1)) if m.group(1) else 0
+        best = max(best, line_y + off + 12)
+    # second form: line_y + N already captured; literal "line_y + N" only
+    return best
+
+
+def check_preview_fits_card(src):
+    bottom = preview_bottom(src)
+    problems = []
+    if bottom > FORM_H:
+        problems.append(("preview-overflow", {}, "SIM_L* bottom=%d card=%d" % (bottom, FORM_H)))
+    return problems
+
+
 def main():
     path = sys.argv[1] if len(sys.argv) > 1 else None
     src = load_source(path)
     problems, n = analyse(src, verbose=True)
+    extra = check_preview_fits_card(src)
+    if extra:
+        problems.extend(extra)
     if not problems:
         print("OK: %d form states, 0 layout overlaps" % n)
         return 0

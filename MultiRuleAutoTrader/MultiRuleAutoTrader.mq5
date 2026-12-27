@@ -684,6 +684,20 @@ void MigrateDetectedDirectionRules()
             g_rules[i].bear_price_filter = det_tok;
          }
       }
+      else
+      {
+         // Rule non-Detected tidak boleh menyimpan token DET:*: EvaluatePriceFilter
+         // menolaknya, sehingga rule akan diam dan tidak pernah membuka posisi.
+         string bu = g_rules[i].bull_price_filter;
+         string su = g_rules[i].bear_price_filter;
+         StringToUpper(bu);
+         StringToUpper(su);
+         bool fixed = false;
+         if(StringFind(bu, "DET:") == 0) { g_rules[i].bull_price_filter = "ALL"; fixed = true; }
+         if(StringFind(su, "DET:") == 0) { g_rules[i].bear_price_filter = "ALL"; fixed = true; }
+         if(fixed)
+            PrintFormat("MultiRule: rule #%d bound token DET:* di arah non-Detected direset ke ALL", i + 1);
+      }
    }
 }
 
@@ -5652,6 +5666,9 @@ void UpdatePreviewTerminalBox()
    else if(g_form_direction == TRADE_DIR_DETECTED) prev_dir = "DETECTED";
    
    string prev_tf    = StringSubstr(EnumToString(g_form_tf), 7);
+   // Konsisten dengan preview rule terpilih dan kolom tabel: M5 menandai fallback M1
+   if(g_form_tf == PERIOD_M5)
+      prev_tf += g_form_m1_fallback ? "+M1" : " ONLY";
    double prev_rr    = g_form_rr;
    string prev_lot   = (g_form_lot_mode == LOT_FIXED) ? DoubleToString(g_form_lot_val, 2) + " Lot" : 
                        (g_form_lot_mode == LOT_RISK_PCT ? DoubleToString(g_form_lot_val, 1) + "% Risk" : 
@@ -5688,6 +5705,15 @@ void UpdatePreviewTerminalBox()
    double       prev_b_sl           = 0.0;
    bool         prev_s_lock         = false;
    double       prev_s_sl           = 0.0;
+   // Nilai grid untuk preview: default dari FORM, ditimpa dari rule terpilih
+   // supaya baris [3] SINYAL dan [1] tidak mencampur dua sumber.
+   int    prev_g_layers = g_form_grid_max_layers;
+   double prev_g_mult   = g_form_grid_lot_mult;
+   double prev_g_step   = g_form_grid_step_atr;
+   double prev_g_exp    = g_form_grid_step_exp;
+   double prev_g_tp     = g_form_grid_basket_tp;
+   int    prev_g_cut    = g_form_grid_cut_rev;
+   int    prev_g_block  = g_form_grid_block_rev;
    string prev_rule_tag = (g_editing_rule_idx >= 0) ? StringFormat("[RULE #%d EDIT]", g_editing_rule_idx + 1) : "[FORM INPUT]";
    
    int total_rules = ArraySize(g_rules);
@@ -5736,6 +5762,16 @@ void UpdatePreviewTerminalBox()
       prev_stoch = g_rules[idx].sig_stoch_ha;
       if(g_rules[idx].direction == TRADE_DIR_BUY)  prev_dir = "BUY ONLY";
       else if(g_rules[idx].direction == TRADE_DIR_SELL) prev_dir = "SELL ONLY";
+      else if(g_rules[idx].direction == TRADE_DIR_DETECTED ||
+              g_rules[idx].detected_mode) prev_dir = "DETECTED";
+      else prev_dir = "BUY & SELL";
+      prev_g_layers = g_rules[idx].grid_max_layers;
+      prev_g_mult   = g_rules[idx].grid_lot_mult;
+      prev_g_step   = g_rules[idx].grid_step_atr_mult;
+      prev_g_exp    = g_rules[idx].grid_step_expand;
+      prev_g_tp     = g_rules[idx].grid_basket_tp_money;
+      prev_g_cut    = g_rules[idx].grid_cut_reversal_score;
+      prev_g_block  = g_rules[idx].grid_block_layer_score;
       prev_rule_tag = StringFormat("[RULE #%d PREVIEW]", idx + 1);
    }
    
@@ -5745,8 +5781,8 @@ void UpdatePreviewTerminalBox()
       string cur_g = AccountInfoString(ACCOUNT_CURRENCY);
       if(cur_g == "") cur_g = "USD";
       sig_list = StringFormat("GRID | maxL %d mult %.2f step %.2fxATR | TP %.0f %s | cut>=%d block>=%d",
-                              g_form_grid_max_layers, g_form_grid_lot_mult, g_form_grid_step_atr,
-                              g_form_grid_basket_tp, cur_g, g_form_grid_cut_rev, g_form_grid_block_rev);
+                              prev_g_layers, prev_g_mult, prev_g_step,
+                              prev_g_tp, cur_g, prev_g_cut, prev_g_block);
    }
    else if(prev_sm == "COMBO (AND)" || prev_sm == "MODE: COMBO")
    {
@@ -5809,7 +5845,7 @@ void UpdatePreviewTerminalBox()
    string l1 = StringFormat("[1] TARGET : %s (%s) | %s | %s", prev_sym, prev_tf, prev_dir, prev_rule_tag);
    string l2;
    if(g_form_sig_mode == SIGNAL_MODE_GRID || prev_sm == "GRID")
-      l2 = StringFormat("    Lot awal: %s | Step %.2fxATR exp %.2f | Mode: %s", prev_lot, g_form_grid_step_atr, g_form_grid_step_exp, prev_sm);
+      l2 = StringFormat("    Lot awal: %s | Step %.2fxATR exp %.2f | Mode: %s", prev_lot, prev_g_step, prev_g_exp, prev_sm);
    else
       l2 = StringFormat("    Lot: %s | Multi TP: %dx | Entry: %dx | Mode: %s", prev_lot, prev_mtp, prev_mult, prev_sm);
    
@@ -5846,15 +5882,17 @@ void UpdatePreviewTerminalBox()
    string l6c = StringFormat("    %s (Multi-TP Proporsional)", part_str);
    string l_sep = "-------------------------------------------------------------";
    
+   // Jarak baris dipadatkan agar seluruh preview muat di kartu 232px
+   // (sebelumnya baris terakhir jatuh di upper_y+262, keluar kartu).
    CreateLabel("SIM_L1", prev_x + 10, line_y,       l1, CLR_TEXT_PURE, 8, true);
-   CreateLabel("SIM_L2", prev_x + 10, line_y + 16,  l2, CLR_GOLD_NEON, 8, true);
-   CreateLabel("SIM_L3", prev_x + 10, line_y + 34,  l3, CLR_CYAN_NEON, 8, true);
-   CreateLabel("SIM_L4", prev_x + 10, line_y + 50,  l4, sl_clr, 8, true);
-   CreateLabel("SIM_L5", prev_x + 10, line_y + 66,  l5, tp_clr, 8, true);
-   CreateLabel("SIM_L6", prev_x + 10, line_y + 84,  l6, CLR_CYAN_NEON, 8, true);
-   CreateLabel("SIM_L6B",prev_x + 10, line_y + 100, l6b, CLR_GOLD_NEON, 7, true);
-   CreateLabel("SIM_L6C",prev_x + 10, line_y + 115, l6c, prev_part_on ? CLR_BULL_NEON : CLR_TEXT_MED, 7, true);
-   CreateLabel("SIM_LSEP", prev_x + 10, line_y + 130, l_sep, CLR_BORDER_HARD, 7, false);
+   CreateLabel("SIM_L2", prev_x + 10, line_y + 14,  l2, CLR_GOLD_NEON, 8, true);
+   CreateLabel("SIM_L3", prev_x + 10, line_y + 30,  l3, CLR_CYAN_NEON, 8, true);
+   CreateLabel("SIM_L4", prev_x + 10, line_y + 44,  l4, sl_clr, 8, true);
+   CreateLabel("SIM_L5", prev_x + 10, line_y + 58,  l5, tp_clr, 8, true);
+   CreateLabel("SIM_L6", prev_x + 10, line_y + 73,  l6, CLR_CYAN_NEON, 8, true);
+   CreateLabel("SIM_L6B",prev_x + 10, line_y + 87,  l6b, CLR_GOLD_NEON, 7, true);
+   CreateLabel("SIM_L6C",prev_x + 10, line_y + 101, l6c, prev_part_on ? CLR_BULL_NEON : CLR_TEXT_MED, 7, true);
+   CreateLabel("SIM_LSEP", prev_x + 10, line_y + 114, l_sep, CLR_BORDER_HARD, 7, false);
    
    if(prev_trail)
    {
@@ -5868,17 +5906,17 @@ void UpdatePreviewTerminalBox()
       string l10= StringFormat("    • Max Dist  : <= %.1f TR | SL Lock: Prev TP (Cycle 2+)", prev_dist);
       string l11= "*Multi TP: Tiap tier dilindungi & ditrail independen";
       
-      CreateLabel("SIM_L7",  prev_x + 10, line_y + 144, l7,  CLR_GOLD_NEON, 8, true);
-      CreateLabel("SIM_L8",  prev_x + 10, line_y + 162, l8,  CLR_CYAN_NEON, 8, true);
-      CreateLabel("SIM_L9",  prev_x + 10, line_y + 180, l9,  CLR_BULL_NEON, 8, true);
-      CreateLabel("SIM_L10", prev_x + 10, line_y + 198, l10, CLR_TEXT_PURE, 8, true);
-      CreateLabel("SIM_L11", prev_x + 10, line_y + 218, l11, CLR_TEXT_MED, 7, true);
+      CreateLabel("SIM_L7",  prev_x + 10, line_y + 125, l7,  CLR_GOLD_NEON, 8, true);
+      CreateLabel("SIM_L8",  prev_x + 10, line_y + 140, l8,  CLR_CYAN_NEON, 8, true);
+      CreateLabel("SIM_L9",  prev_x + 10, line_y + 155, l9,  CLR_BULL_NEON, 8, true);
+      CreateLabel("SIM_L10", prev_x + 10, line_y + 170, l10, CLR_TEXT_PURE, 8, true);
+      CreateLabel("SIM_L11", prev_x + 10, line_y + 185, l11, CLR_TEXT_MED, 7, true);
    }
    else
    {
-      CreateLabel("SIM_L7", prev_x + 10, line_y + 146, "[4] AUTO TRAIL ENGINE: OFF", CLR_BEAR_NEON, 8, true);
-      CreateLabel("SIM_L8", prev_x + 10, line_y + 164, "    Take Profit & Stop Loss tetap di level awal tanpa trailing.", CLR_TEXT_MED, 8, true);
-      CreateLabel("SIM_L9", prev_x + 10, line_y + 186, "*Klik baris rule di tabel bawah untuk mengganti preview", CLR_TEXT_MED, 7, true);
+      CreateLabel("SIM_L7", prev_x + 10, line_y + 125, "[4] AUTO TRAIL ENGINE: OFF", CLR_BEAR_NEON, 8, true);
+      CreateLabel("SIM_L8", prev_x + 10, line_y + 140, "    Take Profit & Stop Loss tetap di level awal tanpa trailing.", CLR_TEXT_MED, 8, true);
+      CreateLabel("SIM_L9", prev_x + 10, line_y + 155, "*Klik baris rule di tabel bawah untuk mengganti preview", CLR_TEXT_MED, 7, true);
    }
 }
 
@@ -5999,15 +6037,41 @@ void UpdateDashboardUI()
       }
       else if(g_rules[i].direction == TRADE_DIR_BUY)
       {
-         f_str = "B:" + g_rules[i].bull_price_filter;
+         string bshow = g_rules[i].bull_price_filter;
+         if(bshow == "") bshow = "ALL";
+         // Token DET:* tidak sah di arah biasa; samarkan agar tabel tidak
+         // menampilkan "B:DET:LS" untuk rule yang (karena file lama) masih menyimpannya.
+         string bup = bshow;
+         StringToUpper(bup);
+         if(StringFind(bup, "DET:") == 0) bshow = "ALL";
+         f_str = "B:" + bshow;
       }
       else if(g_rules[i].direction == TRADE_DIR_SELL)
       {
-         f_str = "S:" + g_rules[i].bear_price_filter;
+         string sshow = g_rules[i].bear_price_filter;
+         if(sshow == "") sshow = "ALL";
+         string sup = sshow;
+         StringToUpper(sup);
+         if(StringFind(sup, "DET:") == 0) sshow = "ALL";
+         f_str = "S:" + sshow;
       }
       else
       {
-         f_str = "B:" + g_rules[i].bull_price_filter + " | S:" + g_rules[i].bear_price_filter;
+         string bshow = g_rules[i].bull_price_filter;
+         string sshow = g_rules[i].bear_price_filter;
+         if(bshow == "") bshow = "ALL";
+         if(sshow == "") sshow = "ALL";
+         string bup = bshow;
+         StringToUpper(bup);
+         string sup = sshow;
+         StringToUpper(sup);
+         if(StringFind(bup, "DET:") == 0) bshow = "ALL";
+         if(StringFind(sup, "DET:") == 0) sshow = "ALL";
+         f_str = "B:" + bshow + " | S:" + sshow;
+         // Kolom PRICE sempit (142px); dua rentang penuh berlebih. Ringkas bila
+         // keduanya identik (umum di zona) supaya tidak menimpa kolom TYPE.
+         if(bshow == sshow && StringLen(f_str) > 20)
+            f_str = "BOTH:" + bshow;
       }
       CreateLabel(r_pfx + "FLT", root_x + 614, cur_y + 8, f_str, CLR_TEXT_PURE, 9, true);
       

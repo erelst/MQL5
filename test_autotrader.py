@@ -1085,15 +1085,15 @@ def check_ui_sl_tp_swap_and_notification_details():
     assert '[4] AUTO TRAIL ENGINE: AKTIF (ON)' in src_at
     assert '[4] AUTO TRAIL ENGINE: OFF' in src_at
 
-    # 4. Bold font for preview terminal labels
-    assert 'CreateLabel("SIM_L1", prev_x + 10, line_y,       l1, CLR_TEXT_PURE, 8, true);' in src_at
-    assert 'CreateLabel("SIM_L2", prev_x + 10, line_y + 16,  l2, CLR_GOLD_NEON, 8, true);' in src_at
-    assert 'CreateLabel("SIM_L3", prev_x + 10, line_y + 34,  l3, CLR_CYAN_NEON, 8, true);' in src_at
-    assert 'CreateLabel("SIM_L4", prev_x + 10, line_y + 50,  l4, sl_clr, 8, true);' in src_at
-    assert 'CreateLabel("SIM_L5", prev_x + 10, line_y + 66,  l5, tp_clr, 8, true);' in src_at
-    assert 'CreateLabel("SIM_L6", prev_x + 10, line_y + 84,  l6, CLR_CYAN_NEON, 8, true);' in src_at
-    assert ('CreateLabel("SIM_L7",  prev_x + 10, line_y + 110, l7,  CLR_GOLD_NEON, 8, true);' in src_at or
-            'CreateLabel("SIM_L7",  prev_x + 10, line_y + 144, l7,  CLR_GOLD_NEON, 8, true);' in src_at)
+    # 4. Bold font for preview terminal labels. Jarak baris boleh berubah asal
+    # semua baris tetap di dalam kartu (dijaga test_ui_layout preview-fit check).
+    prev_block = src_at.split("void UpdatePreviewTerminalBox()\n{")[1].split("\nvoid UpdateDashboardUI()")[0]
+    for tag in ("SIM_L1", "SIM_L2", "SIM_L3", "SIM_L4", "SIM_L5", "SIM_L6"):
+        assert 'CreateLabel("%s"' % tag in prev_block, tag
+    assert 'CreateLabel("SIM_L7"' in prev_block
+    for m in re.finditer(r'CreateLabel\("(SIM_L\w+)", prev_x \+ 10, line_y(?:\s*\+\s*(\d+))?[^\n]*', prev_block):
+        line = m.group(0)
+        assert line.rstrip().endswith("true);") or "CLR_BORDER_HARD" in line, line
 
     # 5. Position Tier Tag and Notification Reasons in AutoTrader MQ5
     assert 'string GetPositionTierTag(ulong ticket, string sym, ulong magic, ENUM_POSITION_TYPE ptype, double cur_tp)' in src_at
@@ -1932,10 +1932,29 @@ def check_det_bound_token_never_leaks():
     EvaluatePriceFilter menolak 'DET:LS' sehingga rule tidak pernah entri."""
     src = open(SRC).read()
 
-    # sanitasi di tiga titik: klik arah, submit, dan load state form
+    # sanitasi di empat titik: klik arah, submit, load state form, dan
+    # migrasi rule tersimpan (file state lama bisa menyimpan DET:* di arah biasa)
     assert src.count('StringFind(bmax_u, "DET:") == 0') == 1
     assert src.count('StringFind(b_u, "DET:") == 0') == 1
     assert src.count('StringFind(fb_u, "DET:") == 0') == 1
+
+    # preview grid tidak boleh mencampur angka FORM saat baris rule terpilih
+    assert 'prev_g_layers' in src and 'prev_g_block' in src
+    assert 'prev_g_step, prev_g_exp' in src
+    assert 'g_form_grid_max_layers, g_form_grid_lot_mult, g_form_grid_step_atr,' not in src
+
+    # preview rule terpilih yang DETECTED harus menampilkan arah DETECTED
+    assert 'else if(g_rules[idx].direction == TRADE_DIR_DETECTED ||\n              g_rules[idx].detected_mode) prev_dir = "DETECTED";' in src
+
+    # tabel: token DET disembunyikan di kolom PRICE arah biasa, rentang kembar diringkas
+    assert 'f_str = "BOTH:" + bshow;' in src
+    assert 'if(bshow == sshow && StringLen(f_str) > 20)' in src
+
+    mig = src.split('void MigrateDetectedDirectionRules()')[1][:1600]
+    assert 'StringFind(bu, "DET:") == 0' in mig and 'StringFind(su, "DET:") == 0' in mig
+    assert 'g_rules[i].bull_price_filter = "ALL"' in mig
+    assert 'g_rules[i].bear_price_filter = "ALL"' in mig
+    assert 'MigrateDetectedDirectionRules();' in src.split('int OnInit()')[1][:900]
 
     # bound Detected diturunkan tombol filter, bukan teks edit
     assert 'g_form_bmax = DetectedPendFilterToken((ENUM_DETECTED_PEND_FILTER)g_form_det_pend);' in src
@@ -1968,6 +1987,8 @@ def check_ui_layout_no_overlap():
         return
     problems, states = L.analyse(src)
     assert states >= 1000, states
+    problems = list(problems) + list(L.check_preview_fits_card(src))
+    assert L.preview_bottom(src) <= L.FORM_H, L.preview_bottom(src)
     groups = sorted({(p[0], p[2]) for p in problems})
     assert not groups, groups[:5]
     print("test_ui_layout: OK (%d form states, 0 overlap)" % states)
