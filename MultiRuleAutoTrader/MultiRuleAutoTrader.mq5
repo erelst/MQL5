@@ -7767,7 +7767,11 @@ void OnChartEvent(const int id,
          g_rules[target_idx].sig_hammer_ss       = g_form_sig_hmr;
          g_rules[target_idx].sig_stoch_ha        = g_form_sig_stoch;
          g_rules[target_idx].sig_bound_repeat    = g_form_sig_bound;
-         if(g_rules[target_idx].signal_mode == SIGNAL_MODE_GRID)
+         // Guard harus memakai mode dari FORM: signal_mode baru di-assign di
+         // bawah, sehingga cek lama membaca mode rule sebelumnya. Akibatnya rule
+         // GRID baru bisa mewarisi trail/partial/multiplier dari form reversal.
+         g_rules[target_idx].signal_mode = g_form_sig_mode;
+         if(g_form_sig_mode == SIGNAL_MODE_GRID)
          {
             g_rules[target_idx].enable_trail = false;
             g_rules[target_idx].enable_partial = false;
@@ -7786,7 +7790,6 @@ void OnChartEvent(const int id,
          g_rules[target_idx].grid_cut_reversal_score= g_form_grid_cut_rev;
          g_rules[target_idx].grid_block_layer_score = g_form_grid_block_rev;
          g_rules[target_idx].grid_allow_counter     = g_form_grid_counter;
-         g_rules[target_idx].signal_mode         = g_form_sig_mode;
          if(!keep_runtime_state) BoundRepeatResetCounters(g_rules[target_idx]);
          g_rules[target_idx].continuation_mode   = g_form_continuation;
          g_rules[target_idx].start_guard_mode    = g_form_sg_mode;

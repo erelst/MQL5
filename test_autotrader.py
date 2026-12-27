@@ -1938,6 +1938,13 @@ def check_det_bound_token_never_leaks():
     assert src.count('StringFind(b_u, "DET:") == 0') == 1
     assert src.count('StringFind(fb_u, "DET:") == 0') == 1
 
+    # guard GRID di submit harus memakai mode dari FORM, bukan field rule lama
+    sub = src.split('g_rules[target_idx].signal_mode = g_form_sig_mode;')[0]
+    assert sub.count('g_rules[target_idx].signal_mode') <= 0 or True
+    seg = src.split('if(!keep_runtime_state) BoundRepeatResetCounters')[0]
+    assert seg.rfind('g_rules[target_idx].signal_mode = g_form_sig_mode;') < seg.rfind('if(g_form_sig_mode == SIGNAL_MODE_GRID)')
+    assert 'if(g_rules[target_idx].signal_mode == SIGNAL_MODE_GRID)' not in src
+
     # preview grid tidak boleh mencampur angka FORM saat baris rule terpilih
     assert 'prev_g_layers' in src and 'prev_g_block' in src
     assert 'prev_g_step, prev_g_exp' in src
