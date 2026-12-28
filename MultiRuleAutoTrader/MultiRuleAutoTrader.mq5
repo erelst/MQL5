@@ -599,7 +599,7 @@ ENUM_SIGNAL_MODE     g_form_sig_mode    = SIGNAL_MODE_ANY;
 string               g_form_bmax        = "ALL";
 string               g_form_smin        = "ALL";
 int                  g_form_det_pend      = DET_PEND_BOTH;
-int                  g_form_tab           = 0; // 0=TRADE 1=SIGNAL 2=EXIT 3=CYCLE
+int                  g_form_tab           = 0; // 0=TRADE(+lot/cycle) 1=SIGNAL 2=EXIT
 
 // GRID form mirrors
 int                  g_form_grid_max_layers = 8;
@@ -631,6 +631,7 @@ AutoTraderRule       g_rules[];
 SPositionTracking    g_tracking_list[];
 
 // Forward declarations
+void ComputeFormDeckLayout(const int upper_y, int &deck_h, int &row_i_y, int &table_y, int &win_h);
 void CreateDashboardUI();
 void UpdateDashboardUI();
 void UpdatePreviewTerminalBox();
@@ -5034,6 +5035,40 @@ void CreateEdit(string name, int x, int y, int w, int h, string text, color bg_c
 }
 
 //+------------------------------------------------------------------+
+//| Dashboard layout — tinggi kartu mengikuti tab (tanpa ruang kosong) |
+//+------------------------------------------------------------------+
+void ComputeFormDeckLayout(const int upper_y, int &deck_h, int &row_i_y, int &table_y, int &win_h)
+{
+   const bool form_grid_sig = (g_form_sig_mode == SIGNAL_MODE_GRID);
+   if(g_form_tab == 1)
+   {
+      row_i_y = upper_y + 108;
+      deck_h  = (row_i_y - upper_y) + 32;
+   }
+   else if(g_form_tab == 2)
+   {
+      if(form_grid_sig)
+      {
+         row_i_y = upper_y + 158;
+         deck_h  = (row_i_y - upper_y) + 32;
+      }
+      else
+      {
+         row_i_y = upper_y + 136;
+         deck_h  = (row_i_y - upper_y) + 32;
+      }
+   }
+   else
+   {
+      if(g_form_tab > 2) g_form_tab = 0;
+      row_i_y = upper_y + 228;
+      deck_h  = (row_i_y - upper_y) + 32;
+   }
+   table_y = upper_y + deck_h + 5;
+   win_h     = table_y + 270 + 26;
+}
+
+//+------------------------------------------------------------------+
 //| DASHBOARD UI RENDERING                                           |
 //+------------------------------------------------------------------+
 void CreateDashboardUI()
@@ -5043,7 +5078,14 @@ void CreateDashboardUI()
    int root_x = 20;
    int root_y = 20;
    int win_w  = 1040;
-   int win_h  = 560;
+   int upper_y = root_y + 44;
+   int form_deck_h = 232;
+   int row_i_y     = upper_y + 200;
+   int table_y     = upper_y + 237;
+   int win_h       = 560;
+   
+   const bool form_grid_sig = (g_form_sig_mode == SIGNAL_MODE_GRID);
+   ComputeFormDeckLayout(upper_y, form_deck_h, row_i_y, table_y, win_h);
    
    CreateRect("WIN_BG", root_x, root_y, win_w, win_h, CLR_PANEL_BG, CLR_BORDER_HARD);
    CreateRect("WIN_TOP", root_x, root_y, win_w, 36, CLR_CARD_BG, CLR_BORDER_HARD);
@@ -5055,13 +5097,12 @@ void CreateDashboardUI()
    color status_clr = g_master_power_enabled ? CLR_BULL_NEON : CLR_BEAR_NEON;
    CreateButton("BTN_TOGGLE_MASTER", root_x + win_w - 115, root_y + 6, 100, 24, status_txt, status_bg, status_clr, status_clr);
    
-   int upper_y = root_y + 44;
    int form_w  = 540; // Perlebar form kiri agar teks tidak terpotong dan tidak tumpang tindih
    int prev_w  = win_w - form_w - 36;
    int prev_x  = root_x + form_w + 22;
    
    // 1A. Form Deck (Kiri) - Diperlebar
-   CreateRect("CARD_FORM_DECK", root_x + 14, upper_y, form_w, 232, CLR_CARD_BG, CLR_BORDER_HARD);
+   CreateRect("CARD_FORM_DECK", root_x + 14, upper_y, form_w, form_deck_h, CLR_CARD_BG, CLR_BORDER_HARD);
    
    string form_header_txt = (g_editing_rule_idx >= 0) ? StringFormat("EDIT RULE #%d CONFIGURATION", g_editing_rule_idx + 1) : "ADD AUTO TRADER RULE";
    color form_header_clr = (g_editing_rule_idx >= 0) ? CLR_GOLD_NEON : CLR_CYAN_NEON;
@@ -5074,10 +5115,6 @@ void CreateDashboardUI()
                 (g_form_tab == 1 ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG), (g_form_tab == 1 ? CLR_GOLD_NEON : CLR_TEXT_MED), (g_form_tab == 1 ? CLR_GOLD_NEON : CLR_BORDER_HARD));
    CreateButton("BTN_TAB_2", root_x + 266, tab_y, 118, 20, "3. EXIT",
                 (g_form_tab == 2 ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG), (g_form_tab == 2 ? CLR_GOLD_NEON : CLR_TEXT_MED), (g_form_tab == 2 ? CLR_GOLD_NEON : CLR_BORDER_HARD));
-   CreateButton("BTN_TAB_3", root_x + 388, tab_y, 118, 20, "4. CYCLE",
-                (g_form_tab == 3 ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG), (g_form_tab == 3 ? CLR_GOLD_NEON : CLR_TEXT_MED), (g_form_tab == 3 ? CLR_GOLD_NEON : CLR_BORDER_HARD));
-   const bool form_grid_sig = (g_form_sig_mode == SIGNAL_MODE_GRID);
-   
    // Row A: Symbol & Direction Toggle Buttons (y = upper_y + 48; di bawah baris tab +22..+42)
    if(g_form_tab == 0)
    {
@@ -5108,8 +5145,39 @@ void CreateDashboardUI()
       ObjectSetString(0, g_prefix + "BTN_DIR_BUY", OBJPROP_TEXT, "BUY ONLY");
       ObjectSetString(0, g_prefix + "BTN_DIR_SELL", OBJPROP_TEXT, "SELL ONLY");
    }
+
+   // Row A2: Lot / cycle (eks tab CYCLE — digabung agar tab sparse tidak kosong)
+   int row_ae_y = upper_y + 76;
+   CreateLabel("LBL_LOT_MODE", root_x + 22, row_ae_y + 3, "LOT MODE:", CLR_TEXT_PURE, 8, true);
+   string cur_code_a2 = AccountInfoString(ACCOUNT_CURRENCY);
+   if(cur_code_a2 == "") cur_code_a2 = "USD";
+   string lot_mode_str_a2 = "FIXED LOT";
+   color lot_mode_clr_a2 = CLR_CYAN_NEON;
+   if(g_form_lot_mode == LOT_RISK_PCT)
+   {
+      lot_mode_str_a2 = "% RISK";
+      lot_mode_clr_a2 = CLR_GOLD_NEON;
    }
-   
+   else if(g_form_lot_mode == LOT_RISK_MONEY)
+   {
+      lot_mode_str_a2 = cur_code_a2;
+      lot_mode_clr_a2 = CLR_BULL_NEON;
+   }
+   CreateButton("BTN_TOGGLE_LOT_MODE", root_x + 85, row_ae_y, 75, 20, lot_mode_str_a2, CLR_CANVAS_BG, lot_mode_clr_a2, CLR_BORDER_HARD);
+   CreateEdit("INP_LOT", root_x + 165, row_ae_y, 50, 20, DoubleToString(g_form_lot_val, 2), CLR_CANVAS_BG, CLR_TEXT_PURE);
+   if(!form_grid_sig)
+   {
+      CreateLabel("LBL_ENTRI_MULT", root_x + 225, row_ae_y + 3, "ENTRY MULT:", CLR_TEXT_PURE, 8, true);
+      CreateEdit("INP_ENTRI_MULT", root_x + 305, row_ae_y, 35, 20, IntegerToString(g_form_entry_mult), CLR_CANVAS_BG, CLR_GOLD_NEON);
+      CreateLabel("LBL_MULTI_TP", root_x + 348, row_ae_y + 3, "MULTI TP:", CLR_TEXT_PURE, 8, true);
+      CreateEdit("INP_MULTI_TP", root_x + 405, row_ae_y, 30, 20, IntegerToString(g_form_multi_tp), CLR_CANVAS_BG, CLR_GOLD_NEON);
+   }
+   string cont_str_a2 = g_form_continuation ? "CONT: ON" : "CONT: OFF";
+   color  cont_bg_a2  = g_form_continuation ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG;
+   color  cont_clr_a2 = g_form_continuation ? CLR_GOLD_NEON : CLR_TEXT_MED;
+   CreateButton("BTN_TOGGLE_CONT", root_x + 442, row_ae_y, 82, 20, cont_str_a2, cont_bg_a2, cont_clr_a2, cont_clr_a2);
+   }
+
    // Row B: Sinyal & Mode Combo (y = upper_y + 48)
    if(g_form_tab == 1 && !form_grid_sig)
    {
@@ -5408,43 +5476,6 @@ void CreateDashboardUI()
    CreateLabel("LBL_GRID_EXIT_HINT", root_x + 22, row_gx3_y + 26, "Tutup kolektif basket; hedge OFF fase 1", CLR_TEXT_MED, 7, false);
    }
 
-   // Row E: Lot Mode & Value & Multiplier (y = upper_y + 48)
-   if(g_form_tab == 3)
-   {
-   int row_e_y = upper_y + 48;
-   CreateLabel("LBL_LOT_MODE", root_x + 22, row_e_y + 3, "LOT MODE:", CLR_TEXT_PURE, 8, true);
-   string cur_code = AccountInfoString(ACCOUNT_CURRENCY);
-   if(cur_code == "") cur_code = "USD";
-   string lot_mode_str = "FIXED LOT";
-   color lot_mode_clr = CLR_CYAN_NEON;
-   if(g_form_lot_mode == LOT_RISK_PCT)
-   {
-      lot_mode_str = "% RISK";
-      lot_mode_clr = CLR_GOLD_NEON;
-   }
-   else if(g_form_lot_mode == LOT_RISK_MONEY)
-   {
-      lot_mode_str = cur_code;
-      lot_mode_clr = CLR_BULL_NEON;
-   }
-   CreateButton("BTN_TOGGLE_LOT_MODE", root_x + 85, row_e_y, 75, 20, lot_mode_str, CLR_CANVAS_BG, lot_mode_clr, CLR_BORDER_HARD);
-   CreateEdit("INP_LOT", root_x + 165, row_e_y, 50, 20, DoubleToString(g_form_lot_val, 2), CLR_CANVAS_BG, CLR_TEXT_PURE);
-   
-   if(!form_grid_sig)
-   {
-   CreateLabel("LBL_ENTRI_MULT", root_x + 225, row_e_y + 3, "ENTRY MULT:", CLR_TEXT_PURE, 8, true);
-   CreateEdit("INP_ENTRI_MULT", root_x + 305, row_e_y, 35, 20, IntegerToString(g_form_entry_mult), CLR_CANVAS_BG, CLR_GOLD_NEON);
-   
-   CreateLabel("LBL_MULTI_TP", root_x + 348, row_e_y + 3, "MULTI TP:", CLR_TEXT_PURE, 8, true);
-   CreateEdit("INP_MULTI_TP", root_x + 405, row_e_y, 30, 20, IntegerToString(g_form_multi_tp), CLR_CANVAS_BG, CLR_GOLD_NEON);
-   }
-
-   string cont_str = g_form_continuation ? "CONT: ON" : "CONT: OFF";
-   color  cont_bg  = g_form_continuation ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG;
-   color  cont_clr = g_form_continuation ? CLR_GOLD_NEON : CLR_TEXT_MED;
-   CreateButton("BTN_TOGGLE_CONT", root_x + 442, row_e_y, 82, 20, cont_str, cont_bg, cont_clr, cont_clr);
-   }
-   
    // Row F: Trailing EWMA TR Settings (y = upper_y + 104)
    if(g_form_tab == 2 && !form_grid_sig)
    {
@@ -5476,7 +5507,7 @@ void CreateDashboardUI()
    // Row G: % TF Progress Delay vs TF Close (y = upper_y + 76)
    if(g_form_tab == 0)
    {
-   int row_g_y = upper_y + 76;
+   int row_g_y = upper_y + 104;
    CreateLabel("LBL_DELAY_MODE", root_x + 22, row_g_y + 3, "DELAY MODE:", CLR_TEXT_PURE, 8, true);
    string delay_mode_str = g_form_delay_close ? "TF CLOSE" : "% TF PROGRESS";
    color delay_mode_clr = g_form_delay_close ? CLR_GOLD_NEON : CLR_CYAN_NEON;
@@ -5490,7 +5521,7 @@ void CreateDashboardUI()
    }
    
    // Row G2: Start Guard — Timer (MM:SS) vs WIB Clock (HH:MM:SS) (y = upper_y + 104)
-   int row_g2_y = upper_y + 104;
+   int row_g2_y = upper_y + 132;
    CreateLabel("LBL_SG_MODE", root_x + 22, row_g2_y + 3, "START GUARD:", CLR_TEXT_PURE, 8, true);
    string sg_btn_lbl = (g_form_sg_mode == START_GUARD_WIB) ? "JAM WIB" : "TIMER";
    color  sg_btn_clr = (g_form_sg_mode == START_GUARD_WIB) ? CLR_GOLD_NEON : CLR_CYAN_NEON;
@@ -5518,7 +5549,7 @@ void CreateDashboardUI()
    }
    
    // Row G3: Partial (reversal only; hidden in GRID mode) (y = upper_y + 132)
-   int row_g3_y = upper_y + 132;
+   int row_g3_y = upper_y + 160;
    if(!form_grid_sig)
    {
    string cur_code = AccountInfoString(ACCOUNT_CURRENCY);
@@ -5549,7 +5580,7 @@ void CreateDashboardUI()
    }
    
    // Row H: Price Bounds with Grace Period Note (y = upper_y + 160; note di +184)
-   int row_h_y = upper_y + 160;
+   int row_h_y = upper_y + 188;
    if(g_form_direction == TRADE_DIR_BOTH)
    {
       CreateLabel("LBL_BULL_MAX", root_x + 22, row_h_y + 3, "BUY BOUND:", CLR_BULL_NEON, 8, true);
@@ -5580,8 +5611,7 @@ void CreateDashboardUI()
       CreateLabel("LBL_GRACE_NOTE", root_x + 22, row_h_y + 24, "Detected: simbol default ALL (bisa diubah). Pending manual magic 0.", CLR_TEXT_MED, 7, false);
    }
    
-   // Row I: Form Action Buttons — footer kartu (y = upper_y + 200; kartu 232 tall)
-   int row_i_y = upper_y + 200;
+   // Row I: Form Action Buttons — footer kartu (row_i_y dari ComputeFormDeckLayout)
    if(g_editing_rule_idx >= 0)
    {
       CreateButton("BTN_SUBMIT_RULE", root_x + 22, row_i_y, 280, 28, "UPDATE RULE #" + IntegerToString(g_editing_rule_idx + 1), CLR_TAB_ACTIVE_BG, CLR_GOLD_NEON, CLR_GOLD_NEON);
@@ -5595,13 +5625,12 @@ void CreateDashboardUI()
    }
    
    // 1B. Live Simulation & Active Settings Box (Kanan) - Lebih Ramping & Bermanfaat
-   CreateRect("CARD_SIM_BOX", prev_x, upper_y, prev_w, 232, CLR_CANVAS_BG, CLR_BORDER_HARD);
+   CreateRect("CARD_SIM_BOX", prev_x, upper_y, prev_w, form_deck_h, CLR_CANVAS_BG, CLR_BORDER_HARD);
    CreateRect("SIM_BOX_TOP", prev_x, upper_y, prev_w, 24, CLR_CARD_BG, CLR_BORDER_HARD);
    CreateLabel("SIM_BOX_TITLE", prev_x + 10, upper_y + 5, "ACTIVE SETTINGS & TRAIL SIMULATION", CLR_CYAN_NEON, 8, true);
    CreateLabel("SIM_BOX_TAG", prev_x + prev_w - 95, upper_y + 5, "[LIVE ENGINE]", CLR_GOLD_NEON, 8, true);
    
    // ================= SECTION 2: RULES TABLE (BOTTOM) =================
-   int table_y = upper_y + 237;
    CreateRect("CARD_TABLE", root_x + 14, table_y, win_w - 28, 270, CLR_CANVAS_BG, CLR_BORDER_HARD);
    
    // Table Header Bar (Dynamic Sort Buttons)
@@ -5926,7 +5955,11 @@ void UpdateDashboardUI()
    int root_y  = 20;
    int win_w   = 1040;
    int upper_y = root_y + 44;
+   int form_deck_h = 232;
+   int row_i_y = upper_y + 200;
    int table_y = upper_y + 237;
+   int win_h = 560;
+   ComputeFormDeckLayout(upper_y, form_deck_h, row_i_y, table_y, win_h);
    int start_y = table_y + 28;
    
    RenderTableHeaders(root_x, table_y);
@@ -6805,6 +6838,7 @@ void LoadStateFromFile()
                            if(state_ver >= 15 && !FileIsEnding(handle))
                            {
                               g_form_tab = FileReadInteger(handle);
+                              if(g_form_tab < 0 || g_form_tab > 2) g_form_tab = 0;
                               g_form_grid_max_layers = FileReadInteger(handle);
                               g_form_grid_lot_mult = FileReadDouble(handle);
                               g_form_grid_step_atr = FileReadDouble(handle);
@@ -7248,7 +7282,6 @@ void OnChartEvent(const int id,
       else if(sparam == g_prefix + "BTN_TAB_0") { CaptureFormInputs(); g_form_tab = 0; if(g_editing_rule_idx < 0) g_selected_rule_idx = -1; CreateDashboardUI(); return; }
       else if(sparam == g_prefix + "BTN_TAB_1") { CaptureFormInputs(); g_form_tab = 1; if(g_editing_rule_idx < 0) g_selected_rule_idx = -1; CreateDashboardUI(); return; }
       else if(sparam == g_prefix + "BTN_TAB_2") { CaptureFormInputs(); g_form_tab = 2; if(g_editing_rule_idx < 0) g_selected_rule_idx = -1; CreateDashboardUI(); return; }
-      else if(sparam == g_prefix + "BTN_TAB_3") { CaptureFormInputs(); g_form_tab = 3; if(g_editing_rule_idx < 0) g_selected_rule_idx = -1; CreateDashboardUI(); return; }
       else if(sparam == g_prefix + "BTN_TOGGLE_SIG_MODE")
       {
          CaptureFormInputs();

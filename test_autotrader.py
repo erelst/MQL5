@@ -1860,13 +1860,13 @@ def check_signal_mode_grid():
     assert "GridStepDist" in src and "GridBasketNetMoney" in src
     assert "ThrustGrid/ThrustEngine.mqh" not in src
     assert "class CThrustEngine" in src and "class CBasketExit" in src
-    assert "BTN_TAB_0" in src and "BTN_TAB_3" in src
+    assert "BTN_TAB_0" in src and "BTN_TAB_2" in src and "BTN_TAB_3" not in src
     assert "INP_GRID_MAX_LAYERS" in src
     assert "SignalModeLabel" in src and '"GRID"' in src
     assert "FileWriteInteger(handle, 15)" in src
     assert "grid_max_layers" in src and "GridApplyDefaults" in src
     assert "ApplyGridFormDefaults" in src
-    assert "int win_h  = 560;" in src and "BTN_TAB_0" in src
+    assert "ComputeFormDeckLayout" in src and "BTN_TAB_0" in src
     assert "Partial (reversal only" in src or "if(!form_grid_sig)" in src.split("LBL_PARTIAL")[1][:200]
     print("test_signal_mode_grid: OK (enum, engine, tabs, persist v15)")
 
@@ -1972,7 +1972,7 @@ def check_det_bound_token_never_leaks():
 
     # pindah tab dan toggle form melepas pilihan baris agar preview ikut FORM
     assert src.count('if(g_editing_rule_idx < 0) g_selected_rule_idx = -1;') >= 20
-    assert 'int row_i_y = upper_y + 200;' in src
+    assert "ComputeFormDeckLayout(upper_y, form_deck_h, row_i_y, table_y, win_h)" in src
 
     print("test_det_bound_token: OK (arah/submit/load sanitize, preview ikut form)")
 
@@ -1982,11 +1982,11 @@ def check_ui_layout_no_overlap():
     control, or leave the deck card, across every reachable tab/mode state."""
     src = open(SRC).read()
     assert "int row_a_y = upper_y + 48;" in src, "Row A must start below the tab strip"
-    assert "int row_e_y = upper_y + 48;" in src
     assert "int row_f_y = upper_y + 104;" in src
-    assert "int row_g_y = upper_y + 76;" in src
-    assert "int row_h_y = upper_y + 160;" in src
-    assert "int row_i_y = upper_y + 200;" in src
+    assert "int row_g_y = upper_y + 104;" in src
+    assert "int row_h_y = upper_y + 188;" in src
+    assert "int row_ae_y = upper_y + 76;" in src  # lot/cycle di tab TRADE
+    assert "void ComputeFormDeckLayout" in src
     try:
         import test_ui_layout as L
     except Exception as exc:                       # harness is optional tooling
@@ -1995,7 +1995,7 @@ def check_ui_layout_no_overlap():
     problems, states = L.analyse(src)
     assert states >= 1000, states
     problems = list(problems) + list(L.check_preview_fits_card(src))
-    assert L.preview_bottom(src) <= L.FORM_H, L.preview_bottom(src)
+    assert L.preview_bottom(src) <= max(L.form_card_height(src), 260), L.preview_bottom(src)
     groups = sorted({(p[0], p[2]) for p in problems})
     assert not groups, groups[:5]
     print("test_ui_layout: OK (%d form states, 0 overlap)" % states)

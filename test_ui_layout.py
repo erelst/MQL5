@@ -8,7 +8,7 @@ asserts:
 
   1. no control overlaps the tab button strip (the bug fixed in 3ecbadb),
   2. no two controls overlap each other,
-  3. every form control stays inside CARD_FORM_DECK (540x320),
+  3. every form control stays inside CARD_FORM_DECK (per-tab height),
   4. labels (width estimated from font size) do not run over a control that
      starts to their right on the same row.
 
@@ -25,13 +25,28 @@ SRC_CANDIDATES = [
 ]
 
 ROOT_X, ROOT_Y = 20, 20
-WIN_W, WIN_H = 1040, 560
+WIN_W, WIN_H = 1040, 623  # tab TRADE tertinggi (deck 260)
 UPPER_Y = ROOT_Y + 44
 FORM_X0 = ROOT_X + 14
 FORM_W = 540
 FORM_Y0, FORM_H = UPPER_Y, 232
 TAB_Y = UPPER_Y + 22
 TAB_H = 20
+
+
+def form_deck_h_for_state(state):
+    """Cerminkan ComputeFormDeckLayout: deck_h = (row_i_y - upper_y) + 32."""
+    tab = state.get("g_form_tab", 0)
+    if isinstance(tab, str) and str(tab).isdigit():
+        tab = int(tab)
+    elif isinstance(tab, str):
+        tab = 0
+    grid = bool(state.get("form_grid_sig", False))
+    if tab == 1:
+        return 140
+    if tab == 2:
+        return 190 if grid else 168
+    return 260
 
 
 def load_source(path=None):
@@ -202,7 +217,7 @@ IDENTITY_VARS = [
 ]
 
 STATES = {
-    "g_form_tab": [0, 1, 2, 3],
+    "g_form_tab": [0, 1, 2],
     "form_grid_sig": [True, False],
     "g_editing_rule_idx": [-1, 0],
     "g_form_direction": ["TRADE_DIR_BOTH", "TRADE_DIR_BUY", "TRADE_DIR_SELL",
@@ -355,6 +370,19 @@ def analyse(src, verbose=False):
                  for k, v in zip(state_keys, combo)}
         full = dict(ns)
         full.update(state)
+        deck_h = form_deck_h_for_state(state)
+        full["form_deck_h"] = deck_h
+        tab = state.get("g_form_tab", 0)
+        grid = bool(state.get("form_grid_sig", False))
+        if tab == 1:
+            row_i_off = 108
+        elif tab == 2:
+            row_i_off = 158 if grid else 136
+        else:
+            row_i_off = 228
+        full["row_i_y"] = full.get("upper_y", UPPER_Y) + row_i_off
+        full["table_y"] = full.get("upper_y", UPPER_Y) + deck_h + 5
+        full["win_h"] = full["table_y"] + 270 + 26
         live = []
         for i, (conds, kind, args, cvars, rvars) in enumerate(meta):
             ckey = (i, tuple(str(state[v]) for v in cvars))
@@ -364,7 +392,7 @@ def analyse(src, verbose=False):
                 cond_cache[ckey] = ok
             if not ok:
                 continue
-            rkey = (i, tuple(str(state.get(v, ns.get(v))) for v in rvars))
+            rkey = (i, deck_h, row_i_off, tuple(str(full.get(v, ns.get(v))) for v in rvars))
             r = rect_cache.get(rkey)
             if r is None:
                 r = rect_of(kind, args, full) or False
@@ -389,7 +417,8 @@ def analyse(src, verbose=False):
         for n, k, r in form_controls:
             if r[0] < FORM_X0 or r[0] + r[2] > FORM_X0 + FORM_W:
                 problems.append(("card-x", state, n, r))
-            if r[1] < FORM_Y0 or r[1] + r[3] > FORM_Y0 + FORM_H:
+            deck_h = form_deck_h_for_state(state)
+            if r[1] < FORM_Y0 or r[1] + r[3] > FORM_Y0 + deck_h:
                 problems.append(("card-y", state, n, r))
         for n, k, r in form_controls:
             if k != "Label":
@@ -421,11 +450,22 @@ def preview_bottom(src):
     return best
 
 
+CARD_H_RE = re.compile(r'CreateRect\("CARD_FORM_DECK",[^,]+,[^,]+,[^,]+,\s*(\d+)')
+
+
+def form_card_height(src):
+    """Tinggi kartu form dibaca dari sumber, bukan konstanta harness, supaya
+    perbandingan antar-versi (mis. 320px vs 232px) tidak menimbulkan false positive."""
+    m = CARD_H_RE.search(src)
+    return int(m.group(1)) if m else FORM_H
+
+
 def check_preview_fits_card(src):
     bottom = preview_bottom(src)
+    card = max(form_card_height(src), 260)  # tab TRADE tertinggi
     problems = []
-    if bottom > FORM_H:
-        problems.append(("preview-overflow", {}, "SIM_L* bottom=%d card=%d" % (bottom, FORM_H)))
+    if bottom > card:
+        problems.append(("preview-overflow", {}, "SIM_L* bottom=%d card=%d" % (bottom, card)))
     return problems
 
 
