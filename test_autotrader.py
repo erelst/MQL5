@@ -1909,6 +1909,11 @@ def check_detected_mode_manual_pending():
     assert "DetectedPurgeIdleChildrenOnSymbol" in src
     assert "ApplyDetectedParentFormDefaults" in src and "g_form_rr           = 1.2" in src
     assert "ApplyDetectedParentFormDefaults();" in src
+    det_def = src.split("void ApplyDetectedParentFormDefaults()")[1][:550]
+    assert "g_form_trail_be_on  = false" in det_def
+    assert "g_form_trail_sltp_on = false" in det_def
+    assert "FormSyncLegacyTrailOn();" in det_def
+    assert "g_rules[i].enable_trail_be     = g_rules[parent_idx].enable_trail_be" in src
     assert "2.0 * atr_full" in src
 
     # reattach: marker only pushed farther, gated by bound/1.5x TF grace; children sync to parent

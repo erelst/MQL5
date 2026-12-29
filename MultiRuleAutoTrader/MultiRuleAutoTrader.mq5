@@ -673,6 +673,12 @@ void MigRulesV16TrailCont()
       RuleSyncLegacyTrailFlag(g_rules[i]);
       if((IsDetectedChildRule(i) || IsDetectedParentRule(i)) && g_rules[i].continuation_mode)
          g_rules[i].continuation_no_be = true;
+      if(IsDetectedParentRule(i) && !g_rules[i].enable_trail)
+      {
+         g_rules[i].enable_trail_be = false;
+         g_rules[i].enable_trail_sltp = false;
+         g_rules[i].enable_standalone_reject_ks = false;
+      }
    }
    g_push_notify_open = InpPushNotifyOpen;
    g_push_notify_sl = InpPushNotifySL;
@@ -2757,6 +2763,9 @@ void InitDetectedFields(AutoTraderRule &rule)
 void ApplyGridFormDefaults(const bool detected_parent = false)
 {
    g_form_trail_on       = false;
+   g_form_trail_be_on    = false;
+   g_form_trail_sltp_on  = false;
+   FormSyncLegacyTrailOn();
    g_form_partial_on     = false;
    g_form_entry_mult     = 1;
    g_form_multi_tp       = 1;
@@ -2783,6 +2792,10 @@ void ApplyDetectedParentFormDefaults()
    g_form_cont_mode = 2;
    g_form_multi_tp     = 1;
    g_form_trail_on     = false;
+   g_form_trail_be_on  = false;
+   g_form_trail_sltp_on = false;
+   g_form_standalone_reject_ks = false;
+   FormSyncLegacyTrailOn();
    g_form_delay_close  = true;
    g_form_partial_on   = false;
    g_form_sg_mode      = START_GUARD_TIMER;
@@ -3475,6 +3488,10 @@ void DetectedSyncChildrenConfigFromParent(const int parent_idx, const bool respe
    {
       if(!IsDetectedChildRule(i) || g_rules[i].detected_parent_idx != parent_idx) continue;
       if(respect_bound_gate && DetectedChildBoundOrGraceActive(i)) continue;
+      g_rules[i].enable_trail_be     = g_rules[parent_idx].enable_trail_be;
+      g_rules[i].enable_trail_sltp   = g_rules[parent_idx].enable_trail_sltp;
+      g_rules[i].enable_standalone_reject_ks = g_rules[parent_idx].enable_standalone_reject_ks;
+      RuleSyncLegacyTrailFlag(g_rules[i]);
       g_rules[i].enable_trail        = g_rules[parent_idx].enable_trail;
       g_rules[i].enable_partial      = g_rules[parent_idx].enable_partial;
       g_rules[i].partial_mode        = g_rules[parent_idx].partial_mode;
