@@ -4298,6 +4298,7 @@ void ProcessAutoTrailSLTP()
       double ask     = m_symbol_info.Ask();
       double spread  = ask - bid;
       int digits     = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
+      bool proximity_ok = false;
       
       m_trade.SetExpertMagicNumber(m_position.Magic());
       
@@ -4578,7 +4579,7 @@ void ProcessAutoTrailSLTP()
 
       // ponytail: Gate 1 (progress_ok via EXT DIST%) is the sole distance gate.
       // Gate 2A (dist_to_tp <= max_dist_allowed) removed to eliminate distance conflicts with EXT DIST%.
-      bool proximity_ok  = progress_ok;
+      proximity_ok = progress_ok;
       bool volatility_ok = (rel_vol >= relvol_threshold);
       
       if(progress_ok && !(volatility_ok && rejection_ok && is_eligible_tp_runner))
@@ -5928,6 +5929,10 @@ void UpdatePreviewTerminalBox()
    ENUM_PARTIAL_MODE prev_part_mode = g_form_partial_mode;
    double       prev_part_val       = g_form_partial_val;
    bool         prev_cont           = g_form_continuation;
+   int          prev_cont_mode      = g_form_cont_mode;
+   bool         prev_trail_be       = g_form_trail_be_on;
+   bool         prev_trail_sltp     = g_form_trail_sltp_on;
+   bool         prev_reject_ks      = g_form_standalone_reject_ks;
    bool         prev_b_lock         = false;
    double       prev_b_sl           = 0.0;
    bool         prev_s_lock         = false;
@@ -6130,11 +6135,10 @@ void UpdatePreviewTerminalBox()
    CreateLabel("SIM_L6C",prev_x + 10, line_y + 101, l6c, prev_part_on ? CLR_BULL_NEON : CLR_TEXT_MED, 7, true);
    CreateLabel("SIM_LSEP", prev_x + 10, line_y + 114, l_sep, CLR_BORDER_HARD, 7, false);
    
-   if(prev_trail)
+   if(prev_trail || prev_trail_be || prev_trail_sltp || prev_reject_ks)
    {
-      string l7 = "[4] AUTO TRAIL ENGINE: AKTIF (ON)";
-      if(prev_trail_be || prev_trail_sltp || prev_reject_ks)
-         l7 = StringFormat("[4] TRAIL: BE %s | SLTP %s | REJ-KS %s", prev_trail_be ? "ON" : "OFF", prev_trail_sltp ? "ON" : "OFF", prev_reject_ks ? "ON" : "OFF");
+      string l7 = StringFormat("[4] TRAIL: BE %s | SLTP %s | REJ-KS %s",
+                               prev_trail_be ? "ON" : "OFF", prev_trail_sltp ? "ON" : "OFF", prev_reject_ks ? "ON" : "OFF");
       string l8 = "";
       if(prev_be_mode == TRAIL_BE_PROFIT)
          l8 = StringFormat("    • BE Trigger (Profit): Gain >= %.1fx TR -> Kunci BE", prev_be_profit_mult);

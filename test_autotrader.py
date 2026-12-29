@@ -471,7 +471,8 @@ def check_tp_extension_dual_layer_and_ext_dist():
     assert "input double               InpTrailExtRemDistPct= 0.20;" in src_at
     assert "double ext_pct = (g_tracking_list[i].trail_ext_rem_dist_pct > 0) ? g_tracking_list[i].trail_ext_rem_dist_pct : InpTrailExtRemDistPct;" in src_at
     assert "ext_rem_dist <= max_ext_rem_allowed && ext_cur_gain >= min_ext_gain_req" in src_at
-    assert "bool proximity_ok  = progress_ok;" in src_at
+    assert "proximity_ok = progress_ok;" in src_at
+    assert "bool proximity_ok = false;" in src_at
     assert "bool in_profit = (ptype == POSITION_TYPE_BUY) ? (c_p > open_p) : (c_p < open_p);" in src_at
     assert "rejection_ok" in src_at
     assert "[TRAIL PROXIMITY]" in src_at
@@ -1082,7 +1083,7 @@ def check_ui_sl_tp_swap_and_notification_details():
     assert '[1] TARGET :' in src_at
     assert '[2] PROTEKSI SL & TP :' in src_at
     assert '[3] SINYAL :' in src_at
-    assert '[4] AUTO TRAIL ENGINE: AKTIF (ON)' in src_at
+    assert '[4] TRAIL: BE' in src_at
     assert '[4] AUTO TRAIL ENGINE: OFF' in src_at
 
     # 4. Bold font for preview terminal labels. Jarak baris boleh berubah asal
