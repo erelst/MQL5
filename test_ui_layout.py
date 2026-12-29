@@ -310,6 +310,7 @@ def rect_of(kind, args, ns):
 
 OUTSIDE_DECK = {
     "WIN_BG", "WIN_TOP", "WIN_TITLE", "WIN_TAG", "BTN_TOGGLE_MASTER",
+    "BTN_PUSH_OPEN", "BTN_PUSH_SL", "BTN_PUSH_TP", "BTN_PUSH_PART",
     "CARD_TABLE", "TH_BG", "CARD_SIM_BOX", "SIM_BOX_TOP", "SIM_BOX_TITLE",
     "SIM_BOX_TAG",
 }
