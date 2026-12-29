@@ -5266,6 +5266,28 @@ void CreateDashboardUI()
    string status_txt = g_master_power_enabled ? "ALL ACTIVE" : "ALL PAUSED";
    color status_bg  = g_master_power_enabled ? CLR_POWER_ON_BG : CLR_POWER_OFF_BG;
    color status_clr = g_master_power_enabled ? CLR_BULL_NEON : CLR_BEAR_NEON;
+   // Push toggles di header (gaya ExpV2), bukan di kartu form
+   CreateLabel("LBL_NOTIF_TOP", root_x + 400, root_y + 11, "PUSH:", CLR_TEXT_MED, 8, true);
+   CreateButton("BTN_PUSH_OPEN", root_x + 440, root_y + 8, 72, 20,
+                g_push_notify_open ? "[x] OPEN" : "[ ] OPEN",
+                g_push_notify_open ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG,
+                g_push_notify_open ? CLR_CYAN_NEON : CLR_TEXT_MED,
+                g_push_notify_open ? CLR_CYAN_NEON : CLR_BORDER_HARD);
+   CreateButton("BTN_PUSH_SL", root_x + 516, root_y + 8, 52, 20,
+                g_push_notify_sl ? "[x] SL" : "[ ] SL",
+                g_push_notify_sl ? CLR_POWER_OFF_BG : CLR_PANEL_BG,
+                g_push_notify_sl ? CLR_BEAR_NEON : CLR_TEXT_MED,
+                g_push_notify_sl ? CLR_BEAR_NEON : CLR_BORDER_HARD);
+   CreateButton("BTN_PUSH_TP", root_x + 572, root_y + 8, 52, 20,
+                g_push_notify_tp ? "[x] TP" : "[ ] TP",
+                g_push_notify_tp ? CLR_POWER_ON_BG : CLR_PANEL_BG,
+                g_push_notify_tp ? CLR_BULL_NEON : CLR_TEXT_MED,
+                g_push_notify_tp ? CLR_BULL_NEON : CLR_BORDER_HARD);
+   CreateButton("BTN_PUSH_PART", root_x + 628, root_y + 8, 88, 20,
+                g_push_notify_partial ? "[x] PARTIAL" : "[ ] PARTIAL",
+                g_push_notify_partial ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG,
+                g_push_notify_partial ? CLR_CYAN_NEON : CLR_TEXT_MED,
+                g_push_notify_partial ? CLR_CYAN_NEON : CLR_BORDER_HARD);
    CreateButton("BTN_TOGGLE_MASTER", root_x + win_w - 115, root_y + 6, 100, 24, status_txt, status_bg, status_clr, status_clr);
    int form_w  = 540; // Perlebar form kiri agar teks tidak terpotong dan tidak tumpang tindih
    int prev_w  = win_w - form_w - 36;
@@ -5279,12 +5301,6 @@ void CreateDashboardUI()
    CreateLabel("LBL_FORM_HEADER", root_x + 22, upper_y + 6, form_header_txt, form_header_clr, 9, true);
    
    int tab_y = upper_y + 22;
-   int push_x = root_x + 330;
-   CreateButton("BTN_PUSH_OPEN", push_x, tab_y, 42, 18, g_push_notify_open ? "P+O" : "P-O", CLR_CANVAS_BG, g_push_notify_open ? CLR_GOLD_NEON : CLR_TEXT_MED, CLR_BORDER_HARD);
-   CreateButton("BTN_PUSH_SL", push_x + 46, tab_y, 44, 18, g_push_notify_sl ? "P+SL" : "P-SL", CLR_CANVAS_BG, g_push_notify_sl ? CLR_BEAR_NEON : CLR_TEXT_MED, CLR_BORDER_HARD);
-   CreateButton("BTN_PUSH_TP", push_x + 92, tab_y, 44, 18, g_push_notify_tp ? "P+TP" : "P-TP", CLR_CANVAS_BG, g_push_notify_tp ? CLR_BULL_NEON : CLR_TEXT_MED, CLR_BORDER_HARD);
-   CreateButton("BTN_PUSH_PART", push_x + 138, tab_y, 48, 18, g_push_notify_partial ? "P+PT" : "P-PT", CLR_CANVAS_BG, g_push_notify_partial ? CLR_CYAN_NEON : CLR_TEXT_MED, CLR_BORDER_HARD);
-
    CreateButton("BTN_TAB_0", root_x + 22,  tab_y, 118, 20, "1. TRADE",
                 (g_form_tab == 0 ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG), (g_form_tab == 0 ? CLR_GOLD_NEON : CLR_TEXT_MED), (g_form_tab == 0 ? CLR_GOLD_NEON : CLR_BORDER_HARD));
    CreateButton("BTN_TAB_1", root_x + 144, tab_y, 118, 20, "2. SIGNAL",
