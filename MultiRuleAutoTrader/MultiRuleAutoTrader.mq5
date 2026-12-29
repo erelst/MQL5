@@ -5489,6 +5489,21 @@ void CreateDashboardUI()
          CreateLabel("LBL_SL_HINT", root_x + 405, row_c_y + 3, "*fallback safe SL jika terlewati", CLR_TEXT_MED, 7, false);
       }
    }
+   else if(g_form_sl_mode == SL_MODE_DYNAMIC)
+   {
+      CreateLabel("LBL_SL_VAL", root_x + 185, row_c_y + 3, "%ATR/PIP:", CLR_TEXT_MED, 7, true);
+      CreateEdit("INP_SL_VAL", root_x + 235, row_c_y, 45, 20, FormatFloatClean(g_form_sl_val, 1), CLR_CANVAS_BG, CLR_GOLD_NEON);
+      CreateLabel("LBL_SL_HINT", root_x + 288, row_c_y + 3, "DYN: avg pips ATR%+RANGE(+TARGET jika diisi)", CLR_TEXT_MED, 7, false);
+      if(g_form_direction == TRADE_DIR_BOTH || g_form_direction == TRADE_DIR_DETECTED)
+      {
+         CreateEdit("INP_SL_TGT_B", root_x + 430, row_c_y, 70, 20, g_form_sl_target_buy, CLR_CANVAS_BG, CLR_TEXT_PURE);
+         CreateEdit("INP_SL_TGT_S", root_x + 505, row_c_y, 70, 20, g_form_sl_target_sell, CLR_CANVAS_BG, CLR_TEXT_PURE);
+      }
+      else if(g_form_direction == TRADE_DIR_BUY)
+         CreateEdit("INP_SL_TGT_B", root_x + 340, row_c_y, 80, 20, g_form_sl_target_buy, CLR_CANVAS_BG, CLR_TEXT_PURE);
+      else if(g_form_direction == TRADE_DIR_SELL)
+         CreateEdit("INP_SL_TGT_S", root_x + 340, row_c_y, 80, 20, g_form_sl_target_sell, CLR_CANVAS_BG, CLR_TEXT_PURE);
+   }
    
    // Row D: Take Profit Mode & Ratio / Target & Timeframe (y = upper_y + 76)
    int row_d_y = upper_y + 76;
@@ -5930,6 +5945,10 @@ void UpdatePreviewTerminalBox()
       prev_part_mode      = g_rules[idx].partial_mode;
       prev_part_val       = g_rules[idx].partial_value;
       prev_cont           = g_rules[idx].continuation_mode;
+      prev_cont_mode      = g_rules[idx].continuation_mode ? (g_rules[idx].continuation_no_be ? 2 : 1) : 0;
+      prev_trail_be       = g_rules[idx].enable_trail_be;
+      prev_trail_sltp     = g_rules[idx].enable_trail_sltp;
+      prev_reject_ks      = g_rules[idx].enable_standalone_reject_ks;
       prev_b_lock         = g_rules[idx].buy_loss_lock;
       prev_b_sl           = g_rules[idx].buy_last_loss_sl;
       prev_s_lock         = g_rules[idx].sell_loss_lock;
@@ -6006,6 +6025,11 @@ void UpdatePreviewTerminalBox()
       sl_desc = StringFormat("SL: [RANGE] %.1f Pips (Smart Pip Engine Universal)", pips);
       sl_clr  = CLR_GOLD_NEON;
    }
+   else if(prev_sl_mode == SL_MODE_DYNAMIC)
+   {
+      sl_clr = CLR_GOLD_NEON;
+      sl_desc = StringFormat("SL: [DYNAMIC] avg pips (ATR %%.0f + RANGE + optional TARGET)", prev_sl_val > 0 ? prev_sl_val : 50.0);
+   }
    else if(prev_sl_mode == SL_MODE_TARGET)
    {
       sl_clr = CLR_BULL_NEON;
@@ -6055,7 +6079,7 @@ void UpdatePreviewTerminalBox()
    string sg_str = (prev_sg_mode == START_GUARD_WIB)
                    ? StringFormat("WIB >= %02d:%02d:%02d", prev_sg_h, prev_sg_m, prev_sg_s)
                    : StringFormat("Timer %02d:%02d", prev_sg_m, prev_sg_s);
-   string cont_info = prev_cont ? "CONT: ON (Wajib All BE)" : "CONT: OFF (Post-Loss SL Lock)";
+   string cont_info = (prev_cont_mode == 2) ? "CONT: NoBE" : ((prev_cont_mode == 1) ? "CONT: ON (Wajib All BE)" : "CONT: OFF (Post-Loss SL Lock)");
    if(!prev_cont && (prev_b_lock || prev_s_lock))
    {
       cont_info = "LOCK:";
@@ -6092,6 +6116,8 @@ void UpdatePreviewTerminalBox()
    if(prev_trail)
    {
       string l7 = "[4] AUTO TRAIL ENGINE: AKTIF (ON)";
+      if(prev_trail_be || prev_trail_sltp || prev_reject_ks)
+         l7 = StringFormat("[4] TRAIL: BE %s | SLTP %s | REJ-KS %s", prev_trail_be ? "ON" : "OFF", prev_trail_sltp ? "ON" : "OFF", prev_reject_ks ? "ON" : "OFF");
       string l8 = "";
       if(prev_be_mode == TRAIL_BE_PROFIT)
          l8 = StringFormat("    • BE Trigger (Profit): Gain >= %.1fx TR -> Kunci BE", prev_be_profit_mult);
@@ -6196,6 +6222,8 @@ void UpdateDashboardUI()
          sl_part = StringFormat("%.0fp", g_rules[i].sl_value);
       else if(g_rules[i].sl_mode == SL_MODE_TARGET)
          sl_part = "TGT";
+      else if(g_rules[i].sl_mode == SL_MODE_DYNAMIC)
+         sl_part = "DYN";
       
       string tp_part = "2";
       if(g_rules[i].tp_mode == TP_MODE_TARGET)

@@ -1977,6 +1977,27 @@ def check_det_bound_token_never_leaks():
     print("test_det_bound_token: OK (arah/submit/load sanitize, preview ikut form)")
 
 
+
+def check_v16_wiring():
+    """v16: push toggles, trail split, CONT NoBE, SL DYN, audit hooks."""
+    src = open(SRC).read()
+    for tok in (
+        "FileWriteInteger(handle, 16)",
+        "void NotifyPushIf",
+        "BTN_TOGGLE_TRAIL_BE",
+        "BTN_TOGGLE_TRAIL_SLTP",
+        "BTN_TOGGLE_REJ_KS",
+        "CONT: NoBE",
+        "SL_MODE_DYNAMIC",
+        "InpPushNotifyOpen",
+        "BTN_PUSH_OPEN",
+        "continuation_no_be",
+        "ProcessStandaloneRejectKillSwitch",
+        "detected_trade_tp_target",
+    ):
+        assert tok in src, f"v16 missing: {tok}"
+    print("test_v16_wiring: OK (persist, push, trail BE/SLTP/REJ, CONT NoBE, SL DYN, Detected TP target)")
+
 def check_ui_layout_no_overlap():
     """Dashboard form layout: no control may collide with the tab strip, another
     control, or leave the deck card, across every reachable tab/mode state."""
@@ -2031,9 +2052,10 @@ if __name__ == "__main__":
         check_bound_repeat_signal()
         check_signal_mode_grid()
         check_det_bound_token_never_leaks()
+        check_v16_wiring()
         check_ui_layout_no_overlap()
         check_detected_mode_manual_pending()
-        print("\nAll 28 MultiRuleAutoTrader and TradeManager unit tests PASSED successfully!")
+        print("\nAll 29 MultiRuleAutoTrader and TradeManager unit tests PASSED successfully!")
     except Exception as exc:  # noqa: BLE001 - a test, any failure is a failure
         print("test_autotrader: FAILED -> %s" % exc)
         sys.exit(1)

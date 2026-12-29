@@ -212,3 +212,7 @@ Menggantikan ATR lambat dengan rasio volatilitas *Relative Volatility* ($\text{R
 
 ## Preview Visual Dashboard
 Buka file `MultiRuleAutoTrader_preview.html` di browser Anda untuk melihat simulasi visual cyberpunk neon hitam pekat dengan form berukuran longgar (540px), pemilih sinyal dinamis, dan pemantauan trailing EWMA TR.
+
+
+## v16 (2025-12)
+- State v16, push toggles, TRAIL BE/SLTP/REJ, CONT NoBE, SL DYN, Detected TP Target.
