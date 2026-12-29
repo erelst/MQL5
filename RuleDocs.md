@@ -17,6 +17,19 @@ Jawaban di chat: **langsung ke inti**, paragraf singkat mengalir, tanpa daftar p
 
 ## Khusus percakapan (chat)
 
+### Pertanyaan vs pernyataan / perintah
+
+Di dalam diri sendiri, bedakan **pertanyaan** (alur kode hari ini) dari **pernyataan/perintah** (aksi atau akibat perubahan). Di chat, **ikut bentuk pesan user**: jangan memaksa dua blok judul terpisah kalau user merangkai banyak topik dalam satu alur.
+
+| Jenis isi | Cara jawab |
+|--------|------------|
+| **Pertanyaan** | Pahami kode, jelaskan alur sesuai arah pertanyaan. Tanpa poin-poin sebagai jawaban utama. |
+| **Pernyataan atau perintah** | Jelaskan apa yang akan dilakukan atau apa yang belum ada, plus sebab-akibatnya. Tanpa poin-poin sebagai jawaban utama. |
+
+**Ikatan antar-topik:** jika user dalam satu pesan menggabungkan tanya + perintah (satu alur cerita), jawabanmu juga **mengalir dan tersambung**: tiap topik boleh paragraf sendiri, tapi kalimat berikutnya merujuk topik sebelumnya (misalnya penjelasan partial mengarah ke rencana BE pasca-partial). **Terpisah tapi tetap terhubung** — bukan daftar jawaban yang tidak saling melihat.
+
+Jika user sengaja memecah banyak bullet atau nomor, jawab dengan urutan yang sama, tetap paragraf mengalir per butir (bukan sub-bullet).
+
 | Situasi | Cara jawab |
 |--------|------------|
 | User minta konfirmasi (*“Begitu kan?” / “Benar?”*) | **Ya/tidak** di kalimat pertama, lalu 1–2 kalimat penjelas jika perlu. |
@@ -78,6 +91,12 @@ Gunakan definisi ini di chat dan manual MultiRule. **Rujukan resmi:** [`ThrustGr
 | **Counter** | Siklus/thesis **baru** berlawanan dengan alasan kuat (dorongan REVERSING, dll.), **bukan** karena basket baru saja merah. |
 | **Cut basket** | Tutup **kolektif** semua layer satu siklus GRID tanpa menunggu SL per tiket. |
 
+### Contoh I — tanya dan perintah dalam satu alur user
+
+User dalam satu pesan: *“Partial saya ON tapi tidak jalan, cek bugnya; kalau sudah partial tanpa TP harus BE otomatis.”*
+
+Jawaban chat (satu alur, dua paragraf terhubung): paragraf pertama jelaskan **kenapa** partial bisa diam di kode sekarang (gate Money 2×, risiko snapshot, tracking); paragraf kedua lanjut **apa yang diubah** untuk BE setelah partial tanpa TP dan dampaknya ke trail — bukan blok “Pertanyaan” lalu “Perintah” yang terputus.
+
 ### Contoh G — konfirmasi hedge
 
 User: *“hedge on itu buka posisi berbeda bersamaan?”*
@@ -119,7 +138,7 @@ Di chat, commit hash boleh disebut singkat setelah implement; jangan jadikan com
 
 **Di chat dengan user:**
 
-> Ikuti **RuleDocs.md**: jawaban paragraf singkat, satu inti; konfirmasi user diikuti struktur kalimat mereka; hindari penjelasan berlapis kecuali diminta. `(no edit)` = tidak sentuh kode.
+> Ikuti **RuleDocs.md**: bedakan tanya vs perintah secara internal; jawaban mengikuti alur user, terpisah per topik tapi saling terhubung; hindari bullet sebagai jawaban utama. `(no edit)` = tidak sentuh kode.
 
 **Saat update docs:**
 
