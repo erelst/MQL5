@@ -2002,6 +2002,12 @@ def check_v16_wiring():
         "detected_trade_tp_target",
     ):
         assert tok in src, f"v16 missing: {tok}"
+    assert "void FormSyncContFromMode()" in src
+    assert "void ApplyNonDetectedFormDefaults()" in src
+    assert "void FormCycleContMode()" in src
+    assert "prev_form_dir == TRADE_DIR_DETECTED" in src
+    assert "continuation_no_be    = (g_form_cont_mode == 2 && g_form_direction == TRADE_DIR_DETECTED)" in src
+    assert "sig_bound_repeat = InpDefaultSigBoundRepeat" in src
     print("test_v16_wiring: OK (persist, push, trail BE/SLTP/REJ, CONT NoBE, SL DYN, Detected TP target)")
 
 def check_ui_layout_no_overlap():

@@ -671,8 +671,15 @@ void MigRulesV16TrailCont()
          g_rules[i].enable_trail_sltp = g_rules[i].enable_trail;
       }
       RuleSyncLegacyTrailFlag(g_rules[i]);
-      if((IsDetectedChildRule(i) || IsDetectedParentRule(i)) && g_rules[i].continuation_mode)
+      if(IsDetectedParentRule(i) && g_rules[i].continuation_mode)
          g_rules[i].continuation_no_be = true;
+      if(!IsDetectedParentRule(i) && !IsDetectedChildRule(i))
+      {
+         if(!g_rules[i].continuation_mode)
+            g_rules[i].continuation_no_be = false;
+         else if(g_rules[i].continuation_no_be)
+            g_rules[i].continuation_no_be = false;
+      }
       if(IsDetectedParentRule(i) && !g_rules[i].enable_trail)
       {
          g_rules[i].enable_trail_be = false;
@@ -2802,6 +2809,48 @@ void ApplyDetectedParentFormDefaults()
    g_form_sg_hour      = 0;
    g_form_sg_min       = 0;
    g_form_sg_sec       = 0;
+}
+
+void FormSyncContFromMode()
+{
+   g_form_continuation = (g_form_cont_mode > 0);
+}
+
+bool FormDirectionIsDetectedParent()
+{
+   return (g_form_direction == TRADE_DIR_DETECTED);
+}
+
+void FormClampContModeForDirection()
+{
+   if(!FormDirectionIsDetectedParent() && g_form_cont_mode >= 2)
+      g_form_cont_mode = (g_form_cont_mode > 0 || g_form_continuation) ? 1 : 0;
+   FormSyncContFromMode();
+}
+
+void ApplyNonDetectedFormDefaults()
+{
+   g_form_cont_mode = InpContinuationMode ? 1 : 0;
+   FormSyncContFromMode();
+   g_form_max_orders   = InpMaxOrders;
+   g_form_multi_tp     = InpMultiTP;
+   g_form_rr           = InpRiskRewardRatio;
+   g_form_sig_eng      = InpDefaultSigEng;
+   g_form_sig_hmr      = InpDefaultSigHmrSS;
+   g_form_sig_stoch    = InpDefaultSigStochHA;
+   g_form_sig_bound    = InpDefaultSigBoundRepeat;
+}
+
+void FormCycleContMode()
+{
+   if(FormDirectionIsDetectedParent())
+   {
+      g_form_cont_mode++;
+      if(g_form_cont_mode > 2) g_form_cont_mode = 0;
+   }
+   else
+      g_form_cont_mode = (g_form_cont_mode > 0) ? 0 : 1;
+   FormSyncContFromMode();
 }
 
 bool DetectedParentSymbolMatch(const int parent, const string sym)
@@ -5375,8 +5424,8 @@ void CreateDashboardUI()
       CreateEdit("INP_MULTI_TP", root_x + 405, row_ae_y, 30, 20, IntegerToString(g_form_multi_tp), CLR_CANVAS_BG, CLR_GOLD_NEON);
    }
    string cont_str_a2 = (g_form_cont_mode==2)?"CONT: NoBE":((g_form_cont_mode==1)?"CONT: ON":"CONT: OFF");
-   color  cont_bg_a2  = g_form_continuation ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG;
-   color  cont_clr_a2 = g_form_continuation ? CLR_GOLD_NEON : CLR_TEXT_MED;
+   color  cont_bg_a2  = (g_form_cont_mode > 0) ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG;
+   color  cont_clr_a2 = (g_form_cont_mode == 2) ? CLR_CYAN_NEON : ((g_form_cont_mode > 0) ? CLR_GOLD_NEON : CLR_TEXT_MED);
    CreateButton("BTN_TOGGLE_CONT", root_x + 442, row_ae_y, 82, 20, cont_str_a2, cont_bg_a2, cont_clr_a2, cont_clr_a2);
    }
 
@@ -6846,11 +6895,11 @@ void LoadStateFromFile()
                   g_rules[i].br_buy_kali = FileReadDouble(handle);
                   g_rules[i].br_sell_kali = FileReadDouble(handle);
                }
-               else
-               {
-                  g_rules[i].sig_bound_repeat = false;
+              else
+              {
+                  g_rules[i].sig_bound_repeat = InpDefaultSigBoundRepeat;
                   BoundRepeatResetCounters(g_rules[i]);
-               }
+              }
                if(state_ver >= 15 && !FileIsEnding(handle))
                {
                   g_rules[i].grid_max_layers = FileReadInteger(handle);
@@ -7151,8 +7200,11 @@ void LoadStateFromFile()
                            {
                               g_form_trail_be_on = (FileReadInteger(handle) == 1);
                               g_form_trail_sltp_on = (FileReadInteger(handle) == 1);
-                              g_form_standalone_reject_ks = (FileReadInteger(handle) == 1);
-                              g_form_cont_mode = FileReadInteger(handle);
+                             g_form_standalone_reject_ks = (FileReadInteger(handle) == 1);
+                             g_form_cont_mode = FileReadInteger(handle);
+                              if(g_form_cont_mode < 0 || g_form_cont_mode > 2) g_form_cont_mode = 0;
+                              FormSyncContFromMode();
+                              FormClampContModeForDirection();
                               g_push_notify_open = (FileReadInteger(handle) == 1);
                               g_push_notify_sl = (FileReadInteger(handle) == 1);
                               g_push_notify_tp = (FileReadInteger(handle) == 1);
@@ -7519,10 +7571,11 @@ void OnChartEvent(const int id,
       }
       else if(sparam == g_prefix + "BTN_DIR_BOTH" || sparam == g_prefix + "BTN_DIR_BUY" || sparam == g_prefix + "BTN_DIR_SELL" || sparam == g_prefix + "BTN_DIR_DETECTED")
       {
-         CaptureFormInputs();
-         if(g_editing_rule_idx < 0) g_selected_rule_idx = -1;
-         
-         if(sparam == g_prefix + "BTN_DIR_BOTH") g_form_direction = TRADE_DIR_BOTH;
+        CaptureFormInputs();
+        if(g_editing_rule_idx < 0) g_selected_rule_idx = -1;
+        
+         ENUM_TRADE_DIR prev_form_dir = g_form_direction;
+        if(sparam == g_prefix + "BTN_DIR_BOTH") g_form_direction = TRADE_DIR_BOTH;
          else if(sparam == g_prefix + "BTN_DIR_BUY") g_form_direction = TRADE_DIR_BUY;
          else if(sparam == g_prefix + "BTN_DIR_SELL") g_form_direction = TRADE_DIR_SELL;
         else if(sparam == g_prefix + "BTN_DIR_DETECTED")
@@ -7532,8 +7585,12 @@ void OnChartEvent(const int id,
            if(g_form_det_pend < DET_PEND_BOTH || g_form_det_pend > DET_PEND_STOP) g_form_det_pend = DET_PEND_BOTH;
            ApplyDetectedParentFormDefaults();
         }
-        if(g_form_direction != TRADE_DIR_DETECTED)
-         {
+       if(g_form_direction != TRADE_DIR_DETECTED)
+        {
+            if(prev_form_dir == TRADE_DIR_DETECTED)
+               ApplyNonDetectedFormDefaults();
+            else
+               FormClampContModeForDirection();
             string su = g_form_sym;
             StringTrimLeft(su);
             StringTrimRight(su);
@@ -7654,7 +7711,7 @@ void OnChartEvent(const int id,
       {
          CaptureFormInputs();
          if(g_editing_rule_idx < 0) g_selected_rule_idx = -1;
-         g_form_cont_mode++; if(g_form_cont_mode>2) g_form_cont_mode=0; g_form_continuation=(g_form_cont_mode>0);
+         FormCycleContMode();
          CreateDashboardUI();
          return;
       }
@@ -7799,7 +7856,8 @@ void OnChartEvent(const int id,
          g_form_max_orders = InpMaxOrders;
          g_form_entry_mult = InpEntryMultiplier;
          g_form_multi_tp  = InpMultiTP;
-         g_form_continuation= InpContinuationMode;
+         g_form_cont_mode = InpContinuationMode ? 1 : 0;
+         FormSyncContFromMode();
          g_form_delay_pct  = InpDelayTFPct;
          g_form_delay_close= InpDelayIsTfClose;
          g_form_sg_mode    = InpStartGuardMode;
@@ -8164,9 +8222,9 @@ void OnChartEvent(const int id,
          g_rules[target_idx].grid_block_layer_score = g_form_grid_block_rev;
          g_rules[target_idx].grid_allow_counter     = g_form_grid_counter;
          if(!keep_runtime_state) BoundRepeatResetCounters(g_rules[target_idx]);
-         g_rules[target_idx].continuation_mode   = g_form_continuation;
-         g_rules[target_idx].continuation_no_be    = (g_form_cont_mode == 2);
-         g_rules[target_idx].enable_standalone_reject_ks = g_form_standalone_reject_ks;
+        g_rules[target_idx].continuation_mode   = g_form_continuation;
+         g_rules[target_idx].continuation_no_be    = (g_form_cont_mode == 2 && g_form_direction == TRADE_DIR_DETECTED);
+        g_rules[target_idx].enable_standalone_reject_ks = g_form_standalone_reject_ks;
          RuleSyncLegacyTrailFlag(g_rules[target_idx]);
          g_rules[target_idx].start_guard_mode    = g_form_sg_mode;
          g_rules[target_idx].start_guard_hour    = sg_h_val;
@@ -8259,8 +8317,15 @@ void OnChartEvent(const int id,
             g_form_lot_val      = g_rules[i].lot_value;
             g_form_trail_be_on = g_rules[i].enable_trail_be;
             g_form_trail_sltp_on = g_rules[i].enable_trail_sltp;
-            g_form_standalone_reject_ks = g_rules[i].enable_standalone_reject_ks;
-            g_form_cont_mode = g_rules[i].continuation_no_be ? 2 : (g_rules[i].continuation_mode ? 1 : 0);
+           g_form_standalone_reject_ks = g_rules[i].enable_standalone_reject_ks;
+            if(g_rules[i].continuation_mode && g_rules[i].continuation_no_be
+               && (g_rules[i].detected_mode || g_rules[i].direction == TRADE_DIR_DETECTED))
+               g_form_cont_mode = 2;
+            else if(g_rules[i].continuation_mode)
+               g_form_cont_mode = 1;
+            else
+               g_form_cont_mode = 0;
+            FormSyncContFromMode();
             g_form_trail_on     = g_rules[i].enable_trail;
             FormSyncLegacyTrailOn();
             g_form_trail_dist   = g_rules[i].trail_max_dist;
@@ -8297,8 +8362,7 @@ void OnChartEvent(const int id,
             g_form_grid_emerg_sl     = g_rules[i].grid_emergency_sl_money;
             g_form_grid_cut_rev      = g_rules[i].grid_cut_reversal_score;
             g_form_grid_block_rev    = g_rules[i].grid_block_layer_score;
-            g_form_grid_counter      = g_rules[i].grid_allow_counter;
-            g_form_continuation = g_rules[i].continuation_mode;
+           g_form_grid_counter      = g_rules[i].grid_allow_counter;
             g_form_max_orders   = g_rules[i].max_orders;
             g_form_bmax         = g_rules[i].bull_price_filter;
             g_form_smin         = g_rules[i].bear_price_filter;
@@ -8313,8 +8377,10 @@ void OnChartEvent(const int id,
             {
                g_form_direction = TRADE_DIR_DETECTED;
                g_form_sym = g_rules[i].symbol;
-               g_form_det_pend = (int)DetectedPendFilterFromToken(g_rules[i].bull_price_filter);
-            }
+              g_form_det_pend = (int)DetectedPendFilterFromToken(g_rules[i].bull_price_filter);
+           }
+            else
+               FormClampContModeForDirection();
             CreateDashboardUI();
             return;
         }
