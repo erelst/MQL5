@@ -5225,7 +5225,7 @@ void ComputeFormDeckLayout(const int upper_y, int &deck_h, int &row_i_y, int &ta
       }
       else
       {
-         row_i_y = upper_y + 136;
+         row_i_y = upper_y + 196;
          deck_h  = (row_i_y - upper_y) + 32;
       }
    }
@@ -5261,34 +5261,44 @@ void CreateDashboardUI()
    CreateRect("WIN_BG", root_x, root_y, win_w, win_h, CLR_PANEL_BG, CLR_BORDER_HARD);
    CreateRect("WIN_TOP", root_x, root_y, win_w, 36, CLR_CARD_BG, CLR_BORDER_HARD);
    CreateLabel("WIN_TITLE", root_x + 14, root_y + 9, "MULTIRULE AUTO TRADER", CLR_TEXT_PURE, 10, true);
-   CreateLabel("WIN_TAG", root_x + 220, root_y + 10, "[MULTI-RULE REALTIME TICK ENGINE - REVERSAL]", CLR_CYAN_NEON, 8, true);
+   CreateLabel("WIN_TAG", root_x + 200, root_y + 10, "[REVERSAL MULTI-RULE]", CLR_CYAN_NEON, 8, true);
    
    string status_txt = g_master_power_enabled ? "ALL ACTIVE" : "ALL PAUSED";
    color status_bg  = g_master_power_enabled ? CLR_POWER_ON_BG : CLR_POWER_OFF_BG;
    color status_clr = g_master_power_enabled ? CLR_BULL_NEON : CLR_BEAR_NEON;
-   // Push toggles di header (gaya ExpV2), bukan di kartu form
-   CreateLabel("LBL_NOTIF_TOP", root_x + 400, root_y + 11, "PUSH:", CLR_TEXT_MED, 8, true);
-   CreateButton("BTN_PUSH_OPEN", root_x + 440, root_y + 8, 72, 20,
-                g_push_notify_open ? "[x] OPEN" : "[ ] OPEN",
-                g_push_notify_open ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG,
-                g_push_notify_open ? CLR_CYAN_NEON : CLR_TEXT_MED,
-                g_push_notify_open ? CLR_CYAN_NEON : CLR_BORDER_HARD);
-   CreateButton("BTN_PUSH_SL", root_x + 516, root_y + 8, 52, 20,
-                g_push_notify_sl ? "[x] SL" : "[ ] SL",
-                g_push_notify_sl ? CLR_POWER_OFF_BG : CLR_PANEL_BG,
-                g_push_notify_sl ? CLR_BEAR_NEON : CLR_TEXT_MED,
-                g_push_notify_sl ? CLR_BEAR_NEON : CLR_BORDER_HARD);
-   CreateButton("BTN_PUSH_TP", root_x + 572, root_y + 8, 52, 20,
-                g_push_notify_tp ? "[x] TP" : "[ ] TP",
-                g_push_notify_tp ? CLR_POWER_ON_BG : CLR_PANEL_BG,
-                g_push_notify_tp ? CLR_BULL_NEON : CLR_TEXT_MED,
-                g_push_notify_tp ? CLR_BULL_NEON : CLR_BORDER_HARD);
-   CreateButton("BTN_PUSH_PART", root_x + 628, root_y + 8, 88, 20,
+   const int master_w = 100;
+   const int master_x = root_x + win_w - master_w - 15;
+   const int master_y = root_y + 6;
+   // Push cluster di kanan header, persis di kiri ALL ACTIVE (gaya ExpV2)
+   int nx = master_x - 10;
+   const int w_part = 88, w_tp = 52, w_sl = 52, w_open = 72;
+   nx -= w_part;
+   CreateButton("BTN_PUSH_PART", nx, root_y + 8, w_part, 20,
                 g_push_notify_partial ? "[x] PARTIAL" : "[ ] PARTIAL",
                 g_push_notify_partial ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG,
                 g_push_notify_partial ? CLR_CYAN_NEON : CLR_TEXT_MED,
                 g_push_notify_partial ? CLR_CYAN_NEON : CLR_BORDER_HARD);
-   CreateButton("BTN_TOGGLE_MASTER", root_x + win_w - 115, root_y + 6, 100, 24, status_txt, status_bg, status_clr, status_clr);
+   nx -= 4 + w_tp;
+   CreateButton("BTN_PUSH_TP", nx, root_y + 8, w_tp, 20,
+                g_push_notify_tp ? "[x] TP" : "[ ] TP",
+                g_push_notify_tp ? CLR_POWER_ON_BG : CLR_PANEL_BG,
+                g_push_notify_tp ? CLR_BULL_NEON : CLR_TEXT_MED,
+                g_push_notify_tp ? CLR_BULL_NEON : CLR_BORDER_HARD);
+   nx -= 4 + w_sl;
+   CreateButton("BTN_PUSH_SL", nx, root_y + 8, w_sl, 20,
+                g_push_notify_sl ? "[x] SL" : "[ ] SL",
+                g_push_notify_sl ? CLR_POWER_OFF_BG : CLR_PANEL_BG,
+                g_push_notify_sl ? CLR_BEAR_NEON : CLR_TEXT_MED,
+                g_push_notify_sl ? CLR_BEAR_NEON : CLR_BORDER_HARD);
+   nx -= 4 + w_open;
+   CreateButton("BTN_PUSH_OPEN", nx, root_y + 8, w_open, 20,
+                g_push_notify_open ? "[x] OPEN" : "[ ] OPEN",
+                g_push_notify_open ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG,
+                g_push_notify_open ? CLR_CYAN_NEON : CLR_TEXT_MED,
+                g_push_notify_open ? CLR_CYAN_NEON : CLR_BORDER_HARD);
+   nx -= 36;
+   CreateLabel("LBL_NOTIF_TOP", nx, root_y + 11, "PUSH:", CLR_TEXT_MED, 8, true);
+   CreateButton("BTN_TOGGLE_MASTER", master_x, master_y, master_w, 24, status_txt, status_bg, status_clr, status_clr);
    int form_w  = 540; // Perlebar form kiri agar teks tidak terpotong dan tidak tumpang tindih
    int prev_w  = win_w - form_w - 36;
    int prev_x  = root_x + form_w + 22;
@@ -5699,25 +5709,49 @@ void CreateDashboardUI()
    CreateButton("BTN_TOGGLE_TRAIL_SLTP", root_x + 147, row_f_y, 58, 20, sltp_str, CLR_CANVAS_BG, g_form_trail_sltp_on ? CLR_GOLD_NEON : CLR_TEXT_MED, CLR_BORDER_HARD);
    string rks = g_form_standalone_reject_ks ? "REJ:ON" : "REJ:OFF";
    CreateButton("BTN_TOGGLE_REJ_KS", root_x + 210, row_f_y, 52, 20, rks, CLR_CANVAS_BG, g_form_standalone_reject_ks ? CLR_BEAR_NEON : CLR_TEXT_MED, CLR_BORDER_HARD);
-   
+
+   int row_f2_y = upper_y + 132;
    string be_mode_btn = (g_form_be_mode == TRAIL_BE_PROFIT) ? "BE: PROF" : "BE: PROX";
    color  be_mode_clr = (g_form_be_mode == TRAIL_BE_PROFIT) ? CLR_GOLD_NEON : CLR_CYAN_NEON;
-   CreateButton("BTN_TOGGLE_BE_MODE", root_x + 268, row_f_y, 62, 20, be_mode_btn, CLR_CANVAS_BG, be_mode_clr, CLR_BORDER_HARD);
-   
+   CreateButton("BTN_TOGGLE_BE_MODE", root_x + 22, row_f2_y, 62, 20, be_mode_btn, CLR_CANVAS_BG, be_mode_clr, CLR_BORDER_HARD);
    string be_lbl_str = (g_form_be_mode == TRAIL_BE_PROFIT) ? "xTR:" : "BE%:";
    string be_val_str = (g_form_be_mode == TRAIL_BE_PROFIT) ? DoubleToString(g_form_be_profit_mult, 1) : IntegerToString((int)MathRound(g_form_be_dist_pct));
-   CreateLabel("LBL_BE_DIST", root_x + 206, row_f_y + 3, be_lbl_str, CLR_TEXT_MED, 7, true);
-   CreateEdit("INP_TRAIL_BE_DIST", root_x + 232, row_f_y, 34, 20, be_val_str, CLR_CANVAS_BG, be_mode_clr);
-   
-   CreateLabel("LBL_EXT_DIST", root_x + 270, row_f_y + 3, "EXT%:", CLR_TEXT_MED, 7, true);
-   CreateEdit("INP_TRAIL_EXT_DIST", root_x + 302, row_f_y, 30, 20, IntegerToString((int)MathRound(g_form_ext_dist_pct)), CLR_CANVAS_BG, CLR_GOLD_NEON);
-   
-   CreateLabel("LBL_TRAIL_DIST", root_x + 338, row_f_y + 3, "MAX TR:", CLR_TEXT_MED, 7, true);
-   CreateEdit("INP_TRAIL_DIST", root_x + 385, row_f_y, 35, 20, DoubleToString(g_form_trail_dist, 1), CLR_CANVAS_BG, CLR_GOLD_NEON);
-   
-   CreateLabel("LBL_ATR_MULT_LBL", root_x + 425, row_f_y + 3, "RELVOL:", CLR_TEXT_MED, 7, true);
-   CreateEdit("INP_ATR_MULT", root_x + 472, row_f_y, 45, 20, FormatFloatClean(g_form_atr_mult, 2), CLR_CANVAS_BG, CLR_CYAN_NEON);
-   
+   CreateLabel("LBL_BE_DIST", root_x + 90, row_f2_y + 3, be_lbl_str, CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_TRAIL_BE_DIST", root_x + 118, row_f2_y, 34, 20, be_val_str, CLR_CANVAS_BG, be_mode_clr);
+   CreateLabel("LBL_EXT_DIST", root_x + 158, row_f2_y + 3, "EXT%:", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_TRAIL_EXT_DIST", root_x + 190, row_f2_y, 30, 20, IntegerToString((int)MathRound(g_form_ext_dist_pct)), CLR_CANVAS_BG, CLR_GOLD_NEON);
+   CreateLabel("LBL_TRAIL_DIST", root_x + 226, row_f2_y + 3, "MAX TR:", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_TRAIL_DIST", root_x + 268, row_f2_y, 35, 20, DoubleToString(g_form_trail_dist, 1), CLR_CANVAS_BG, CLR_GOLD_NEON);
+   CreateLabel("LBL_ATR_MULT_LBL", root_x + 318, row_f2_y + 3, "RELVOL:", CLR_TEXT_MED, 7, true);
+   CreateEdit("INP_ATR_MULT", root_x + 365, row_f2_y, 42, 20, FormatFloatClean(g_form_atr_mult, 2), CLR_CANVAS_BG, CLR_CYAN_NEON);
+   // Partial (EXIT tab, reversal)
+   int row_part_y = upper_y + 160;
+   {
+   string cur_code_p2 = AccountInfoString(ACCOUNT_CURRENCY);
+   if(cur_code_p2 == "") cur_code_p2 = "USD";
+   CreateLabel("LBL_PARTIAL", root_x + 22, row_part_y + 3, "PARTIAL:", CLR_TEXT_PURE, 8, true);
+   string part_on_lbl = g_form_partial_on ? "ON" : "OFF";
+   color  part_on_clr = g_form_partial_on ? CLR_BULL_NEON : CLR_TEXT_MED;
+   CreateButton("BTN_TOGGLE_PARTIAL", root_x + 85, row_part_y, 38, 20, part_on_lbl, CLR_CANVAS_BG, part_on_clr, CLR_BORDER_HARD);
+   string part_mode_lbl = cur_code_p2;
+   color  part_mode_clr = CLR_BULL_NEON;
+   string part_hint     = "Trigger >= 2x target (Multi-TP proporsional)";
+   if(g_form_partial_mode == PARTIAL_REWARD_PCT)
+   {
+      part_mode_lbl = "%REWARD";
+      part_mode_clr = CLR_GOLD_NEON;
+      part_hint     = "% volume lot (Trigger >= 1R)";
+   }
+   else if(g_form_partial_mode == PARTIAL_FIXED_LOT)
+   {
+      part_mode_lbl = "FIXED LOT";
+      part_mode_clr = CLR_CYAN_NEON;
+      part_hint     = "Fixed lot (Trigger >= 1R)";
+   }
+   CreateButton("BTN_TOGGLE_PARTIAL_MODE", root_x + 128, row_part_y, 82, 20, part_mode_lbl, CLR_CANVAS_BG, part_mode_clr, CLR_BORDER_HARD);
+   CreateEdit("INP_PARTIAL_VAL", root_x + 216, row_part_y, 54, 20, FormatFloatClean(g_form_partial_val, 2), CLR_CANVAS_BG, CLR_TEXT_PURE);
+   CreateLabel("LBL_PARTIAL_HINT", root_x + 278, row_part_y + 3, part_hint, CLR_TEXT_MED, 7, false);
+   }
    }
    // Row G: % TF Progress Delay vs TF Close (y = upper_y + 76)
    if(g_form_tab == 0)
@@ -5761,37 +5795,6 @@ void CreateDashboardUI()
       CreateLabel("LBL_SG_COL2", root_x + 293, row_g2_y + 2, ":", CLR_TEXT_PURE, 9, true);
       CreateEdit("INP_SG_SEC", root_x + 300, row_g2_y, 32, 20, StringFormat("%02d", g_form_sg_sec), CLR_CANVAS_BG, CLR_GOLD_NEON);
       CreateLabel("LBL_SG_HINT", root_x + 340, row_g2_y + 3, "Boleh entri setelah jam WIB", CLR_TEXT_MED, 7, false);
-   }
-   
-   // Row G3: Partial (reversal only; hidden in GRID mode) (y = upper_y + 132)
-   int row_g3_y = upper_y + 160;
-   if(!form_grid_sig)
-   {
-   string cur_code = AccountInfoString(ACCOUNT_CURRENCY);
-   if(cur_code == "") cur_code = "USD";
-   CreateLabel("LBL_PARTIAL", root_x + 22, row_g3_y + 3, "PARTIAL:", CLR_TEXT_PURE, 8, true);
-   string part_on_lbl = g_form_partial_on ? "ON" : "OFF";
-   color  part_on_clr = g_form_partial_on ? CLR_BULL_NEON : CLR_TEXT_MED;
-   CreateButton("BTN_TOGGLE_PARTIAL", root_x + 85, row_g3_y, 38, 20, part_on_lbl, CLR_CANVAS_BG, part_on_clr, CLR_BORDER_HARD);
-   
-   string part_mode_lbl = cur_code;
-   color  part_mode_clr = CLR_BULL_NEON;
-   string part_hint     = "Trigger >= 2x target (Multi-TP proporsional)";
-   if(g_form_partial_mode == PARTIAL_REWARD_PCT)
-   {
-      part_mode_lbl = "%REWARD";
-      part_mode_clr = CLR_GOLD_NEON;
-      part_hint     = "% volume lot (Trigger >= 1R)";
-   }
-   else if(g_form_partial_mode == PARTIAL_FIXED_LOT)
-   {
-      part_mode_lbl = "FIXED LOT";
-      part_mode_clr = CLR_CYAN_NEON;
-      part_hint     = "Fixed lot (Trigger >= 1R)";
-   }
-   CreateButton("BTN_TOGGLE_PARTIAL_MODE", root_x + 128, row_g3_y, 82, 20, part_mode_lbl, CLR_CANVAS_BG, part_mode_clr, CLR_BORDER_HARD);
-   CreateEdit("INP_PARTIAL_VAL", root_x + 216, row_g3_y, 54, 20, FormatFloatClean(g_form_partial_val, 2), CLR_CANVAS_BG, CLR_TEXT_PURE);
-   CreateLabel("LBL_PARTIAL_HINT", root_x + 278, row_g3_y + 3, part_hint, CLR_TEXT_MED, 7, false);
    }
    
    // Row H: Price Bounds with Grace Period Note (y = upper_y + 160; note di +184)
@@ -5899,7 +5902,14 @@ void UpdatePreviewTerminalBox()
    int form_w  = 540;
    int prev_w  = win_w - form_w - 36;
    int prev_x  = root_x + form_w + 22;
+   int form_deck_h_prv = 232;
+   int row_i_prv = 0, table_prv = 0, win_prv = 0;
+   ComputeFormDeckLayout(upper_y, form_deck_h_prv, row_i_prv, table_prv, win_prv);
+   const bool prv_compact = (form_deck_h_prv < 200);
    int line_y  = upper_y + 32;
+   int dy      = prv_compact ? 10 : 14;
+   int dy7     = prv_compact ? 9 : 14;
+   int max_off = form_deck_h_prv - 38;
    
    ObjectsDeleteAll(0, g_prefix + "SIM_L");
    
@@ -6141,15 +6151,27 @@ void UpdatePreviewTerminalBox()
    
    // Jarak baris dipadatkan agar seluruh preview muat di kartu 232px
    // (sebelumnya baris terakhir jatuh di upper_y+262, keluar kartu).
-   CreateLabel("SIM_L1", prev_x + 10, line_y,       l1, CLR_TEXT_PURE, 8, true);
-   CreateLabel("SIM_L2", prev_x + 10, line_y + 14,  l2, CLR_GOLD_NEON, 8, true);
-   CreateLabel("SIM_L3", prev_x + 10, line_y + 30,  l3, CLR_CYAN_NEON, 8, true);
-   CreateLabel("SIM_L4", prev_x + 10, line_y + 44,  l4, sl_clr, 8, true);
-   CreateLabel("SIM_L5", prev_x + 10, line_y + 58,  l5, tp_clr, 8, true);
-   CreateLabel("SIM_L6", prev_x + 10, line_y + 73,  l6, CLR_CYAN_NEON, 8, true);
-   CreateLabel("SIM_L6B",prev_x + 10, line_y + 87,  l6b, CLR_GOLD_NEON, 7, true);
-   CreateLabel("SIM_L6C",prev_x + 10, line_y + 101, l6c, prev_part_on ? CLR_BULL_NEON : CLR_TEXT_MED, 7, true);
-   CreateLabel("SIM_LSEP", prev_x + 10, line_y + 114, l_sep, CLR_BORDER_HARD, 7, false);
+   int y1 = line_y;
+   int y2 = y1 + dy + (prv_compact ? 0 : 0);
+   CreateLabel("SIM_L1", prev_x + 10, y1, l1, CLR_TEXT_PURE, 8, true);
+   y2 = y1 + dy;
+   CreateLabel("SIM_L2", prev_x + 10, y2, l2, CLR_GOLD_NEON, 8, true);
+   y2 += dy;
+   CreateLabel("SIM_L3", prev_x + 10, y2, l3, CLR_CYAN_NEON, 8, true);
+   y2 += dy;
+   CreateLabel("SIM_L4", prev_x + 10, y2, l4, sl_clr, 8, true);
+   y2 += dy;
+   CreateLabel("SIM_L5", prev_x + 10, y2, l5, tp_clr, 8, true);
+   y2 += dy;
+   CreateLabel("SIM_L6", prev_x + 10, y2, l6, CLR_CYAN_NEON, 8, true);
+   y2 += dy7;
+   CreateLabel("SIM_L6B", prev_x + 10, y2, l6b, CLR_GOLD_NEON, 7, true);
+   y2 += dy7;
+   CreateLabel("SIM_L6C", prev_x + 10, y2, l6c, prev_part_on ? CLR_BULL_NEON : CLR_TEXT_MED, 7, true);
+   y2 += dy7;
+   if(y2 <= line_y + max_off)
+      CreateLabel("SIM_LSEP", prev_x + 10, y2, l_sep, CLR_BORDER_HARD, 7, false);
+   y2 += (prv_compact ? 6 : 10);
    
    if(prev_trail || prev_trail_be || prev_trail_sltp || prev_reject_ks)
    {
@@ -6164,17 +6186,30 @@ void UpdatePreviewTerminalBox()
       string l10= StringFormat("    • Max Dist  : <= %.1f TR | SL Lock: Prev TP (Cycle 2+)", prev_dist);
       string l11= "*Multi TP: Tiap tier dilindungi & ditrail independen";
       
-      CreateLabel("SIM_L7",  prev_x + 10, line_y + 125, l7,  CLR_GOLD_NEON, 8, true);
-      CreateLabel("SIM_L8",  prev_x + 10, line_y + 140, l8,  CLR_CYAN_NEON, 8, true);
-      CreateLabel("SIM_L9",  prev_x + 10, line_y + 155, l9,  CLR_BULL_NEON, 8, true);
-      CreateLabel("SIM_L10", prev_x + 10, line_y + 170, l10, CLR_TEXT_PURE, 8, true);
-      CreateLabel("SIM_L11", prev_x + 10, line_y + 185, l11, CLR_TEXT_MED, 7, true);
+      if(y2 <= line_y + max_off)
+         CreateLabel("SIM_L7", prev_x + 10, y2, l7, CLR_GOLD_NEON, 8, true);
+      y2 += dy7;
+      if(y2 <= line_y + max_off)
+         CreateLabel("SIM_L8", prev_x + 10, y2, l8, CLR_CYAN_NEON, 8, true);
+      y2 += dy7;
+      if(y2 <= line_y + max_off)
+         CreateLabel("SIM_L9", prev_x + 10, y2, l9, CLR_BULL_NEON, 8, true);
+      y2 += dy7;
+      if(y2 <= line_y + max_off)
+         CreateLabel("SIM_L10", prev_x + 10, y2, l10, CLR_TEXT_PURE, 8, true);
+      if(!prv_compact && y2 + dy7 <= line_y + max_off)
+         CreateLabel("SIM_L11", prev_x + 10, y2 + dy7, l11, CLR_TEXT_MED, 7, true);
    }
    else
    {
-      CreateLabel("SIM_L7", prev_x + 10, line_y + 125, "[4] AUTO TRAIL ENGINE: OFF", CLR_BEAR_NEON, 8, true);
-      CreateLabel("SIM_L8", prev_x + 10, line_y + 140, "    Take Profit & Stop Loss tetap di level awal tanpa trailing.", CLR_TEXT_MED, 8, true);
-      CreateLabel("SIM_L9", prev_x + 10, line_y + 155, "*Klik baris rule di tabel bawah untuk mengganti preview", CLR_TEXT_MED, 7, true);
+      if(y2 <= line_y + max_off)
+         CreateLabel("SIM_L7", prev_x + 10, y2, "[4] AUTO TRAIL ENGINE: OFF", CLR_BEAR_NEON, 8, true);
+      y2 += dy7;
+      if(y2 <= line_y + max_off)
+         CreateLabel("SIM_L8", prev_x + 10, y2, "    TP/SL tetap tanpa trailing.", CLR_TEXT_MED, 8, true);
+      y2 += dy7;
+      if(y2 <= line_y + max_off)
+         CreateLabel("SIM_L9", prev_x + 10, y2, "*Klik baris rule di tabel bawah untuk preview", CLR_TEXT_MED, 7, true);
    }
 }
 

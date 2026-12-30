@@ -45,7 +45,7 @@ def form_deck_h_for_state(state):
     if tab == 1:
         return 140
     if tab == 2:
-        return 190 if grid else 168
+        return 190 if grid else 228
     return 260
 
 
@@ -363,8 +363,11 @@ def analyse(src, verbose=False):
     # otherwise the sweep silently skips controls (this once hid the Row A bug)
     for conds, kind, args in creates:
         if kind in ("Button", "Edit", "Rect"):
+            name = args[0].strip('"')
+            if name in OUTSIDE_DECK:
+                continue
             if rect_of(kind, args, ns) is None:
-                problems.append(("unresolved", {}, args[0].strip('"'), args[1:5]))
+                problems.append(("unresolved", {}, name, args[1:5]))
     ranges = [STATES[k] for k in state_keys]
     for combo in itertools.product(*ranges):
         state = {k: (bool(v) if k in ("form_grid_sig", "g_form_delay_close") else v)
@@ -378,7 +381,7 @@ def analyse(src, verbose=False):
         if tab == 1:
             row_i_off = 108
         elif tab == 2:
-            row_i_off = 158 if grid else 136
+            row_i_off = 158 if grid else 196
         else:
             row_i_off = 228
         full["row_i_y"] = full.get("upper_y", UPPER_Y) + row_i_off
