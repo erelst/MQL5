@@ -25,7 +25,7 @@ SRC_CANDIDATES = [
 ]
 
 ROOT_X, ROOT_Y = 20, 20
-WIN_W, WIN_H = 1040, 623  # tab TRADE tertinggi (deck 260)
+WIN_W, WIN_H = 1040, 593  # deck seragam 228 (footer row_i +196)
 UPPER_Y = ROOT_Y + 44
 FORM_X0 = ROOT_X + 14
 FORM_W = 540
@@ -36,17 +36,7 @@ TAB_H = 20
 
 def form_deck_h_for_state(state):
     """Cerminkan ComputeFormDeckLayout: deck_h = (row_i_y - upper_y) + 32."""
-    tab = state.get("g_form_tab", 0)
-    if isinstance(tab, str) and str(tab).isdigit():
-        tab = int(tab)
-    elif isinstance(tab, str):
-        tab = 0
-    grid = bool(state.get("form_grid_sig", False))
-    if tab == 1:
-        return 140
-    if tab == 2:
-        return 190 if grid else 228
-    return 260
+    return 228
 
 
 def load_source(path=None):
@@ -376,14 +366,7 @@ def analyse(src, verbose=False):
         full.update(state)
         deck_h = form_deck_h_for_state(state)
         full["form_deck_h"] = deck_h
-        tab = state.get("g_form_tab", 0)
-        grid = bool(state.get("form_grid_sig", False))
-        if tab == 1:
-            row_i_off = 108
-        elif tab == 2:
-            row_i_off = 158 if grid else 196
-        else:
-            row_i_off = 228
+        row_i_off = 196
         full["row_i_y"] = full.get("upper_y", UPPER_Y) + row_i_off
         full["table_y"] = full.get("upper_y", UPPER_Y) + deck_h + 5
         full["win_h"] = full["table_y"] + 270 + 26

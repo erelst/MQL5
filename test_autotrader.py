@@ -1843,7 +1843,7 @@ def check_bound_repeat_signal():
     assert "sig_bound_repeat" in src and "InpDefaultSigBoundRepeat" in src
     assert "BTN_SIG_BOUND" in src and "LBL_SIG_BOUND_HINT" in src and "BoundRepeatOnClose" in src
     assert 'CreateLabel("LBL_BDX2"' not in src
-    assert "BDx2+HA" in src and "row_b2_y" in src
+    assert "BDx2+HA" in src and "row_s4_y" in src
     assert "buy_bd_instant_gate" in src and "sell_bd_instant_gate" in src
     assert 'sig_name    = "BDx2"' in src
     assert 'COMBO: BDx2+HA' in src
@@ -2021,7 +2021,8 @@ def check_ui_layout_no_overlap():
     assert "int row_a_y = upper_y + 48;" in src, "Row A must start below the tab strip"
     assert "int row_f_y = upper_y + 104;" in src
     assert "int row_g_y = upper_y + 104;" in src
-    assert "int row_h_y = upper_y + 188;" in src
+    assert "int row_h_y = upper_y + 160;" in src
+    assert "deck_h  = 228;" in src
     assert "int row_ae_y = upper_y + 76;" in src  # lot/cycle di tab TRADE
     assert "void ComputeFormDeckLayout" in src
     try:

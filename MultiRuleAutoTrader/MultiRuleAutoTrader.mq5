@@ -5259,31 +5259,11 @@ void CreateEdit(string name, int x, int y, int w, int h, string text, color bg_c
 //+------------------------------------------------------------------+
 void ComputeFormDeckLayout(const int upper_y, int &deck_h, int &row_i_y, int &table_y, int &win_h)
 {
-   const bool form_grid_sig = (g_form_sig_mode == SIGNAL_MODE_GRID);
-   if(g_form_tab == 1)
-   {
-      row_i_y = upper_y + 108;
-      deck_h  = (row_i_y - upper_y) + 32;
-   }
-   else if(g_form_tab == 2)
-   {
-      if(form_grid_sig)
-      {
-         row_i_y = upper_y + 158;
-         deck_h  = (row_i_y - upper_y) + 32;
-      }
-      else
-      {
-         row_i_y = upper_y + 196;
-         deck_h  = (row_i_y - upper_y) + 32;
-      }
-   }
-   else
-   {
-      if(g_form_tab > 2) g_form_tab = 0;
-      row_i_y = upper_y + 228;
-      deck_h  = (row_i_y - upper_y) + 32;
-   }
+   if(g_form_tab < 0 || g_form_tab > 2)
+      g_form_tab = 0;
+   // Satu tinggi kartu untuk tab TRADE / SIGNAL / EXIT (footer +32)
+   row_i_y = upper_y + 196;
+   deck_h  = 228;
    table_y = upper_y + deck_h + 5;
    win_h     = table_y + 270 + 26;
 }
@@ -5429,78 +5409,68 @@ void CreateDashboardUI()
    CreateButton("BTN_TOGGLE_CONT", root_x + 442, row_ae_y, 82, 20, cont_str_a2, cont_bg_a2, cont_clr_a2, cont_clr_a2);
    }
 
-   // Row B: Sinyal & Mode Combo (y = upper_y + 48)
+   // SIGNAL tab: daftar vertikal (bawah) lalu MODE di samping kanan
    if(g_form_tab == 1 && !form_grid_sig)
    {
-   int row_b_y = upper_y + 48;
-   CreateLabel("LBL_SIGS", root_x + 22, row_b_y + 3, "SIGNALS:", CLR_TEXT_PURE, 8, true);
-   
-   // Mode ANY vs COMBO Rendering for Row B
+   int row_s_y = upper_y + 48;
+   int row_s2_y = upper_y + 76;
+   int row_s3_y = upper_y + 104;
+   int row_s4_y = upper_y + 132;
+   CreateLabel("LBL_SIGS", root_x + 22, row_s_y + 3, "SIGNALS:", CLR_TEXT_PURE, 8, true);
+
    if(g_form_sig_mode == SIGNAL_MODE_COMBO)
    {
-      // Paket 1: ENG & STOCH+HA
       color p1_bg = g_form_sig_eng ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG;
       color p1_cl = g_form_sig_eng ? CLR_CYAN_NEON : CLR_TEXT_MED;
       string p1_txt = g_form_sig_eng ? "[x] ENG & STOCH+HA" : "[ ] ENG & STOCH+HA";
-      CreateButton("BTN_SIG_ENG", root_x + 85, row_b_y, 130, 20, p1_txt, p1_bg, p1_cl, p1_cl);
-      
-      // Paket 2: HAMMER/SHOOTING & STOCH+HA
+      CreateButton("BTN_SIG_ENG", root_x + 85, row_s_y, 165, 20, p1_txt, p1_bg, p1_cl, p1_cl);
+
       string p2_txt = "[x] HMR/SS & STOCH+HA";
       if(g_form_direction == TRADE_DIR_BUY)  p2_txt = g_form_sig_hmr ? "[x] HAMMER & STOCH+HA" : "[ ] HAMMER & STOCH+HA";
       else if(g_form_direction == TRADE_DIR_SELL) p2_txt = g_form_sig_hmr ? "[x] SHOOTING & STOCH+HA" : "[ ] SHOOTING & STOCH+HA";
       else p2_txt = g_form_sig_hmr ? "[x] HMR/SS & STOCH+HA" : "[ ] HMR/SS & STOCH+HA";
       color p2_bg = g_form_sig_hmr ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG;
       color p2_cl = g_form_sig_hmr ? CLR_GOLD_NEON : CLR_TEXT_MED;
-      CreateButton("BTN_SIG_HMR", root_x + 220, row_b_y, 160, 20, p2_txt, p2_bg, p2_cl, p2_cl);
-      
-      // Toggle Signal Mode Button (COMBO active)
+      CreateButton("BTN_SIG_HMR", root_x + 85, row_s2_y, 165, 20, p2_txt, p2_bg, p2_cl, p2_cl);
+
+      color bound_bg = g_form_sig_bound ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG;
+      color bound_cl = g_form_sig_bound ? CLR_BEAR_NEON : CLR_TEXT_MED;
+      string bound_txt = g_form_sig_bound ? "[x] BDx2+HA" : "[ ] BDx2+HA";
+      CreateButton("BTN_SIG_BOUND", root_x + 85, row_s3_y, 165, 20, bound_txt, bound_bg, bound_cl, bound_cl);
+      CreateLabel("LBL_SIG_BOUND_HINT", root_x + 85 + 165 + 8, row_s3_y + 3, "2x bound; DELAY; close", CLR_TEXT_MED, 7, false);
+
       string sm_str = "MODE: COMBO (AND)";
-      color sm_bg = CLR_TAB_ACTIVE_BG;
-      color sm_cl = CLR_GOLD_NEON;
-      CreateButton("BTN_TOGGLE_SIG_MODE", root_x + 385, row_b_y, 135, 20, sm_str, sm_bg, sm_cl, sm_cl);
+      CreateButton("BTN_TOGGLE_SIG_MODE", root_x + 320, row_s_y, 195, 20, sm_str, CLR_TAB_ACTIVE_BG, CLR_GOLD_NEON, CLR_GOLD_NEON);
    }
    else
    {
-      // Mode ANY (OR): 3 Checkboxes Standalone
-      // Checkbox 1: Engulfing
       color eng_bg = g_form_sig_eng ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG;
       color eng_cl = g_form_sig_eng ? CLR_CYAN_NEON : CLR_TEXT_MED;
       string eng_label = g_form_sig_eng ? "[x] ENG" : "[ ] ENG";
-      CreateButton("BTN_SIG_ENG", root_x + 85, row_b_y, 75, 20, eng_label, eng_bg, eng_cl, eng_cl);
-      
-      // Checkbox 2: Hammer / Shooting Star (Dinamis sesuai arah)
+      CreateButton("BTN_SIG_ENG", root_x + 85, row_s_y, 165, 20, eng_label, eng_bg, eng_cl, eng_cl);
+
       string hmr_label = "[x] HMR/SS";
       if(g_form_direction == TRADE_DIR_BUY)  hmr_label = g_form_sig_hmr ? "[x] HAMMER" : "[ ] HAMMER";
       else if(g_form_direction == TRADE_DIR_SELL) hmr_label = g_form_sig_hmr ? "[x] SHOOTING" : "[ ] SHOOTING";
       else hmr_label = g_form_sig_hmr ? "[x] HMR/SS" : "[ ] HMR/SS";
       color hmr_bg = g_form_sig_hmr ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG;
       color hmr_cl = g_form_sig_hmr ? CLR_GOLD_NEON : CLR_TEXT_MED;
-      CreateButton("BTN_SIG_HMR", root_x + 165, row_b_y, 95, 20, hmr_label, hmr_bg, hmr_cl, hmr_cl);
-      
-      // Checkbox 3: Stoch + Heikin Ashi
+      CreateButton("BTN_SIG_HMR", root_x + 85, row_s2_y, 165, 20, hmr_label, hmr_bg, hmr_cl, hmr_cl);
+
       color stoch_bg = g_form_sig_stoch ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG;
       color stoch_cl = g_form_sig_stoch ? CLR_BULL_NEON : CLR_TEXT_MED;
       string stoch_label = g_form_sig_stoch ? "[x] STOCH+HA" : "[ ] STOCH+HA";
-      CreateButton("BTN_SIG_STOCH", root_x + 265, row_b_y, 95, 20, stoch_label, stoch_bg, stoch_cl, stoch_cl);
-      
-      // Toggle Signal Mode Button (ANY active)
+      CreateButton("BTN_SIG_STOCH", root_x + 85, row_s3_y, 165, 20, stoch_label, stoch_bg, stoch_cl, stoch_cl);
+
+      color bound_bg = g_form_sig_bound ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG;
+      color bound_cl = g_form_sig_bound ? CLR_BEAR_NEON : CLR_TEXT_MED;
+      string bound_txt = g_form_sig_bound ? "[x] BDx2" : "[ ] BDx2";
+      CreateButton("BTN_SIG_BOUND", root_x + 85, row_s4_y, 165, 20, bound_txt, bound_bg, bound_cl, bound_cl);
+      CreateLabel("LBL_SIG_BOUND_HINT", root_x + 85 + 165 + 8, row_s4_y + 3, "2x bound; DELAY; close", CLR_TEXT_MED, 7, false);
+
       string sm_str = "MODE: ANY (OR)";
-      color sm_bg = CLR_PANEL_BG;
-      color sm_cl = CLR_CYAN_NEON;
-      CreateButton("BTN_TOGGLE_SIG_MODE", root_x + 365, row_b_y, 155, 20, sm_str, sm_bg, sm_cl, sm_cl);
+      CreateButton("BTN_TOGGLE_SIG_MODE", root_x + 320, row_s_y, 195, 20, sm_str, CLR_PANEL_BG, CLR_CYAN_NEON, CLR_CYAN_NEON);
    }
-   
-   // Row B2: toggle BDx2 / BDx2+HA (tanpa sub-label; masih bagian SIGNALS)
-   int row_b2_y = upper_y + 76;
-   color bound_bg = g_form_sig_bound ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG;
-   color bound_cl = g_form_sig_bound ? CLR_BEAR_NEON : CLR_TEXT_MED;
-   string bound_txt;
-   if(g_form_sig_mode == SIGNAL_MODE_COMBO)
-      bound_txt = g_form_sig_bound ? "[x] BDx2+HA" : "[ ] BDx2+HA";
-   else
-      bound_txt = g_form_sig_bound ? "[x] BDx2" : "[ ] BDx2";
-   CreateButton("BTN_SIG_BOUND", root_x + 85, row_b2_y, 130, 20, bound_txt, bound_bg, bound_cl, bound_cl);
-   CreateLabel("LBL_SIG_BOUND_HINT", root_x + 224, row_b2_y + 3, "2x keluar bound; entri=DELAY; hitung=close", CLR_TEXT_MED, 7, false);
    }
 
    if(g_form_tab == 1 && form_grid_sig)
@@ -5846,8 +5816,8 @@ void CreateDashboardUI()
       CreateLabel("LBL_SG_HINT", root_x + 340, row_g2_y + 3, "Boleh entri setelah jam WIB", CLR_TEXT_MED, 7, false);
    }
    
-   // Row H: Price Bounds with Grace Period Note (y = upper_y + 160; note di +184)
-   int row_h_y = upper_y + 188;
+   // Row H: Price Bounds (langsung di bawah START GUARD +28)
+   int row_h_y = upper_y + 160;
    if(g_form_direction == TRADE_DIR_BOTH)
    {
       CreateLabel("LBL_BULL_MAX", root_x + 22, row_h_y + 3, "BUY BOUND:", CLR_BULL_NEON, 8, true);
