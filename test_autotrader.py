@@ -2010,6 +2010,10 @@ def check_v16_wiring():
     assert "sig_bound_repeat = InpDefaultSigBoundRepeat" in src
     print("test_v16_wiring: OK (persist, push, trail BE/SLTP/REJ, CONT NoBE, SL DYN, Detected TP target)")
 
+def check_form_cont_bound_oracle():
+    import test_form_cont_bound_oracle as O
+    assert O.main() == 0
+
 def check_ui_layout_no_overlap():
     """Dashboard form layout: no control may collide with the tab strip, another
     control, or leave the deck card, across every reachable tab/mode state."""
@@ -2065,6 +2069,7 @@ if __name__ == "__main__":
         check_signal_mode_grid()
         check_det_bound_token_never_leaks()
         check_v16_wiring()
+        check_form_cont_bound_oracle()
         check_ui_layout_no_overlap()
         check_detected_mode_manual_pending()
         print("\nAll 29 MultiRuleAutoTrader and TradeManager unit tests PASSED successfully!")
