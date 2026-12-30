@@ -347,6 +347,7 @@ struct AutoTraderRule
    bool                 sig_hammer_ss;     // Strong Hammer (Buy) / Strong Shooting Star (Sell)
    bool                 sig_stoch_ha;      // Stochastic + Heikin Ashi Reversal
    bool                 sig_bound_repeat;  // Bound exit x2 instant re-entry (Any/Combo)
+   bool                 sl_reverse_stop;     // Opposite STOP @ SL chain (ExpV2)
    ENUM_SIGNAL_MODE     signal_mode;       // ANY (OR) vs COMBO (AND)
    bool                 allow_m1_fallback; // M1 signal fallback for M5 rules (default true)
    // V11: Start Guard & Partial Close Configuration
@@ -369,6 +370,11 @@ struct AutoTraderRule
    double               seq_cycle_sl;      // SL reference of active sequential cycle
    ulong                seq_cycle_tickets[16]; // Position tickets belonging to active sequential cycle
    int                  seq_cycle_ticket_cnt;
+   bool                 sl_rev_chain;
+   double               sl_rev_base_lot;
+   double               sl_rev_1r_money;
+   ulong                sl_rev_cycle_id;
+   double               sl_rev_cycle_pnl;
    datetime             bull_bound_entered_time; // When price was inside bull bound
    datetime             bear_bound_entered_time; // When price was inside bear bound
    datetime             bull_bound_exit_time;    // When price left bull bound (starts 1.5x TF grace)
@@ -619,6 +625,8 @@ bool                 g_form_sig_eng     = true;
 bool                 g_form_sig_hmr     = true;
 bool                 g_form_sig_stoch   = true;
 bool                 g_form_sig_bound   = true;
+bool                 g_form_sl_reverse  = true;  // SL-REV chain toggle (default from input)
+
 ENUM_SIGNAL_MODE     g_form_sig_mode    = SIGNAL_MODE_ANY;
 string               g_form_bmax        = "ALL";
 string               g_form_smin        = "ALL";
@@ -715,8 +723,72 @@ string GetShortSignalCode(string sig_name);
 string FormatEntryBrokerComment(int rule_no, string sig_code, int tier_idx, int total_tiers, ENUM_SL_MODE sl_mode, double sl_pips, ENUM_TP_MODE tp_mode, double tp_ratio, double tp_pips);
 double GetMaxAffordableLot(const string sym, const ENUM_ORDER_TYPE order_type, const double price, const double requested_lot);
 void SlReverseCancelForRule(const int r, const string sym);
+void SlReverseEndChain(const int r, const string sym);
+
+void SlReversePlaceOpposite(const int r, const string sym, const ENUM_POSITION_TYPE entry_dir,
+                            const double sl_price, const ulong cycle_id, const double base_lot_sum)
+{
+   if(!SlReverseRuleEligible(r) || sl_price <= 0.0 || base_lot_sum <= 0.0) return;
+   if(!m_symbol_info.Name(sym)) return;
+   m_symbol_info.RefreshRates();
+   double ask = m_symbol_info.Ask();
+   double bid = m_symbol_info.Bid();
+   double spread = MathMax(0.0, ask - bid);
+   int digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
+   double pt = SymbolInfoDouble(sym, SYMBOL_POINT);
+   if(pt <= 0.0) pt = 0.00001;
+   long stops_lvl = SymbolInfoInteger(sym, SYMBOL_TRADE_STOPS_LEVEL);
+   double min_stop = (stops_lvl * pt) + (2.0 * pt);
+
+   bool rev_is_buy = (entry_dir == POSITION_TYPE_SELL);
+   ENUM_ORDER_TYPE stop_type = rev_is_buy ? ORDER_TYPE_BUY_STOP : ORDER_TYPE_SELL_STOP;
+   ENUM_POSITION_TYPE rev_pt = rev_is_buy ? POSITION_TYPE_BUY : POSITION_TYPE_SELL;
+
+   double trigger_p = NormalizeDouble(sl_price, digits);
+   if(rev_is_buy)
+   {
+      if(trigger_p < ask + min_stop) trigger_p = NormalizeDouble(ask + min_stop, digits);
+   }
+   else
+   {
+      if(trigger_p > bid - min_stop) trigger_p = NormalizeDouble(bid - min_stop, digits);
+   }
+
+   double mult = MathMax(1.0, InpSlReverseRiskMult);
+   double lot_base = (g_rules[r].sl_rev_chain && g_rules[r].sl_rev_base_lot > 0.0) ? g_rules[r].sl_rev_base_lot : base_lot_sum;
+   double rev_lot = 0.0;
+   if(g_rules[r].lot_mode == LOT_FIXED)
+      rev_lot = NormalizeLotSize(sym, lot_base * mult);
+   else
+   {
+      double risk_val = g_rules[r].lot_value * mult;
+      double est_sl = ComputeStopLossPrice(sym, g_rules[r].timeframe, rev_pt, trigger_p, trigger_p, spread, digits,
+                                           g_rules[r].sl_mode, g_rules[r].sl_value, g_rules[r].sl_target_buy, g_rules[r].sl_target_sell, r);
+      if(est_sl <= 0.0 || MathAbs(trigger_p - est_sl) <= 0.0)
+         est_sl = NormalizeDouble(rev_is_buy ? (trigger_p - min_stop) : (trigger_p + min_stop), digits);
+      rev_lot = CalculateLotSize(sym, g_rules[r].lot_mode, risk_val, trigger_p, est_sl);
+   }
+   if(rev_lot <= 0.0) return;
+
+   SlReverseCancelForRule(r, sym);
+   m_trade.SetExpertMagicNumber(InpMagicNumber);
+   m_trade.SetDeviationInPoints(InpSlippage);
+   m_trade.SetTypeFilling(ResolveSymbolFillingMode(sym));
+   rev_lot = GetMaxAffordableLot(sym, stop_type, trigger_p, rev_lot);
+   string cmt = StringFormat("R%d REV G%u", r + 1, (uint)(cycle_id % 1000000000u));
+   bool ok = rev_is_buy
+      ? m_trade.BuyStop(rev_lot, trigger_p, sym, 0.0, 0.0, ORDER_TIME_GTC, 0, cmt)
+      : m_trade.SellStop(rev_lot, trigger_p, sym, 0.0, 0.0, ORDER_TIME_GTC, 0, cmt);
+   if(ok)
+      PrintFormat("[SL-REV STOP] Rule #%d %s %s @ %.5f lot=%.2f (x%.2f risk)",
+                  r + 1, sym, rev_is_buy ? "BUY_STOP" : "SELL_STOP", trigger_p, rev_lot, mult);
+   else
+      PrintFormat("[SL-REV STOP FAIL] Rule #%d %s err=%d %s", r + 1, sym, m_trade.ResultRetcode(), m_trade.ResultRetcodeDescription());
+}
+
 void SlReverseTryPlaceAfterEntry(const int r, const string sym, const ENUM_POSITION_TYPE entry_dir,
                                  const double sl_price, const double entry_price, const double entry_lot_sum, const ulong cycle_id);
+void SlReverseOnTradeDeal(const ulong deal_ticket);
 void ScaleMultiOrderLotsForMargin(const string sym, const ENUM_ORDER_TYPE order_type, const double price, double &plan_lot[], const int &plan_ent[], const int plan_cnt);
 string FormatEntryNotificationMsg(string ptype_str, string sym, ENUM_TIMEFRAMES tf, int rule_no, string sig_code, int tier_idx, int total_tiers, ulong tkt, double lot, double entry_p, double sl_p, double sl_pips, ENUM_SL_MODE sl_mode, double tp_p, double tp_pips, ENUM_TP_MODE tp_mode, double tp_ratio, datetime bar_time, double orig_lot = 0.0);
 void RegisterPositionTracking(ulong ticket, string sym, ENUM_TIMEFRAMES tf, double atr100, double open_p, double tp_p, double trail_dist, double atr_mult, double be_rem_dist_pct, double ext_rem_dist_pct, ENUM_TRAIL_BE_MODE be_mode = TRAIL_BE_PROXIMITY, double be_profit_mult = 1.5, ulong cycle_id = 0, bool enable_trail = true, bool enable_trail_be = true, bool enable_trail_sltp = true, bool enable_partial = false, ENUM_PARTIAL_MODE partial_mode = PARTIAL_MONEY, double partial_value = 50.0);
@@ -1761,9 +1833,88 @@ bool SlReverseCommentMatchesRule(const string cmt, const int rule_one_based)
    return (StringFind(cmt, prefix) == 0);
 }
 
+int SlReverseParseRuleNo(const string cmt)
+{
+   if(StringLen(cmt) < 2 || cmt[0] != 'R') return -1;
+   int i = 1;
+   string digs = "";
+   while(i < StringLen(cmt))
+   {
+      ushort ch = StringGetCharacter(cmt, i);
+      if(ch < '0' || ch > '9') break;
+      digs += CharToString((uchar)ch);
+      i++;
+   }
+   if(digs == "") return -1;
+   int one = (int)StringToInteger(digs);
+   return one - 1;
+}
+
+bool SlReverseDealCommentMatchesChain(const string cmt, const int r, const ulong cycle_id)
+{
+   if(SlReverseParseRuleNo(cmt) != r) return false;
+   if(StringFind(cmt, "REV") < 0) return true;
+   string gid = StringFormat("G%u", (uint)(cycle_id % 1000000000u));
+   return (StringFind(cmt, gid) >= 0);
+}
+
+int SlReverseCountOpenChain(const int r)
+{
+   int rn = r + 1;
+   string tag = StringFormat("R%d", rn);
+   int cnt = 0;
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      ulong t = PositionGetTicket(i);
+      if(t == 0 || !PositionSelectByTicket(t)) continue;
+      if((ulong)PositionGetInteger(POSITION_MAGIC) != InpMagicNumber) continue;
+      if(PositionGetString(POSITION_SYMBOL) != g_rules[r].symbol) continue;
+      string c = PositionGetString(POSITION_COMMENT);
+      if(StringFind(c, tag) != 0) continue;
+      if(!g_rules[r].sl_rev_chain || SlReverseDealCommentMatchesChain(c, r, g_rules[r].sl_rev_cycle_id))
+         cnt++;
+   }
+   return cnt;
+}
+
+void SlReverseEndChain(const int r, const string sym)
+{
+   if(r < 0 || r >= ArraySize(g_rules)) return;
+   SlReverseCancelForRule(r, sym);
+   g_rules[r].sl_rev_chain = false;
+   g_rules[r].sl_rev_cycle_pnl = 0.0;
+}
+
+bool SlReverseEnsurePositionSlTp(const int r, const ulong pos_ticket)
+{
+   if(!PositionSelectByTicket(pos_ticket)) return false;
+   if(PositionGetDouble(POSITION_SL) > 0.0) return true;
+   string sym = PositionGetString(POSITION_SYMBOL);
+   ENUM_POSITION_TYPE ptype = (ENUM_POSITION_TYPE)PositionGetInteger(POSITION_TYPE);
+   double open_p = PositionGetDouble(POSITION_PRICE_OPEN);
+   if(!m_symbol_info.Name(sym)) return false;
+   m_symbol_info.RefreshRates();
+   double ask = m_symbol_info.Ask();
+   double bid = m_symbol_info.Bid();
+   double spread = MathMax(0.0, ask - bid);
+   int digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
+   double sl = ComputeStopLossPrice(sym, g_rules[r].timeframe, ptype, open_p, open_p, spread, digits,
+                                    g_rules[r].sl_mode, g_rules[r].sl_value,
+                                    g_rules[r].sl_target_buy, g_rules[r].sl_target_sell, r);
+   if(sl <= 0.0) return false;
+   double tp = 0.0;
+   if(g_rules[r].tp_mode == TP_MODE_RR)
+      tp = (ptype == POSITION_TYPE_BUY)
+         ? NormalizeDouble(open_p + MathAbs(open_p - sl) * g_rules[r].risk_reward_ratio + spread, digits)
+         : NormalizeDouble(open_p - MathAbs(open_p - sl) * g_rules[r].risk_reward_ratio, digits);
+   m_trade.SetExpertMagicNumber(InpMagicNumber);
+   return m_trade.PositionModify(pos_ticket, sl, tp);
+}
+
+
 bool SlReverseRuleEligible(const int r)
 {
-   if(!InpSlReverseStopOn || InpSlReverseRiskMult <= 0.0) return false;
+   if(!g_rules[r].sl_reverse_stop || InpSlReverseRiskMult <= 0.0) return false;
    if(r < 0 || r >= ArraySize(g_rules)) return false;
    if(IsDetectedChildRule(r)) return false;
    if(g_rules[r].signal_mode == SIGNAL_MODE_GRID) return false;
@@ -1791,60 +1942,14 @@ void SlReverseTryPlaceAfterEntry(const int r, const string sym, const ENUM_POSIT
                                  const double sl_price, const double entry_price, const double entry_lot_sum, const ulong cycle_id)
 {
    if(!SlReverseRuleEligible(r) || sl_price <= 0.0 || entry_lot_sum <= 0.0) return;
-   if(!m_symbol_info.Name(sym)) return;
-   m_symbol_info.RefreshRates();
-   double ask = m_symbol_info.Ask();
-   double bid = m_symbol_info.Bid();
-   double spread = MathMax(0.0, ask - bid);
-   int digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
-   double pt = SymbolInfoDouble(sym, SYMBOL_POINT);
-   if(pt <= 0.0) pt = 0.00001;
-   long stops_lvl = SymbolInfoInteger(sym, SYMBOL_TRADE_STOPS_LEVEL);
-   double min_stop = (stops_lvl * pt) + (2.0 * pt);
-
-   bool rev_is_buy = (entry_dir == POSITION_TYPE_SELL);
-   ENUM_ORDER_TYPE stop_type = rev_is_buy ? ORDER_TYPE_BUY_STOP : ORDER_TYPE_SELL_STOP;
-   ENUM_POSITION_TYPE rev_pt = rev_is_buy ? POSITION_TYPE_BUY : POSITION_TYPE_SELL;
-
-   double trigger_p = NormalizeDouble(sl_price, digits);
-   if(rev_is_buy)
-   {
-      if(trigger_p < ask + min_stop) trigger_p = NormalizeDouble(ask + min_stop, digits);
-   }
-   else
-   {
-      if(trigger_p > bid - min_stop) trigger_p = NormalizeDouble(bid - min_stop, digits);
-   }
-
-   double mult = MathMax(1.0, InpSlReverseRiskMult);
-   double rev_lot = 0.0;
-   if(g_rules[r].lot_mode == LOT_FIXED)
-      rev_lot = NormalizeLotSize(sym, entry_lot_sum * mult);
-   else
-   {
-      double risk_val = g_rules[r].lot_value * mult;
-      double est_sl = ComputeStopLossPrice(sym, g_rules[r].timeframe, rev_pt, trigger_p, trigger_p, spread, digits,
-                                           g_rules[r].sl_mode, g_rules[r].sl_value, g_rules[r].sl_target_buy, g_rules[r].sl_target_sell, r);
-      if(est_sl <= 0.0 || MathAbs(trigger_p - est_sl) <= 0.0)
-         est_sl = NormalizeDouble(rev_is_buy ? (trigger_p - min_stop) : (trigger_p + min_stop), digits);
-      rev_lot = CalculateLotSize(sym, g_rules[r].lot_mode, risk_val, trigger_p, est_sl);
-   }
-   if(rev_lot <= 0.0) return;
-
-   SlReverseCancelForRule(r, sym);
-   m_trade.SetExpertMagicNumber(InpMagicNumber);
-   m_trade.SetDeviationInPoints(InpSlippage);
-   m_trade.SetTypeFilling(ResolveSymbolFillingMode(sym));
-   rev_lot = GetMaxAffordableLot(sym, stop_type, trigger_p, rev_lot);
-   string cmt = StringFormat("R%d REV G%u", r + 1, (uint)(cycle_id % 1000000000u));
-   bool ok = rev_is_buy
-      ? m_trade.BuyStop(rev_lot, trigger_p, sym, 0.0, 0.0, ORDER_TIME_GTC, 0, cmt)
-      : m_trade.SellStop(rev_lot, trigger_p, sym, 0.0, 0.0, ORDER_TIME_GTC, 0, cmt);
-   if(ok)
-      PrintFormat("[SL-REV STOP] Rule #%d %s %s @ %.5f lot=%.2f (x%.2f risk) cycle=%I64u",
-                  r + 1, sym, rev_is_buy ? "BUY_STOP" : "SELL_STOP", trigger_p, rev_lot, mult, cycle_id);
-   else
-      PrintFormat("[SL-REV STOP FAIL] Rule #%d %s err=%d %s", r + 1, sym, m_trade.ResultRetcode(), m_trade.ResultRetcodeDescription());
+   g_rules[r].sl_rev_chain = true;
+   g_rules[r].sl_rev_base_lot = entry_lot_sum;
+   g_rules[r].sl_rev_cycle_id = cycle_id;
+   g_rules[r].sl_rev_cycle_pnl = 0.0;
+   g_rules[r].sl_rev_1r_money = ComputeMoneyForPriceDist(sym, MathAbs(entry_price - sl_price), entry_lot_sum);
+   if(g_rules[r].sl_rev_1r_money <= 0.0 && g_rules[r].lot_mode != LOT_FIXED)
+      g_rules[r].sl_rev_1r_money = (g_rules[r].lot_mode == LOT_RISK_MONEY) ? g_rules[r].lot_value : AccountInfoDouble(ACCOUNT_BALANCE) * (g_rules[r].lot_value / 100.0);
+   SlReversePlaceOpposite(r, sym, entry_dir, sl_price, cycle_id, entry_lot_sum);
 }
 
 //+------------------------------------------------------------------+
@@ -2227,7 +2332,7 @@ void EvaluateClosedSeqCycle(const int r)
    }
    else if(total_net_profit > 0.0)
    {
-      SlReverseCancelForRule(r, g_rules[r].symbol);
+      SlReverseEndChain(r, g_rules[r].symbol);
       if(g_rules[r].seq_cycle_dir == POSITION_TYPE_BUY && g_rules[r].buy_loss_lock)
       {
          g_rules[r].buy_loss_lock    = false;
@@ -5513,67 +5618,64 @@ void CreateDashboardUI()
    CreateButton("BTN_TOGGLE_CONT", root_x + 442, row_ae_y, 82, 20, cont_str_a2, cont_bg_a2, cont_clr_a2, cont_clr_a2);
    }
 
-   // SIGNAL tab: daftar vertikal (bawah) lalu MODE di samping kanan
+   // SIGNAL tab: MODE under label; signals stacked; SL-REV kanan (slot MODE lama)
    if(g_form_tab == 1 && !form_grid_sig)
    {
-   int row_s_y = upper_y + 48;
-   int row_s2_y = upper_y + 76;
-   int row_s3_y = upper_y + 104;
-   int row_s4_y = upper_y + 132;
-   CreateLabel("LBL_SIGS", root_x + 22, row_s_y + 3, "SIGNALS:", CLR_TEXT_PURE, 8, true);
+      int row_lbl  = upper_y + 48;
+   int row_mode = upper_y + 66;
+   int row_s1   = upper_y + 90;
+   int row_s2   = upper_y + 112;
+   int row_s3   = upper_y + 134;
+   int row_s4   = upper_y + 156;
+
+   CreateLabel("LBL_SIGS", root_x + 22, row_lbl + 3, "SIGNALS:", CLR_TEXT_PURE, 8, true);
+   if(g_form_sig_mode == SIGNAL_MODE_COMBO)
+      CreateButton("BTN_TOGGLE_SIG_MODE", root_x + 85, row_mode, 128, 20, "MODE: COMBO", CLR_TAB_ACTIVE_BG, CLR_GOLD_NEON, CLR_GOLD_NEON);
+   else
+      CreateButton("BTN_TOGGLE_SIG_MODE", root_x + 85, row_mode, 128, 20, "MODE: ANY", CLR_PANEL_BG, CLR_CYAN_NEON, CLR_CYAN_NEON);
+
+   string rev_lbl = g_form_sl_reverse ? "SL-REV: ON" : "SL-REV: OFF";
+   color rev_bg = g_form_sl_reverse ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG;
+   color rev_cl = g_form_sl_reverse ? CLR_BEAR_NEON : CLR_TEXT_MED;
+   CreateButton("BTN_TOGGLE_SL_REV", root_x + 320, row_s1, 108, 20, rev_lbl, rev_bg, rev_cl, rev_cl);
 
    if(g_form_sig_mode == SIGNAL_MODE_COMBO)
    {
       color p1_bg = g_form_sig_eng ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG;
       color p1_cl = g_form_sig_eng ? CLR_CYAN_NEON : CLR_TEXT_MED;
-      string p1_txt = g_form_sig_eng ? "[x] ENG & STOCH+HA" : "[ ] ENG & STOCH+HA";
-      CreateButton("BTN_SIG_ENG", root_x + 85, row_s_y, 165, 20, p1_txt, p1_bg, p1_cl, p1_cl);
-
-      string p2_txt = "[x] HMR/SS & STOCH+HA";
-      if(g_form_direction == TRADE_DIR_BUY)  p2_txt = g_form_sig_hmr ? "[x] HAMMER & STOCH+HA" : "[ ] HAMMER & STOCH+HA";
-      else if(g_form_direction == TRADE_DIR_SELL) p2_txt = g_form_sig_hmr ? "[x] SHOOTING & STOCH+HA" : "[ ] SHOOTING & STOCH+HA";
-      else p2_txt = g_form_sig_hmr ? "[x] HMR/SS & STOCH+HA" : "[ ] HMR/SS & STOCH+HA";
+      string p1_txt = g_form_sig_eng ? "[x] ENG&STOCH" : "[ ] ENG&STOCH";
+      CreateButton("BTN_SIG_ENG", root_x + 85, row_s1, 118, 20, p1_txt, p1_bg, p1_cl, p1_cl);
+      string p2_txt = "[x] HMR&STOCH";
+      if(g_form_direction == TRADE_DIR_BUY)  p2_txt = g_form_sig_hmr ? "[x] HMR&STOCH" : "[ ] HMR&STOCH";
+      else if(g_form_direction == TRADE_DIR_SELL) p2_txt = g_form_sig_hmr ? "[x] SS&STOCH" : "[ ] SS&STOCH";
+      else p2_txt = g_form_sig_hmr ? "[x] HMR/SS" : "[ ] HMR/SS";
       color p2_bg = g_form_sig_hmr ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG;
       color p2_cl = g_form_sig_hmr ? CLR_GOLD_NEON : CLR_TEXT_MED;
-      CreateButton("BTN_SIG_HMR", root_x + 85, row_s2_y, 165, 20, p2_txt, p2_bg, p2_cl, p2_cl);
-
+      CreateButton("BTN_SIG_HMR", root_x + 85, row_s2, 118, 20, p2_txt, p2_bg, p2_cl, p2_cl);
       color bound_bg = g_form_sig_bound ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG;
       color bound_cl = g_form_sig_bound ? CLR_BEAR_NEON : CLR_TEXT_MED;
       string bound_txt = g_form_sig_bound ? "[x] BDx2+HA" : "[ ] BDx2+HA";
-      CreateButton("BTN_SIG_BOUND", root_x + 85, row_s3_y, 165, 20, bound_txt, bound_bg, bound_cl, bound_cl);
-      CreateLabel("LBL_SIG_BOUND_HINT", root_x + 85 + 165 + 8, row_s3_y + 3, "2x bound; DELAY; close", CLR_TEXT_MED, 7, false);
-
-      string sm_str = "MODE: COMBO (AND)";
-      CreateButton("BTN_TOGGLE_SIG_MODE", root_x + 320, row_s_y, 195, 20, sm_str, CLR_TAB_ACTIVE_BG, CLR_GOLD_NEON, CLR_GOLD_NEON);
+      CreateButton("BTN_SIG_BOUND", root_x + 85, row_s3, 118, 20, bound_txt, bound_bg, bound_cl, bound_cl);
+      CreateLabel("LBL_SIG_BOUND_HINT", root_x + 85 + 118 + 6, row_s3 + 3, "2x bound", CLR_TEXT_MED, 7, false);
    }
    else
    {
       color eng_bg = g_form_sig_eng ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG;
       color eng_cl = g_form_sig_eng ? CLR_CYAN_NEON : CLR_TEXT_MED;
-      string eng_label = g_form_sig_eng ? "[x] ENG" : "[ ] ENG";
-      CreateButton("BTN_SIG_ENG", root_x + 85, row_s_y, 165, 20, eng_label, eng_bg, eng_cl, eng_cl);
-
-      string hmr_label = "[x] HMR/SS";
+      CreateButton("BTN_SIG_ENG", root_x + 85, row_s1, 118, 20, g_form_sig_eng ? "[x] ENG" : "[ ] ENG", eng_bg, eng_cl, eng_cl);
+      string hmr_label = g_form_sig_hmr ? "[x] HMR/SS" : "[ ] HMR/SS";
       if(g_form_direction == TRADE_DIR_BUY)  hmr_label = g_form_sig_hmr ? "[x] HAMMER" : "[ ] HAMMER";
       else if(g_form_direction == TRADE_DIR_SELL) hmr_label = g_form_sig_hmr ? "[x] SHOOTING" : "[ ] SHOOTING";
-      else hmr_label = g_form_sig_hmr ? "[x] HMR/SS" : "[ ] HMR/SS";
       color hmr_bg = g_form_sig_hmr ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG;
       color hmr_cl = g_form_sig_hmr ? CLR_GOLD_NEON : CLR_TEXT_MED;
-      CreateButton("BTN_SIG_HMR", root_x + 85, row_s2_y, 165, 20, hmr_label, hmr_bg, hmr_cl, hmr_cl);
-
+      CreateButton("BTN_SIG_HMR", root_x + 85, row_s2, 118, 20, hmr_label, hmr_bg, hmr_cl, hmr_cl);
       color stoch_bg = g_form_sig_stoch ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG;
       color stoch_cl = g_form_sig_stoch ? CLR_BULL_NEON : CLR_TEXT_MED;
-      string stoch_label = g_form_sig_stoch ? "[x] STOCH+HA" : "[ ] STOCH+HA";
-      CreateButton("BTN_SIG_STOCH", root_x + 85, row_s3_y, 165, 20, stoch_label, stoch_bg, stoch_cl, stoch_cl);
-
+      CreateButton("BTN_SIG_STOCH", root_x + 85, row_s3, 118, 20, g_form_sig_stoch ? "[x] STOCH" : "[ ] STOCH", stoch_bg, stoch_cl, stoch_cl);
       color bound_bg = g_form_sig_bound ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG;
       color bound_cl = g_form_sig_bound ? CLR_BEAR_NEON : CLR_TEXT_MED;
-      string bound_txt = g_form_sig_bound ? "[x] BDx2" : "[ ] BDx2";
-      CreateButton("BTN_SIG_BOUND", root_x + 85, row_s4_y, 165, 20, bound_txt, bound_bg, bound_cl, bound_cl);
-      CreateLabel("LBL_SIG_BOUND_HINT", root_x + 85 + 165 + 8, row_s4_y + 3, "2x bound; DELAY; close", CLR_TEXT_MED, 7, false);
-
-      string sm_str = "MODE: ANY (OR)";
-      CreateButton("BTN_TOGGLE_SIG_MODE", root_x + 320, row_s_y, 195, 20, sm_str, CLR_PANEL_BG, CLR_CYAN_NEON, CLR_CYAN_NEON);
+      CreateButton("BTN_SIG_BOUND", root_x + 85, row_s4, 118, 20, g_form_sig_bound ? "[x] BDx2" : "[ ] BDx2", bound_bg, bound_cl, bound_cl);
+      CreateLabel("LBL_SIG_BOUND_HINT", root_x + 85 + 118 + 6, row_s4 + 3, "2x bound", CLR_TEXT_MED, 7, false);
    }
    }
 
@@ -6549,7 +6651,7 @@ void SaveStateToFile()
    if(handle != INVALID_HANDLE)
    {
       FileWriteInteger(handle, g_master_power_enabled ? 1 : 0);
-      FileWriteInteger(handle, 16); // v16 trail be/sltp, cont nobbe, push, detected trade tp
+      FileWriteInteger(handle, 17); // v17 sl_reverse_stop per rule
       
       int total_rules = ArraySize(g_rules);
       FileWriteInteger(handle, total_rules);
@@ -6663,7 +6765,8 @@ void SaveStateToFile()
          FileWriteInteger(handle, g_rules[i].enable_trail_sltp ? 1 : 0);
          FileWriteInteger(handle, g_rules[i].continuation_no_be ? 1 : 0);
          FileWriteInteger(handle, g_rules[i].enable_standalone_reject_ks ? 1 : 0);
-         FileWriteDouble(handle, g_rules[i].detected_trade_tp_target);
+        FileWriteDouble(handle, g_rules[i].detected_trade_tp_target);
+         FileWriteInteger(handle, g_rules[i].sl_reverse_stop ? 1 : 0);
       }
 
       // 3. Persistent Add/Edit form state (so re-attach keeps last typed values)
@@ -6764,6 +6867,7 @@ void SaveStateToFile()
       FileWriteInteger(handle, g_push_notify_open ? 1 : 0);
       FileWriteInteger(handle, g_push_notify_sl ? 1 : 0);
       FileWriteInteger(handle, g_push_notify_tp ? 1 : 0);
+      FileWriteInteger(handle, g_form_sl_reverse ? 1 : 0);
       FileWriteInteger(handle, g_push_notify_partial ? 1 : 0);
 
       FileClose(handle);
@@ -6798,6 +6902,7 @@ void LoadStateFromFile()
       g_rules[0].sig_hammer_ss     = InpDefaultSigHmrSS;
       g_rules[0].sig_stoch_ha      = InpDefaultSigStochHA;
       g_rules[0].sig_bound_repeat  = InpDefaultSigBoundRepeat;
+      g_rules[0].sl_reverse_stop   = InpSlReverseStopOn;
       g_rules[0].signal_mode       = InpDefaultSigMode;
       BoundRepeatResetCounters(g_rules[0]);
       GridApplyDefaults(g_rules[0]);
@@ -6995,7 +7100,7 @@ void LoadStateFromFile()
                   g_rules[i].enable_trail_sltp = (FileReadInteger(handle) == 1);
                   g_rules[i].continuation_no_be = (FileReadInteger(handle) == 1);
                   g_rules[i].enable_standalone_reject_ks = (FileReadInteger(handle) == 1);
-                  g_rules[i].detected_trade_tp_target = FileReadDouble(handle);
+                g_rules[i].detected_trade_tp_target = FileReadDouble(handle);
                }
                else if(state_ver >= 15)
                {
@@ -7007,6 +7112,10 @@ void LoadStateFromFile()
                }
                else if(state_ver >= 14)
                   GridApplyDefaults(g_rules[i]);
+               if(state_ver >= 17 && !FileIsEnding(handle))
+                  g_rules[i].sl_reverse_stop = (FileReadInteger(handle) == 1);
+               else
+                  g_rules[i].sl_reverse_stop = InpSlReverseStopOn;
          }
          else if(state_ver >= 9)
          {
@@ -7285,6 +7394,8 @@ void LoadStateFromFile()
                               g_push_notify_partial = (FileReadInteger(handle) == 1);
                               FormSyncLegacyTrailOn();
                            }
+                           if(state_ver >= 17 && !FileIsEnding(handle))
+                              g_form_sl_reverse = (FileReadInteger(handle) == 1);
                         }
                      }
                      else
@@ -7945,6 +8056,7 @@ void OnChartEvent(const int id,
          g_form_sig_hmr    = InpDefaultSigHmrSS;
          g_form_sig_stoch  = InpDefaultSigStochHA;
          g_form_sig_bound  = InpDefaultSigBoundRepeat;
+         g_form_sl_reverse = InpSlReverseStopOn;
          g_form_sig_mode   = InpDefaultSigMode;
          g_form_bmax       = "ALL";
          g_form_smin       = "ALL";
@@ -8272,6 +8384,7 @@ void OnChartEvent(const int id,
          g_rules[target_idx].sig_hammer_ss       = g_form_sig_hmr;
          g_rules[target_idx].sig_stoch_ha        = g_form_sig_stoch;
          g_rules[target_idx].sig_bound_repeat    = g_form_sig_bound;
+         g_rules[target_idx].sl_reverse_stop     = g_form_sl_reverse;
          // Guard harus memakai mode dari FORM: signal_mode baru di-assign di
          // bawah, sehingga cek lama membaca mode rule sebelumnya. Akibatnya rule
          // GRID baru bisa mewarisi trail/partial/multiplier dari form reversal.
@@ -8424,6 +8537,7 @@ void OnChartEvent(const int id,
             g_form_sig_hmr      = g_rules[i].sig_hammer_ss;
             g_form_sig_stoch    = g_rules[i].sig_stoch_ha;
             g_form_sig_bound    = g_rules[i].sig_bound_repeat;
+            g_form_sl_reverse   = g_rules[i].sl_reverse_stop;
             g_form_sig_mode     = g_rules[i].signal_mode;
             g_form_grid_max_layers = g_rules[i].grid_max_layers;
             g_form_grid_lot_mult   = g_rules[i].grid_lot_mult;
@@ -8540,6 +8654,7 @@ void OnTradeTransaction(const MqlTradeTransaction& trans,
 {
    if(trans.type == TRADE_TRANSACTION_DEAL_ADD && trans.deal > 0)
    {
+      SlReverseOnTradeDeal(trans.deal);
       if(HistoryDealSelect(trans.deal))
       {
          long dent = HistoryDealGetInteger(trans.deal, DEAL_ENTRY);
