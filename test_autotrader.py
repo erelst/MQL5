@@ -2048,11 +2048,17 @@ def check_sl_reverse_stop():
     assert "g_form_sig_bound    = InpDefaultSigBoundRepeat" in src.split("void ApplyDetectedParentFormDefaults")[1][:1200]
     plc = src.split(
         "void SlReversePlaceOpposite(const int r, const string sym, const ENUM_POSITION_TYPE entry_dir,\n"
-        "                            const double sl_price, const ulong cycle_id, const double base_lot_sum)\n{",
+        "                            const double sl_price, const ulong cycle_id)\n{",
         1,
     )[1].split("void SlReverseTryPlaceAfterEntry", 1)[0]
-    assert "NormalizeLotSize(sym, lot_base * mult)" in plc
+    assert "NormalizeLotSize(sym, lot_ref * mult)" in plc
+    assert "sl_rev_lot_ref = rev_lot" in plc
+    assert "SlReverseSlTpPrices" in plc
+    assert "pend_sl, pend_tp" in plc
     assert "CalculateLotSize(sym, g_rules[r].lot_mode" not in plc
+    tpl = src.split("void SlReverseTryPlaceAfterEntry", 1)[1].split("ENUM_ORDER_TYPE_FILLING ResolveSymbolFillingMode", 1)[0]
+    assert "sl_rev_sl_dist" in tpl and "sl_rev_tp_dist" in tpl and "tp_price" in tpl
+    assert "ComputeStopLossPrice(sym, g_rules[r].timeframe" not in src.split("bool SlReverseEnsurePositionSlTp", 1)[1].split("bool SlReverseRuleEligible", 1)[0]
     assert "is_child && g_rules[i].detected_trade_tp_target" in src
     print("test_sl_reverse_stop: OK (chain, SL-REV toggle, BDx2 persist v18)")
 
