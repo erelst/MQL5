@@ -532,6 +532,10 @@ input bool                 InpEnablePartial    = true;           // Default Enab
 input ENUM_PARTIAL_MODE    InpPartialMode      = PARTIAL_MONEY;  // Default Partial Close Mode
 input double               InpPartialValue     = 50.0;           // Default Partial Close Value (50 Money / %Reward / Fixed Lot)
 
+input group "=== SL REVERSE STOP (ExpV2-style) ==="
+input bool                 InpSlReverseStopOn   = true;           // Place opposite STOP at position SL on entry
+input double               InpSlReverseRiskMult = 1.5;            // Reverse stop size x initial entry risk (lot / % / money)
+
 input group "=== ATR & BODY SETTINGS ==="
 input ENUM_TIMEFRAMES      InpTimeframe        = PERIOD_M5;      // Default Timeframe (5 = M5)
 input int                  InpATRPeriod        = 14;             // ATR Period for 50% calculation
@@ -710,6 +714,9 @@ string GetPositionTierTag(ulong ticket, string sym, ulong magic, ENUM_POSITION_T
 string GetShortSignalCode(string sig_name);
 string FormatEntryBrokerComment(int rule_no, string sig_code, int tier_idx, int total_tiers, ENUM_SL_MODE sl_mode, double sl_pips, ENUM_TP_MODE tp_mode, double tp_ratio, double tp_pips);
 double GetMaxAffordableLot(const string sym, const ENUM_ORDER_TYPE order_type, const double price, const double requested_lot);
+void SlReverseCancelForRule(const int r, const string sym);
+void SlReverseTryPlaceAfterEntry(const int r, const string sym, const ENUM_POSITION_TYPE entry_dir,
+                                 const double sl_price, const double entry_price, const double entry_lot_sum, const ulong cycle_id);
 void ScaleMultiOrderLotsForMargin(const string sym, const ENUM_ORDER_TYPE order_type, const double price, double &plan_lot[], const int &plan_ent[], const int plan_cnt);
 string FormatEntryNotificationMsg(string ptype_str, string sym, ENUM_TIMEFRAMES tf, int rule_no, string sig_code, int tier_idx, int total_tiers, ulong tkt, double lot, double entry_p, double sl_p, double sl_pips, ENUM_SL_MODE sl_mode, double tp_p, double tp_pips, ENUM_TP_MODE tp_mode, double tp_ratio, datetime bar_time, double orig_lot = 0.0);
 void RegisterPositionTracking(ulong ticket, string sym, ENUM_TIMEFRAMES tf, double atr100, double open_p, double tp_p, double trail_dist, double atr_mult, double be_rem_dist_pct, double ext_rem_dist_pct, ENUM_TRAIL_BE_MODE be_mode = TRAIL_BE_PROXIMITY, double be_profit_mult = 1.5, ulong cycle_id = 0, bool enable_trail = true, bool enable_trail_be = true, bool enable_trail_sltp = true, bool enable_partial = false, ENUM_PARTIAL_MODE partial_mode = PARTIAL_MONEY, double partial_value = 50.0);
@@ -1744,6 +1751,102 @@ double CalculateLotSize(const string sym, ENUM_LOT_MODE mode, double lot_val, do
    return NormalizeLotSize(sym, calculated_lot);
 }
 
+
+//+------------------------------------------------------------------+
+//| Opposite STOP at entry SL (ExpV2-style, 1x reverse risk mult)     |
+//+------------------------------------------------------------------+
+bool SlReverseCommentMatchesRule(const string cmt, const int rule_one_based)
+{
+   string prefix = StringFormat("R%d REV", rule_one_based);
+   return (StringFind(cmt, prefix) == 0);
+}
+
+bool SlReverseRuleEligible(const int r)
+{
+   if(!InpSlReverseStopOn || InpSlReverseRiskMult <= 0.0) return false;
+   if(r < 0 || r >= ArraySize(g_rules)) return false;
+   if(IsDetectedChildRule(r)) return false;
+   if(g_rules[r].signal_mode == SIGNAL_MODE_GRID) return false;
+   return true;
+}
+
+void SlReverseCancelForRule(const int r, const string sym)
+{
+   int rn = r + 1;
+   for(int i = OrdersTotal() - 1; i >= 0; i--)
+   {
+      ulong t = OrderGetTicket(i);
+      if(t == 0) continue;
+      if(OrderGetString(ORDER_SYMBOL) != sym) continue;
+      if((ulong)OrderGetInteger(ORDER_MAGIC) != InpMagicNumber) continue;
+      ENUM_ORDER_TYPE ot = (ENUM_ORDER_TYPE)OrderGetInteger(ORDER_TYPE);
+      if(ot != ORDER_TYPE_BUY_STOP && ot != ORDER_TYPE_SELL_STOP) continue;
+      string cmt = OrderGetString(ORDER_COMMENT);
+      if(!SlReverseCommentMatchesRule(cmt, rn)) continue;
+      m_trade.OrderDelete(t);
+   }
+}
+
+void SlReverseTryPlaceAfterEntry(const int r, const string sym, const ENUM_POSITION_TYPE entry_dir,
+                                 const double sl_price, const double entry_price, const double entry_lot_sum, const ulong cycle_id)
+{
+   if(!SlReverseRuleEligible(r) || sl_price <= 0.0 || entry_lot_sum <= 0.0) return;
+   if(!m_symbol_info.Name(sym)) return;
+   m_symbol_info.RefreshRates();
+   double ask = m_symbol_info.Ask();
+   double bid = m_symbol_info.Bid();
+   double spread = MathMax(0.0, ask - bid);
+   int digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
+   double pt = SymbolInfoDouble(sym, SYMBOL_POINT);
+   if(pt <= 0.0) pt = 0.00001;
+   long stops_lvl = SymbolInfoInteger(sym, SYMBOL_TRADE_STOPS_LEVEL);
+   double min_stop = (stops_lvl * pt) + (2.0 * pt);
+
+   bool rev_is_buy = (entry_dir == POSITION_TYPE_SELL);
+   ENUM_ORDER_TYPE stop_type = rev_is_buy ? ORDER_TYPE_BUY_STOP : ORDER_TYPE_SELL_STOP;
+   ENUM_POSITION_TYPE rev_pt = rev_is_buy ? POSITION_TYPE_BUY : POSITION_TYPE_SELL;
+
+   double trigger_p = NormalizeDouble(sl_price, digits);
+   if(rev_is_buy)
+   {
+      if(trigger_p < ask + min_stop) trigger_p = NormalizeDouble(ask + min_stop, digits);
+   }
+   else
+   {
+      if(trigger_p > bid - min_stop) trigger_p = NormalizeDouble(bid - min_stop, digits);
+   }
+
+   double mult = MathMax(1.0, InpSlReverseRiskMult);
+   double rev_lot = 0.0;
+   if(g_rules[r].lot_mode == LOT_FIXED)
+      rev_lot = NormalizeLotSize(sym, entry_lot_sum * mult);
+   else
+   {
+      double risk_val = g_rules[r].lot_value * mult;
+      double est_sl = ComputeStopLossPrice(sym, g_rules[r].timeframe, rev_pt, trigger_p, trigger_p, spread, digits,
+                                           g_rules[r].sl_mode, g_rules[r].sl_value, g_rules[r].sl_target_buy, g_rules[r].sl_target_sell, r);
+      if(est_sl <= 0.0 || MathAbs(trigger_p - est_sl) <= 0.0)
+         est_sl = NormalizeDouble(rev_is_buy ? (trigger_p - min_stop) : (trigger_p + min_stop), digits);
+      rev_lot = CalculateLotSize(sym, g_rules[r].lot_mode, risk_val, trigger_p, est_sl);
+   }
+   if(rev_lot <= 0.0) return;
+
+   SlReverseCancelForRule(r, sym);
+   m_trade.SetExpertMagicNumber(InpMagicNumber);
+   m_trade.SetDeviationInPoints(InpSlippage);
+   m_trade.SetTypeFilling(ResolveSymbolFillingMode(sym));
+   rev_lot = GetMaxAffordableLot(sym, stop_type, trigger_p, rev_lot);
+   string cmt = StringFormat("R%d REV G%u", r + 1, (uint)(cycle_id % 1000000000u));
+   bool ok = rev_is_buy
+      ? m_trade.BuyStop(rev_lot, trigger_p, sym, 0.0, 0.0, ORDER_TIME_GTC, 0, cmt)
+      : m_trade.SellStop(rev_lot, trigger_p, sym, 0.0, 0.0, ORDER_TIME_GTC, 0, cmt);
+   if(ok)
+      PrintFormat("[SL-REV STOP] Rule #%d %s %s @ %.5f lot=%.2f (x%.2f risk) cycle=%I64u",
+                  r + 1, sym, rev_is_buy ? "BUY_STOP" : "SELL_STOP", trigger_p, rev_lot, mult, cycle_id);
+   else
+      PrintFormat("[SL-REV STOP FAIL] Rule #%d %s err=%d %s", r + 1, sym, m_trade.ResultRetcode(), m_trade.ResultRetcodeDescription());
+}
+
 //+------------------------------------------------------------------+
 //| RESOLVE BROKER SYMBOL FILLING MODE FOR ORDERCHECK                |
 //+------------------------------------------------------------------+
@@ -2124,6 +2227,7 @@ void EvaluateClosedSeqCycle(const int r)
    }
    else if(total_net_profit > 0.0)
    {
+      SlReverseCancelForRule(r, g_rules[r].symbol);
       if(g_rules[r].seq_cycle_dir == POSITION_TYPE_BUY && g_rules[r].buy_loss_lock)
       {
          g_rules[r].buy_loss_lock    = false;
@@ -9206,6 +9310,7 @@ void OnTick()
             ulong entry_cycle_id = ++g_next_cycle_id;
             ulong opened_tickets[16];
             int opened = 0;
+            double opened_lot_sum = 0.0;
             int m_ord = 0;
             for(int p = 0; p < plan_cnt; p++)
             {
@@ -9256,6 +9361,7 @@ void OnTick()
                      ulong final_tkt = (pos_tkt > 0 ? pos_tkt : ord_tkt);
                      if(opened < 16) opened_tickets[opened] = final_tkt;
                      opened++;
+                     opened_lot_sum += cur_lot;
                      
                      double atr100 = atr_50 * 2.0;
                      if(g_rules[r].enable_trail || g_rules[r].enable_partial)
@@ -9295,6 +9401,7 @@ void OnTick()
                
                g_rules[r].orders_opened_count++;
                DetectedOnChildSignalEntry(r);
+               SlReverseTryPlaceAfterEntry(r, sym, POSITION_TYPE_BUY, sl_price, ask, opened_lot_sum, entry_cycle_id);
                if(g_rules[r].signal_mode != SIGNAL_MODE_GRID && g_rules[r].max_orders > 0 && g_rules[r].orders_opened_count >= g_rules[r].max_orders)
                {
                   g_rules[r].active = false;
@@ -9568,6 +9675,7 @@ void OnTick()
             ulong entry_cycle_id = ++g_next_cycle_id;
             ulong opened_tickets[16];
             int opened = 0;
+            double opened_lot_sum = 0.0;
             int m_ord = 0;
             for(int p = 0; p < plan_cnt; p++)
             {
@@ -9618,6 +9726,7 @@ void OnTick()
                      ulong final_tkt = (pos_tkt > 0 ? pos_tkt : ord_tkt);
                      if(opened < 16) opened_tickets[opened] = final_tkt;
                      opened++;
+                     opened_lot_sum += cur_lot;
                      
                      double atr100 = atr_50 * 2.0;
                      if(g_rules[r].enable_trail || g_rules[r].enable_partial)
@@ -9657,6 +9766,7 @@ void OnTick()
                
                g_rules[r].orders_opened_count++;
                DetectedOnChildSignalEntry(r);
+               SlReverseTryPlaceAfterEntry(r, sym, POSITION_TYPE_SELL, sl_price, bid, opened_lot_sum, entry_cycle_id);
                if(g_rules[r].signal_mode != SIGNAL_MODE_GRID && g_rules[r].max_orders > 0 && g_rules[r].orders_opened_count >= g_rules[r].max_orders)
                {
                   g_rules[r].active = false;

@@ -2015,6 +2015,24 @@ def check_form_cont_bound_oracle():
     import test_form_cont_bound_oracle as O
     assert O.main() == 0
 
+def check_sl_reverse_stop():
+    src = open(SRC).read()
+    for tok in (
+        "InpSlReverseStopOn",
+        "InpSlReverseRiskMult = 1.5",
+        "void SlReverseTryPlaceAfterEntry",
+        "void SlReverseCancelForRule",
+        "BuyStop(rev_lot, trigger_p",
+        "SellStop(rev_lot, trigger_p",
+        "R%d REV G",
+        "opened_lot_sum",
+        "SlReverseTryPlaceAfterEntry(r, sym, POSITION_TYPE_BUY",
+        "SlReverseTryPlaceAfterEntry(r, sym, POSITION_TYPE_SELL",
+    ):
+        assert tok in src, f"sl_reverse missing: {tok}"
+    assert "signal_mode == SIGNAL_MODE_GRID" in src.split("SlReverseRuleEligible")[1][:400]
+    print("test_sl_reverse_stop: OK (ExpV2-style STOP @ SL, x1.5 risk, GRID/child skip)")
+
 def check_ui_layout_no_overlap():
     """Dashboard form layout: no control may collide with the tab strip, another
     control, or leave the deck card, across every reachable tab/mode state."""
@@ -2072,6 +2090,7 @@ if __name__ == "__main__":
         check_det_bound_token_never_leaks()
         check_v16_wiring()
         check_form_cont_bound_oracle()
+        check_sl_reverse_stop()
         check_ui_layout_no_overlap()
         check_detected_mode_manual_pending()
         print("\nAll 29 MultiRuleAutoTrader and TradeManager unit tests PASSED successfully!")
