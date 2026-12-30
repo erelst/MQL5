@@ -799,6 +799,8 @@ def check_tp_target_mode_and_empty_fallback():
     assert "enum ENUM_TP_MODE" in src
     assert "TP_MODE_RR" in src
     assert "TP_MODE_TARGET" in src
+    tp_tgt = src.split("else // TP_MODE_TARGET", 1)[1].split("if(g_form_tab == 2 && form_grid_sig)", 1)[0]
+    assert "TRADE_DIR_DETECTED" in tp_tgt and tp_tgt.count("BTN_TOGGLE_M1") >= 3
     assert "InpDefaultTPMode" in src
 
     # 2. Function prototype and implementation

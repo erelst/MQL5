@@ -5870,13 +5870,22 @@ void CreateDashboardUI()
          else if(g_form_tf == PERIOD_H1) tf_min = 60;
          else if(g_form_tf == PERIOD_H4) tf_min = 240;
          else if(g_form_tf == PERIOD_D1) tf_min = 1440;
-         CreateEdit("INP_TF", root_x + 388, row_d_y, 25, 20, IntegerToString(tf_min), CLR_CANVAS_BG, CLR_CYAN_NEON);
-         
-         CreateLabel("LBL_MAX_ORD", root_x + 418, row_d_y + 3, "MAX:", CLR_TEXT_PURE, 8, true);
+        CreateEdit("INP_TF", root_x + 388, row_d_y, 25, 20, IntegerToString(tf_min), CLR_CANVAS_BG, CLR_CYAN_NEON);
+        
+         int max_lbl_x = root_x + 418;
+         if(g_form_tf == PERIOD_M5)
+         {
+            string m1_lbl = g_form_m1_fallback ? "M1: ON" : "M1: OFF";
+            color m1_bg   = g_form_m1_fallback ? CLR_TAB_ACTIVE_BG : CLR_PANEL_BG;
+            color m1_clr  = g_form_m1_fallback ? CLR_BULL_NEON : CLR_TEXT_MED;
+            CreateButton("BTN_TOGGLE_M1", root_x + 415, row_d_y, 45, 20, m1_lbl, m1_bg, m1_clr, m1_clr);
+            max_lbl_x = root_x + 463;
+         }
+         CreateLabel("LBL_MAX_ORD", max_lbl_x, row_d_y + 3, "MAX:", CLR_TEXT_PURE, 8, true);
          string max_ord_str = (g_form_max_orders <= 0) ? "UNL" : IntegerToString(g_form_max_orders);
-         CreateEdit("INP_MAX_ORD", root_x + 448, row_d_y, 30, 20, max_ord_str, CLR_CANVAS_BG, CLR_GOLD_NEON);
+         CreateEdit("INP_MAX_ORD", max_lbl_x + 30, row_d_y, 30, 20, max_ord_str, CLR_CANVAS_BG, CLR_GOLD_NEON);
          string max_btn_lbl = (g_form_max_orders <= 0) ? "UNL" : IntegerToString(g_form_max_orders) + "x";
-         CreateButton("BTN_TOGGLE_MAX_ORD", root_x + 482, row_d_y, 28, 20, max_btn_lbl, CLR_PANEL_BG, CLR_CYAN_NEON, CLR_BORDER_HARD);
+         CreateButton("BTN_TOGGLE_MAX_ORD", max_lbl_x + 65, row_d_y, 28, 20, max_btn_lbl, CLR_PANEL_BG, CLR_CYAN_NEON, CLR_BORDER_HARD);
       }
       else if(g_form_direction == TRADE_DIR_BUY)
       {
