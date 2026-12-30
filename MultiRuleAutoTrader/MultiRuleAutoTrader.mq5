@@ -3033,25 +3033,36 @@ double FormDefaultLotVal(const ENUM_LOT_MODE mode)
    return InpRiskPercent;
 }
 
-void FormSanitizeLotValForMode()
+void SanitizeLotModeVal(ENUM_LOT_MODE &mode, double &val)
 {
-   if(g_form_lot_mode != LOT_FIXED && g_form_lot_mode != LOT_RISK_PCT && g_form_lot_mode != LOT_RISK_MONEY)
-      g_form_lot_mode = InpLotMode;
-   if(g_form_lot_val <= 0.0)
+   if(mode != LOT_FIXED && mode != LOT_RISK_PCT && mode != LOT_RISK_MONEY)
+      mode = InpLotMode;
+   if(val <= 0.0)
    {
-      g_form_lot_val = FormDefaultLotVal(g_form_lot_mode);
+      val = FormDefaultLotVal(mode);
       return;
    }
-   if(g_form_lot_mode == LOT_RISK_MONEY)
+   if(mode == LOT_RISK_MONEY)
    {
-      if(g_form_lot_val < 1.0 || MathAbs(g_form_lot_val - InpFixedLot) < 1e-9)
-         g_form_lot_val = InpRiskMoney;
+      if(val < 1.0 || MathAbs(val - InpFixedLot) < 1e-9)
+         val = InpRiskMoney;
    }
-   else if(g_form_lot_mode == LOT_RISK_PCT)
+   else if(mode == LOT_RISK_PCT)
    {
-      if(g_form_lot_val > 100.0 || MathAbs(g_form_lot_val - InpFixedLot) < 1e-9)
-         g_form_lot_val = InpRiskPercent;
+      if(val > 100.0 || MathAbs(val - InpFixedLot) < 1e-9)
+         val = InpRiskPercent;
    }
+}
+
+void FormSanitizeLotValForMode()
+{
+   SanitizeLotModeVal(g_form_lot_mode, g_form_lot_val);
+}
+
+void SanitizeAllRulesLotValues()
+{
+   for(int i = 0; i < ArraySize(g_rules); i++)
+      SanitizeLotModeVal(g_rules[i].lot_mode, g_rules[i].lot_value);
 }
 
 string FormLotEditText()
@@ -7528,7 +7539,9 @@ void LoadStateFromFile()
             g_form_sig_stoch = (FileReadInteger(handle) == 1);
             g_form_sig_mode  = (ENUM_SIGNAL_MODE)FileReadInteger(handle);
          }
-      }
+     }
+      FormSanitizeLotValForMode();
+      SanitizeAllRulesLotValues();
       FileClose(handle);
    }
 }
@@ -7543,6 +7556,7 @@ int OnInit()
    
    LoadStateFromFile();
    FormSanitizeLotValForMode();
+   SanitizeAllRulesLotValues();
    MigRulesV16TrailCont();
    PrewarmAllRuleStochHandles();
    
@@ -8405,8 +8419,9 @@ void OnChartEvent(const int id,
          g_rules[target_idx].direction           = g_form_direction;
          g_rules[target_idx].risk_reward_ratio   = rr_val;
          g_rules[target_idx].timeframe           = tf_val;
-         g_rules[target_idx].lot_mode            = g_form_lot_mode;
-         g_rules[target_idx].lot_value           = lot_val;
+        g_rules[target_idx].lot_mode            = g_form_lot_mode;
+        g_rules[target_idx].lot_value           = lot_val;
+         SanitizeLotModeVal(g_rules[target_idx].lot_mode, g_rules[target_idx].lot_value);
          g_rules[target_idx].enable_trail_be     = g_form_trail_be_on;
          g_rules[target_idx].enable_trail_sltp   = g_form_trail_sltp_on;
          RuleSyncLegacyTrailFlag(g_rules[target_idx]);
