@@ -2035,7 +2035,7 @@ def check_sl_reverse_stop():
         "FileWriteInteger(handle, 17)",
     ):
         assert tok in src, f"sl_reverse missing: {tok}"
-    assert "signal_mode == SIGNAL_MODE_GRID" in src.split("SlReverseRuleEligible")[1][:400]
+    assert "g_rules[r].signal_mode == SIGNAL_MODE_GRID) return false" in src
     print("test_sl_reverse_stop: OK (chain @ SL, x1.5 risk, UI SL-REV, v17 persist)")
 
 def check_ui_layout_no_overlap():
