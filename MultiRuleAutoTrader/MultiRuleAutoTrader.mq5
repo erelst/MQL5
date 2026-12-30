@@ -7544,7 +7544,7 @@ void OnChartEvent(const int id,
         CaptureFormInputs();
         if(g_editing_rule_idx < 0) g_selected_rule_idx = -1;
         
-         ENUM_TRADE_DIR prev_form_dir = g_form_direction;
+         ENUM_TRADE_DIRECTION prev_form_dir = g_form_direction;
         if(sparam == g_prefix + "BTN_DIR_BOTH") g_form_direction = TRADE_DIR_BOTH;
          else if(sparam == g_prefix + "BTN_DIR_BUY") g_form_direction = TRADE_DIR_BUY;
          else if(sparam == g_prefix + "BTN_DIR_SELL") g_form_direction = TRADE_DIR_SELL;
