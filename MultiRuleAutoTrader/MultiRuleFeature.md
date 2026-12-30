@@ -44,7 +44,7 @@ Ringkasan fitur EA (`MultiRuleAutoTrader.mq5`). Detail operasional: [`multirule_
 
 - Setelah EA membuka posisi market: pasang STOP lawan arah di harga SL posisi, ukuran ~1,5× risiko awal rule (input `InpSlReverseRiskMult`, default ON global).
 - Jika STOP terisi: set SL/TP posisi reverse sesuai rule, lalu pasang lagi STOP lawan di SL baru; berulang hingga TP tercapai atau profit kumulatif siklus ≥ 1R (1:1 risiko awal), termasuk tutup manual/REJ/tanpa TP.
-- Satu pending reverse per rule; tidak aktif untuk mode GRID dan child Detected; toggle SL-REV di tab SIGNAL.
+- Satu pending reverse per rule; tidak aktif untuk mode GRID; aktif pada child Detected (ikut parent); toggle SL-REV di tab SIGNAL.
 
 **Trailing & exit (tab EXIT)**
 
