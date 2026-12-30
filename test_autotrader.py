@@ -2054,6 +2054,7 @@ def check_ui_layout_no_overlap():
     assert "deck_h  = 228;" in src
     assert '"RISK MODE:"' in src and '"LOT MODE:"' not in src
     assert "FormSanitizeLotValForMode()" in src and "FormDefaultLotVal" in src
+    assert "SanitizeAllRulesLotValues()" in src and "void SanitizeLotModeVal" in src
     assert "int row_ae_y = upper_y + 76;" in src  # lot/cycle di tab TRADE
     assert "void ComputeFormDeckLayout" in src
     try:
