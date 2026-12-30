@@ -3002,6 +3002,10 @@ void ApplyGridFormDefaults(const bool detected_parent = false)
 
 void ApplyDetectedParentFormDefaults()
 {
+   g_form_sig_eng      = InpDefaultSigEng;
+   g_form_sig_hmr      = InpDefaultSigHmrSS;
+   g_form_sig_stoch    = InpDefaultSigStochHA;
+   g_form_sig_bound    = InpDefaultSigBoundRepeat;
    g_form_max_orders   = 0;
    g_form_rr           = 1.2;
    g_form_tp_mode      = TP_MODE_RR;
@@ -3044,7 +3048,8 @@ void SanitizeLotModeVal(ENUM_LOT_MODE &mode, double &val)
    }
    if(mode == LOT_RISK_MONEY)
    {
-      if(val < 1.0 || MathAbs(val - InpFixedLot) < 1e-9)
+      // ponytail: jangan timpa nilai user (mis. 15 USC); hanya sisa fixed-lot 0.01
+      if(val <= 0.0 || MathAbs(val - InpFixedLot) < 1e-9)
          val = InpRiskMoney;
    }
    else if(mode == LOT_RISK_PCT)
@@ -3273,23 +3278,34 @@ string DetectedMarkerComment(const int child_idx)
    if(bound == "") bound = "ALL";
    int mo = g_rules[child_idx].max_orders;
    string mo_tag = (mo > 0) ? StringFormat("%dx", mo) : "UNL";
-   string cmt = StringFormat("%s %s %s %s", MR_DET_COMMENT_TAG, bound, tft, mo_tag);
+   string tt_seg = "";
    if(g_rules[child_idx].detected_trade_tp_target > 0.0)
    {
       int dg = (int)SymbolInfoInteger(g_rules[child_idx].symbol, SYMBOL_DIGITS);
-      string tt = DetectedFmtPrice(g_rules[child_idx].detected_trade_tp_target, dg);
-      string extra = StringFormat(" TT:%s", tt);
-      if(StringLen(cmt) + StringLen(extra) <= 31) cmt += extra;
+      tt_seg = StringFormat("TT:%s", DetectedFmtPrice(g_rules[child_idx].detected_trade_tp_target, dg));
+   }
+   string cmt = "";
+   if(tt_seg != "")
+      cmt = StringFormat("%s %s", MR_DET_COMMENT_TAG, tt_seg);
+   else
+      cmt = StringFormat("%s %s %s %s", MR_DET_COMMENT_TAG, bound, tft, mo_tag);
+   if(StringLen(cmt) > 31)
+   {
+      if(tt_seg != "")
+         cmt = StringFormat("%s %s", MR_DET_COMMENT_TAG, tt_seg);
+      else
+         cmt = StringFormat("%s %s %s", MR_DET_COMMENT_TAG, bound, mo_tag);
    }
    if(StringLen(cmt) > 31)
    {
-      cmt = StringFormat("%s %s %s", bound, tft, mo_tag);
-      if(StringLen(cmt) > 31)
+      if(tt_seg != "")
       {
-         cmt = StringFormat("%s %s", bound, mo_tag);
+         cmt = tt_seg;
          if(StringLen(cmt) > 31)
             cmt = StringSubstr(cmt, 0, 31);
       }
+      else if(StringLen(cmt) > 31)
+         cmt = StringSubstr(cmt, 0, 31);
    }
    if(StringLen(cmt) < 3)
       cmt = MR_DET_COMMENT_TAG;
@@ -3932,6 +3948,8 @@ void DetectedTryAdoptManualPending(const ulong order_ticket)
       g_rules[child_idx].detected_marker_price = DetectedMarkerPriceForChild(child_idx, atr_full);
       if(!DetectedPlaceMarkerPending(child_idx))
          PrintFormat("Detected: parent #%d child #%d penanda gagal err=%d %s", p + 1, child_idx + 1, GetLastError(), m_trade.ResultRetcodeDescription());
+      else
+         DetectedRefreshMarkerPending(child_idx);
       SyncTrackingConfigForRule(child_idx);
       any = true;
       PrintFormat("Detected: parent #%d child #%d %s bound=%s tf=%s mo=%dx marker=%I64u",
@@ -6711,7 +6729,7 @@ void SaveStateToFile()
    if(handle != INVALID_HANDLE)
    {
       FileWriteInteger(handle, g_master_power_enabled ? 1 : 0);
-      FileWriteInteger(handle, 17); // v17 sl_reverse_stop per rule
+      FileWriteInteger(handle, 18); // v18 form sig_bound + sl_reverse per rule
       
       int total_rules = ArraySize(g_rules);
       FileWriteInteger(handle, total_rules);
@@ -6928,6 +6946,7 @@ void SaveStateToFile()
       FileWriteInteger(handle, g_push_notify_sl ? 1 : 0);
       FileWriteInteger(handle, g_push_notify_tp ? 1 : 0);
       FileWriteInteger(handle, g_form_sl_reverse ? 1 : 0);
+      FileWriteInteger(handle, g_form_sig_bound ? 1 : 0);
       FileWriteInteger(handle, g_push_notify_partial ? 1 : 0);
 
       FileClose(handle);
@@ -7452,11 +7471,20 @@ void LoadStateFromFile()
                               g_push_notify_open = (FileReadInteger(handle) == 1);
                               g_push_notify_sl = (FileReadInteger(handle) == 1);
                               g_push_notify_tp = (FileReadInteger(handle) == 1);
-                              g_push_notify_partial = (FileReadInteger(handle) == 1);
+                              if(state_ver < 17)
+                                 g_push_notify_partial = (FileReadInteger(handle) == 1);
                               FormSyncLegacyTrailOn();
                            }
                            if(state_ver >= 17 && !FileIsEnding(handle))
                               g_form_sl_reverse = (FileReadInteger(handle) == 1);
+                           else
+                              g_form_sl_reverse = InpSlReverseStopOn;
+                           if(state_ver >= 18 && !FileIsEnding(handle))
+                              g_form_sig_bound = (FileReadInteger(handle) == 1);
+                           else if(state_ver >= 9)
+                              g_form_sig_bound = InpDefaultSigBoundRepeat;
+                           if(state_ver >= 17 && !FileIsEnding(handle))
+                              g_push_notify_partial = (FileReadInteger(handle) == 1);
                         }
                      }
                      else
@@ -7898,6 +7926,14 @@ void OnChartEvent(const int id,
          CreateDashboardUI();
          return;
       }
+      else if(sparam == g_prefix + "BTN_TOGGLE_SL_REV")
+      {
+         CaptureFormInputs();
+         if(g_editing_rule_idx < 0) g_selected_rule_idx = -1;
+         g_form_sl_reverse = !g_form_sl_reverse;
+         CreateDashboardUI();
+         return;
+      }
       else if(sparam == g_prefix + "BTN_SIG_STOCH")
       {
          CaptureFormInputs();
@@ -8223,6 +8259,7 @@ void OnChartEvent(const int id,
          else if(tf_input == 1440) tf_val = PERIOD_D1;
          
          double lot_val = ParseDoubleClean(ObjectGetString(0, g_prefix + "INP_LOT", OBJPROP_TEXT));
+         if(lot_val <= 0 && g_form_lot_val > 0) lot_val = g_form_lot_val;
          if(lot_val <= 0) lot_val = FormDefaultLotVal(g_form_lot_mode);
          
          double trail_dist = ParseDoubleClean(ObjectGetString(0, g_prefix + "INP_TRAIL_DIST", OBJPROP_TEXT));
@@ -8528,8 +8565,12 @@ void OnChartEvent(const int id,
                InitDetectedFields(g_rules[target_idx]);
          }
         
-        g_selected_rule_idx = target_idx;
+        if(is_edit_existing)
+            g_selected_rule_idx = target_idx;
+         else
+            g_selected_rule_idx = -1;
          g_editing_rule_idx  = -1;
+         g_form_lot_val      = lot_val;
          SyncTrackingConfigForRule(target_idx);
          if(IsDetectedParentRule(target_idx))
             DetectedSyncChildrenConfigFromParent(target_idx, true);

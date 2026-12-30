@@ -56,7 +56,11 @@ def apply_non_detected_form_defaults() -> dict:
 def apply_detected_parent_form_defaults() -> dict:
     cm = 2
     _, cont = form_sync_cont_from_mode(cm)
-    return {"cont_mode": cm, "continuation": cont}
+    return {
+        "cont_mode": cm,
+        "continuation": cont,
+        "sig_bound": INP_BOUND,
+    }
 
 
 def form_cycle_cont_mode(cont_mode: int, direction: int) -> tuple[int, bool]:
