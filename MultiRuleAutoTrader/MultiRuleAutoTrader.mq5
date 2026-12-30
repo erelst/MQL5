@@ -1886,7 +1886,6 @@ void SlReversePlaceOpposite(const int r, const string sym, const ENUM_POSITION_T
    m_symbol_info.RefreshRates();
    double ask = m_symbol_info.Ask();
    double bid = m_symbol_info.Bid();
-   double spread = MathMax(0.0, ask - bid);
    int digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
    double pt = SymbolInfoDouble(sym, SYMBOL_POINT);
    if(pt <= 0.0) pt = 0.00001;
@@ -1895,7 +1894,6 @@ void SlReversePlaceOpposite(const int r, const string sym, const ENUM_POSITION_T
 
    bool rev_is_buy = (entry_dir == POSITION_TYPE_SELL);
    ENUM_ORDER_TYPE stop_type = rev_is_buy ? ORDER_TYPE_BUY_STOP : ORDER_TYPE_SELL_STOP;
-   ENUM_POSITION_TYPE rev_pt = rev_is_buy ? POSITION_TYPE_BUY : POSITION_TYPE_SELL;
 
    double trigger_p = NormalizeDouble(sl_price, digits);
    if(rev_is_buy)
@@ -1909,18 +1907,7 @@ void SlReversePlaceOpposite(const int r, const string sym, const ENUM_POSITION_T
 
    double mult = MathMax(1.0, InpSlReverseRiskMult);
    double lot_base = (g_rules[r].sl_rev_chain && g_rules[r].sl_rev_base_lot > 0.0) ? g_rules[r].sl_rev_base_lot : base_lot_sum;
-   double rev_lot = 0.0;
-   if(g_rules[r].lot_mode == LOT_FIXED)
-      rev_lot = NormalizeLotSize(sym, lot_base * mult);
-   else
-   {
-      double risk_val = g_rules[r].lot_value * mult;
-      double est_sl = ComputeStopLossPrice(sym, g_rules[r].timeframe, rev_pt, trigger_p, trigger_p, spread, digits,
-                                           g_rules[r].sl_mode, g_rules[r].sl_value, g_rules[r].sl_target_buy, g_rules[r].sl_target_sell, r);
-      if(est_sl <= 0.0 || MathAbs(trigger_p - est_sl) <= 0.0)
-         est_sl = NormalizeDouble(rev_is_buy ? (trigger_p - min_stop) : (trigger_p + min_stop), digits);
-      rev_lot = CalculateLotSize(sym, g_rules[r].lot_mode, risk_val, trigger_p, est_sl);
-   }
+   double rev_lot = NormalizeLotSize(sym, lot_base * mult);
    if(rev_lot <= 0.0) return;
 
    SlReverseCancelForRule(r, sym);
@@ -3278,35 +3265,20 @@ string DetectedMarkerComment(const int child_idx)
    if(bound == "") bound = "ALL";
    int mo = g_rules[child_idx].max_orders;
    string mo_tag = (mo > 0) ? StringFormat("%dx", mo) : "UNL";
-   string tt_seg = "";
-   if(g_rules[child_idx].detected_trade_tp_target > 0.0)
+   bool has_tt = (g_rules[child_idx].detected_trade_tp_target > 0.0);
+   string cmt = StringFormat("%s %s %s %s", MR_DET_COMMENT_TAG, bound, tft, mo_tag);
+   if(has_tt)
    {
-      int dg = (int)SymbolInfoInteger(g_rules[child_idx].symbol, SYMBOL_DIGITS);
-      tt_seg = StringFormat("TT:%s", DetectedFmtPrice(g_rules[child_idx].detected_trade_tp_target, dg));
-   }
-   string cmt = "";
-   if(tt_seg != "")
-      cmt = StringFormat("%s %s", MR_DET_COMMENT_TAG, tt_seg);
-   else
-      cmt = StringFormat("%s %s %s %s", MR_DET_COMMENT_TAG, bound, tft, mo_tag);
-   if(StringLen(cmt) > 31)
-   {
-      if(tt_seg != "")
-         cmt = StringFormat("%s %s", MR_DET_COMMENT_TAG, tt_seg);
-      else
-         cmt = StringFormat("%s %s %s", MR_DET_COMMENT_TAG, bound, mo_tag);
+      string with_tt = cmt + " TT";
+      if(StringLen(with_tt) <= 31)
+         cmt = with_tt;
    }
    if(StringLen(cmt) > 31)
-   {
-      if(tt_seg != "")
-      {
-         cmt = tt_seg;
-         if(StringLen(cmt) > 31)
-            cmt = StringSubstr(cmt, 0, 31);
-      }
-      else if(StringLen(cmt) > 31)
-         cmt = StringSubstr(cmt, 0, 31);
-   }
+      cmt = StringFormat("%s %s %s", MR_DET_COMMENT_TAG, bound, mo_tag);
+   if(has_tt && StringLen(cmt) + 3 <= 31)
+      cmt = cmt + " TT";
+   if(StringLen(cmt) > 31)
+      cmt = StringSubstr(cmt, 0, 31);
    if(StringLen(cmt) < 3)
       cmt = MR_DET_COMMENT_TAG;
    return cmt;
@@ -6605,6 +6577,11 @@ void UpdateDashboardUI()
          tp_part = "TGT";
       else
          tp_part = FormatFloatClean(g_rules[i].risk_reward_ratio, 2);
+      if(is_child && g_rules[i].detected_trade_tp_target > 0.0)
+      {
+         int tp_dg = (int)SymbolInfoInteger(g_rules[i].symbol, SYMBOL_DIGITS);
+         tp_part = DetectedFmtPrice(g_rules[i].detected_trade_tp_target, tp_dg);
+      }
          
       string sltp_disp = sl_part + ":" + tp_part;
       

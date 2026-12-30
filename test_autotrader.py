@@ -1881,7 +1881,8 @@ def check_detected_mode_manual_pending():
     assert "FileWriteInteger(handle, 13);" in src or "FileWriteInteger(handle, 14);" in src or "FileWriteInteger(handle, 15);" in src or "FileWriteInteger(handle, 16);" in src or "FileWriteInteger(handle, 17);" in src or "FileWriteInteger(handle, 18);" in src
     assert "state_ver >= 12" in src and "detected_race_winner" in src
     assert "DetectedPurgeChildrenBySourceId" in src and "DetectedRuleTfTag" in src
-    assert 'StringFormat("TT:%s"' in src.split("string DetectedMarkerComment")[1][:1500]
+    dmc = src.split("string DetectedMarkerComment")[1][:1200]
+    assert 'cmt + " TT"' in dmc and "has_tt" in dmc
     assert "DetectedRunDeferredPurge" in src and "g_detected_deferred_purge_sid" in src
     assert "DetectedFindChildByParentLevel" in src and "kuota max order" in src
     assert "DetectedSymbolsMatch" in src and "DetectedPendingRangeMatchesChild" in src
@@ -2045,6 +2046,14 @@ def check_sl_reverse_stop():
     assert "IsDetectedChildRule" not in el
     assert "sl_reverse_stop       = g_rules[parent_idx].sl_reverse_stop" in src
     assert "g_form_sig_bound    = InpDefaultSigBoundRepeat" in src.split("void ApplyDetectedParentFormDefaults")[1][:1200]
+    plc = src.split(
+        "void SlReversePlaceOpposite(const int r, const string sym, const ENUM_POSITION_TYPE entry_dir,\n"
+        "                            const double sl_price, const ulong cycle_id, const double base_lot_sum)\n{",
+        1,
+    )[1].split("void SlReverseTryPlaceAfterEntry", 1)[0]
+    assert "NormalizeLotSize(sym, lot_base * mult)" in plc
+    assert "CalculateLotSize(sym, g_rules[r].lot_mode" not in plc
+    assert "is_child && g_rules[i].detected_trade_tp_target" in src
     print("test_sl_reverse_stop: OK (chain, SL-REV toggle, BDx2 persist v18)")
 
 def check_ui_layout_no_overlap():
