@@ -1,0 +1,77 @@
+# MultiRule Auto Trader — daftar fitur
+
+Ringkasan fitur EA (`MultiRuleAutoTrader.mq5`). Detail operasional: [`multirule_user_manual.md`](../multirule_user_manual.md).
+
+- Banyak aturan independen dari satu chart: simbol, TF, arah, lot, RR, bound, sinyal, trail, dan kuota order berbeda per rule.
+- Tabel rule dengan sort kolom, ACTIVE/PAUSED, EDIT/DEL; state form persist setelah Add/Update; tombol DEFAULT reset form.
+- ALL ACTIVE / ALL PAUSED global; persist per akun (`EAT_MultiRules_<login>.bin`, format v17).
+- Magic Number khusus EA; posisi manual/EA lain tidak dikelola (kecuali alur Detected untuk pending manual).
+- Auto-adopt posisi EA setelah reload terminal; resolver tiket order ↔ posisi (hedging/market execution).
+
+**Arah & entri**
+
+- Arah BUY ONLY, SELL ONLY, BOTH, atau DETECTED (parent scanner pending manual).
+- Sequential vs continuation: OFF, CONT ON, CONT NoBE (NoBE default Detected; reversal umum OFF/ON saja).
+- Entry delay: % progress lilin TF (default 30%, 0% = awal lilin) atau TF CLOSE.
+- Multi-TP: beberapa tier lot/TP per sinyal; kuota MAX orders per rule.
+- Start Guard: timer atau jam WIB sebelum rule boleh entri.
+
+**Sinyal reversal (tab SIGNAL)**
+
+- Mode ANY (OR), COMBO (konfirmasi ganda + STOCH+HA), atau GRID (bab terpisah).
+- ENG (engulfing), HMR/SS (hammer/shooting star proporsional + SL ATR), STOCH+HA (termasuk lookback M1 untuk TF ≥ M5).
+- BDx2: 2× keluar bound searah lalu masuk lagi; ANY = close biasa, COMBO = BDx2+HA; ikut DELAY MODE.
+- Toggle sinyal per rule; SL-REV ON/OFF per rule (rantai stop kebalikan, lihat EXIT/pengaman).
+
+**Price bound**
+
+- BUY/SELL bound: operator (`<`, `>`, `<=`, `>=`) atau rentang min–max (urutan bolak-balik valid).
+- Grace 1,5× TF setelah keluar bound jika harga pernah masuk bound; reset saat kembali masuk.
+- Post-loss lock arah (kunci SL siklus setelah rugi per arah).
+
+**Lot & risiko**
+
+- Lot FIXED, % risk balance, atau nominal money; normalisasi step/min/max broker.
+- ENTRY MULT (tier lot); clamp margin (max affordable) dan retry saat margin kurang.
+
+**SL / TP**
+
+- SL: %/pips, ATR %, range, target harga, atau DYNAMIC (per rule).
+- TP: RR, pips, target harga, atau No TP; spread-aware pada perhitungan TP.
+- Swap SL/TP di UI; komentar broker entri ≤ 31 karakter dengan kode sinyal/tier.
+
+**SL reverse stop (ExpV2-style)**
+
+- Setelah EA membuka posisi market: pasang STOP lawan arah di harga SL posisi, ukuran ~1,5× risiko awal rule (input `InpSlReverseRiskMult`, default ON global).
+- Jika STOP terisi: set SL/TP posisi reverse sesuai rule, lalu pasang lagi STOP lawan di SL baru; berulang hingga TP tercapai atau profit kumulatif siklus ≥ 1R (1:1 risiko awal), termasuk tutup manual/REJ/tanpa TP.
+- Satu pending reverse per rule; tidak aktif untuk mode GRID dan child Detected; toggle SL-REV di tab SIGNAL.
+
+**Trailing & exit (tab EXIT)**
+
+- Trail EWMA True Range: RelVol, BE proximity atau BE profit (snapshot TR saat open), TP extend, post-extend triple defense (floor, decaying TP, rejection kill-switch standalone).
+- Split toggle trail: BE, SLTP, REJ KS; legacy trail flag disinkronkan.
+- Partial close: money, % reward, atau fixed lot; proporsional multi-TP; gate minimal 1R floating.
+- Delay close % TF untuk evaluasi trail.
+
+**Mode GRID**
+
+- Basket grid + martingale dalam price bound; max layer, step ATR, expand, basket TP/trail, cut/block thrust, emergency SL basket, counter-layer opsional.
+- Form tab disesuaikan (bukan SL/TP reversal per tiket).
+
+**Detected Mode**
+
+- Parent DETECTED scan pending manual (magic 0) → child rule dengan bound dari pending, handoff marker 2×/0,5× ATR, race multi-parent, simbol ALL atau tunggal.
+- Default parent: CONT NoBE, RR 1.2, trail off, partial off, delay TF close; sinkron config ke child.
+- Purge/deferred cleanup child; penanda tidak digeser sembarangan saat re-attach dalam bound/grace.
+
+**Notifikasi**
+
+- Push per jenis di header: OPEN, SL, TP, PARTIAL (persist); Alert + Experts log.
+- Preview form kanan: simulasi sinyal/trail; layout deck seragam tab TRADE/SIGNAL/EXIT.
+
+**Lain-lain**
+
+- TF CLOSE gate bersama detektor sinyal; rule baru skip satu lilin pertama setelah aktif.
+- Bound repeat instant re-entry (BDx2 combo path) dengan gate OnTick.
+- OnTrade: notifikasi SL/TP hit; integrasi rantai SL-REV on deal.
+- UI form ber-tab (TRADE / SIGNAL / EXIT); arah Detected vs non-Detected dengan default form dinamis (CONT, BDx2 migrasi).
