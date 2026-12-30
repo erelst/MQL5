@@ -724,68 +724,9 @@ string FormatEntryBrokerComment(int rule_no, string sig_code, int tier_idx, int 
 double GetMaxAffordableLot(const string sym, const ENUM_ORDER_TYPE order_type, const double price, const double requested_lot);
 void SlReverseCancelForRule(const int r, const string sym);
 void SlReverseEndChain(const int r, const string sym);
-
+bool SlReverseRuleEligible(const int r);
 void SlReversePlaceOpposite(const int r, const string sym, const ENUM_POSITION_TYPE entry_dir,
-                            const double sl_price, const ulong cycle_id, const double base_lot_sum)
-{
-   if(!SlReverseRuleEligible(r) || sl_price <= 0.0 || base_lot_sum <= 0.0) return;
-   if(!m_symbol_info.Name(sym)) return;
-   m_symbol_info.RefreshRates();
-   double ask = m_symbol_info.Ask();
-   double bid = m_symbol_info.Bid();
-   double spread = MathMax(0.0, ask - bid);
-   int digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
-   double pt = SymbolInfoDouble(sym, SYMBOL_POINT);
-   if(pt <= 0.0) pt = 0.00001;
-   long stops_lvl = SymbolInfoInteger(sym, SYMBOL_TRADE_STOPS_LEVEL);
-   double min_stop = (stops_lvl * pt) + (2.0 * pt);
-
-   bool rev_is_buy = (entry_dir == POSITION_TYPE_SELL);
-   ENUM_ORDER_TYPE stop_type = rev_is_buy ? ORDER_TYPE_BUY_STOP : ORDER_TYPE_SELL_STOP;
-   ENUM_POSITION_TYPE rev_pt = rev_is_buy ? POSITION_TYPE_BUY : POSITION_TYPE_SELL;
-
-   double trigger_p = NormalizeDouble(sl_price, digits);
-   if(rev_is_buy)
-   {
-      if(trigger_p < ask + min_stop) trigger_p = NormalizeDouble(ask + min_stop, digits);
-   }
-   else
-   {
-      if(trigger_p > bid - min_stop) trigger_p = NormalizeDouble(bid - min_stop, digits);
-   }
-
-   double mult = MathMax(1.0, InpSlReverseRiskMult);
-   double lot_base = (g_rules[r].sl_rev_chain && g_rules[r].sl_rev_base_lot > 0.0) ? g_rules[r].sl_rev_base_lot : base_lot_sum;
-   double rev_lot = 0.0;
-   if(g_rules[r].lot_mode == LOT_FIXED)
-      rev_lot = NormalizeLotSize(sym, lot_base * mult);
-   else
-   {
-      double risk_val = g_rules[r].lot_value * mult;
-      double est_sl = ComputeStopLossPrice(sym, g_rules[r].timeframe, rev_pt, trigger_p, trigger_p, spread, digits,
-                                           g_rules[r].sl_mode, g_rules[r].sl_value, g_rules[r].sl_target_buy, g_rules[r].sl_target_sell, r);
-      if(est_sl <= 0.0 || MathAbs(trigger_p - est_sl) <= 0.0)
-         est_sl = NormalizeDouble(rev_is_buy ? (trigger_p - min_stop) : (trigger_p + min_stop), digits);
-      rev_lot = CalculateLotSize(sym, g_rules[r].lot_mode, risk_val, trigger_p, est_sl);
-   }
-   if(rev_lot <= 0.0) return;
-
-   SlReverseCancelForRule(r, sym);
-   m_trade.SetExpertMagicNumber(InpMagicNumber);
-   m_trade.SetDeviationInPoints(InpSlippage);
-   m_trade.SetTypeFilling(ResolveSymbolFillingMode(sym));
-   rev_lot = GetMaxAffordableLot(sym, stop_type, trigger_p, rev_lot);
-   string cmt = StringFormat("R%d REV G%u", r + 1, (uint)(cycle_id % 1000000000u));
-   bool ok = rev_is_buy
-      ? m_trade.BuyStop(rev_lot, trigger_p, sym, 0.0, 0.0, ORDER_TIME_GTC, 0, cmt)
-      : m_trade.SellStop(rev_lot, trigger_p, sym, 0.0, 0.0, ORDER_TIME_GTC, 0, cmt);
-   if(ok)
-      PrintFormat("[SL-REV STOP] Rule #%d %s %s @ %.5f lot=%.2f (x%.2f risk)",
-                  r + 1, sym, rev_is_buy ? "BUY_STOP" : "SELL_STOP", trigger_p, rev_lot, mult);
-   else
-      PrintFormat("[SL-REV STOP FAIL] Rule #%d %s err=%d %s", r + 1, sym, m_trade.ResultRetcode(), m_trade.ResultRetcodeDescription());
-}
-
+                            const double sl_price, const ulong cycle_id, const double base_lot_sum);
 void SlReverseTryPlaceAfterEntry(const int r, const string sym, const ENUM_POSITION_TYPE entry_dir,
                                  const double sl_price, const double entry_price, const double entry_lot_sum, const ulong cycle_id);
 void SlReverseOnTradeDeal(const ulong deal_ticket);
@@ -1934,8 +1875,69 @@ void SlReverseCancelForRule(const int r, const string sym)
       if(ot != ORDER_TYPE_BUY_STOP && ot != ORDER_TYPE_SELL_STOP) continue;
       string cmt = OrderGetString(ORDER_COMMENT);
       if(!SlReverseCommentMatchesRule(cmt, rn)) continue;
-      m_trade.OrderDelete(t);
+     m_trade.OrderDelete(t);
+  }
+}
+
+void SlReversePlaceOpposite(const int r, const string sym, const ENUM_POSITION_TYPE entry_dir,
+                            const double sl_price, const ulong cycle_id, const double base_lot_sum)
+{
+   if(!SlReverseRuleEligible(r) || sl_price <= 0.0 || base_lot_sum <= 0.0) return;
+   if(!m_symbol_info.Name(sym)) return;
+   m_symbol_info.RefreshRates();
+   double ask = m_symbol_info.Ask();
+   double bid = m_symbol_info.Bid();
+   double spread = MathMax(0.0, ask - bid);
+   int digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
+   double pt = SymbolInfoDouble(sym, SYMBOL_POINT);
+   if(pt <= 0.0) pt = 0.00001;
+   long stops_lvl = SymbolInfoInteger(sym, SYMBOL_TRADE_STOPS_LEVEL);
+   double min_stop = (stops_lvl * pt) + (2.0 * pt);
+
+   bool rev_is_buy = (entry_dir == POSITION_TYPE_SELL);
+   ENUM_ORDER_TYPE stop_type = rev_is_buy ? ORDER_TYPE_BUY_STOP : ORDER_TYPE_SELL_STOP;
+   ENUM_POSITION_TYPE rev_pt = rev_is_buy ? POSITION_TYPE_BUY : POSITION_TYPE_SELL;
+
+   double trigger_p = NormalizeDouble(sl_price, digits);
+   if(rev_is_buy)
+   {
+      if(trigger_p < ask + min_stop) trigger_p = NormalizeDouble(ask + min_stop, digits);
    }
+   else
+   {
+      if(trigger_p > bid - min_stop) trigger_p = NormalizeDouble(bid - min_stop, digits);
+   }
+
+   double mult = MathMax(1.0, InpSlReverseRiskMult);
+   double lot_base = (g_rules[r].sl_rev_chain && g_rules[r].sl_rev_base_lot > 0.0) ? g_rules[r].sl_rev_base_lot : base_lot_sum;
+   double rev_lot = 0.0;
+   if(g_rules[r].lot_mode == LOT_FIXED)
+      rev_lot = NormalizeLotSize(sym, lot_base * mult);
+   else
+   {
+      double risk_val = g_rules[r].lot_value * mult;
+      double est_sl = ComputeStopLossPrice(sym, g_rules[r].timeframe, rev_pt, trigger_p, trigger_p, spread, digits,
+                                           g_rules[r].sl_mode, g_rules[r].sl_value, g_rules[r].sl_target_buy, g_rules[r].sl_target_sell, r);
+      if(est_sl <= 0.0 || MathAbs(trigger_p - est_sl) <= 0.0)
+         est_sl = NormalizeDouble(rev_is_buy ? (trigger_p - min_stop) : (trigger_p + min_stop), digits);
+      rev_lot = CalculateLotSize(sym, g_rules[r].lot_mode, risk_val, trigger_p, est_sl);
+   }
+   if(rev_lot <= 0.0) return;
+
+   SlReverseCancelForRule(r, sym);
+   m_trade.SetExpertMagicNumber(InpMagicNumber);
+   m_trade.SetDeviationInPoints(InpSlippage);
+   m_trade.SetTypeFilling(ResolveSymbolFillingMode(sym));
+   rev_lot = GetMaxAffordableLot(sym, stop_type, trigger_p, rev_lot);
+   string cmt = StringFormat("R%d REV G%u", r + 1, (uint)(cycle_id % 1000000000u));
+   bool ok = rev_is_buy
+      ? m_trade.BuyStop(rev_lot, trigger_p, sym, 0.0, 0.0, ORDER_TIME_GTC, 0, cmt)
+      : m_trade.SellStop(rev_lot, trigger_p, sym, 0.0, 0.0, ORDER_TIME_GTC, 0, cmt);
+   if(ok)
+      PrintFormat("[SL-REV STOP] Rule #%d %s %s @ %.5f lot=%.2f (x%.2f risk)",
+                  r + 1, sym, rev_is_buy ? "BUY_STOP" : "SELL_STOP", trigger_p, rev_lot, mult);
+   else
+      PrintFormat("[SL-REV STOP FAIL] Rule #%d %s err=%d %s", r + 1, sym, m_trade.ResultRetcode(), m_trade.ResultRetcodeDescription());
 }
 
 void SlReverseTryPlaceAfterEntry(const int r, const string sym, const ENUM_POSITION_TYPE entry_dir,
@@ -8646,6 +8648,71 @@ void OnTimer()
 {
    ProcessDetectedModeEngine();
    DetectedRunDeferredPurge();
+}
+
+void SlReverseOnTradeDeal(const ulong deal_ticket)
+{
+   if(deal_ticket == 0 || !HistoryDealSelect(deal_ticket)) return;
+   if((ulong)HistoryDealGetInteger(deal_ticket, DEAL_MAGIC) != InpMagicNumber) return;
+   string sym = HistoryDealGetString(deal_ticket, DEAL_SYMBOL);
+   string cmt = HistoryDealGetString(deal_ticket, DEAL_COMMENT);
+   int r = SlReverseParseRuleNo(cmt);
+   if(r < 0 || r >= ArraySize(g_rules)) return;
+   long dent = HistoryDealGetInteger(deal_ticket, DEAL_ENTRY);
+
+   if(dent == DEAL_ENTRY_IN)
+   {
+      if(StringFind(cmt, "REV") < 0) return;
+      if(!SlReverseRuleEligible(r) || !g_rules[r].sl_rev_chain) return;
+      ulong pos_id = (ulong)HistoryDealGetInteger(deal_ticket, DEAL_POSITION_ID);
+      ulong pos_tkt = pos_id;
+      for(int i = PositionsTotal() - 1; i >= 0; i--)
+      {
+         ulong t = PositionGetTicket(i);
+         if(t > 0 && PositionSelectByTicket(t) && (ulong)PositionGetInteger(POSITION_IDENTIFIER) == pos_id)
+         {
+            pos_tkt = t;
+            break;
+         }
+      }
+      SlReverseEnsurePositionSlTp(r, pos_tkt);
+      double sl = 0.0;
+      if(PositionSelectByTicket(pos_tkt))
+      {
+         sl = PositionGetDouble(POSITION_SL);
+         ENUM_POSITION_TYPE pt = (ENUM_POSITION_TYPE)PositionGetInteger(POSITION_TYPE);
+         if(sl > 0.0)
+            SlReversePlaceOpposite(r, sym, pt, sl, g_rules[r].sl_rev_cycle_id, g_rules[r].sl_rev_base_lot);
+      }
+      return;
+   }
+
+   if(dent != DEAL_ENTRY_OUT && dent != DEAL_ENTRY_INOUT && dent != DEAL_ENTRY_OUT_BY) return;
+   if(!g_rules[r].sl_rev_chain) return;
+   if(!SlReverseDealCommentMatchesChain(cmt, r, g_rules[r].sl_rev_cycle_id)) return;
+   long dr = HistoryDealGetInteger(deal_ticket, DEAL_REASON);
+   double pnl = HistoryDealGetDouble(deal_ticket, DEAL_PROFIT)
+              + HistoryDealGetDouble(deal_ticket, DEAL_SWAP)
+              + HistoryDealGetDouble(deal_ticket, DEAL_COMMISSION);
+   g_rules[r].sl_rev_cycle_pnl += pnl;
+   if(dr == DEAL_REASON_TP)
+   {
+      SlReverseEndChain(r, sym);
+      return;
+   }
+   if(SlReverseCountOpenChain(r) > 0) return;
+   bool has_rev = false;
+   for(int j = OrdersTotal() - 1; j >= 0; j--)
+   {
+      ulong ot = OrderGetTicket(j);
+      if(ot == 0 || OrderGetString(ORDER_SYMBOL) != sym) continue;
+      if((ulong)OrderGetInteger(ORDER_MAGIC) != InpMagicNumber) continue;
+      string oc = OrderGetString(ORDER_COMMENT);
+      if(SlReverseCommentMatchesRule(oc, r + 1)) { has_rev = true; break; }
+   }
+   if(has_rev) return;
+   if(g_rules[r].sl_rev_cycle_pnl + 1e-6 >= g_rules[r].sl_rev_1r_money)
+      SlReverseEndChain(r, sym);
 }
 
 void OnTradeTransaction(const MqlTradeTransaction& trans,
