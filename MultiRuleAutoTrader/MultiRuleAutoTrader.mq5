@@ -3026,6 +3026,41 @@ void FormSyncContFromMode()
    g_form_continuation = (g_form_cont_mode > 0);
 }
 
+double FormDefaultLotVal(const ENUM_LOT_MODE mode)
+{
+   if(mode == LOT_FIXED) return InpFixedLot;
+   if(mode == LOT_RISK_MONEY) return InpRiskMoney;
+   return InpRiskPercent;
+}
+
+void FormSanitizeLotValForMode()
+{
+   if(g_form_lot_mode != LOT_FIXED && g_form_lot_mode != LOT_RISK_PCT && g_form_lot_mode != LOT_RISK_MONEY)
+      g_form_lot_mode = InpLotMode;
+   if(g_form_lot_val <= 0.0)
+   {
+      g_form_lot_val = FormDefaultLotVal(g_form_lot_mode);
+      return;
+   }
+   if(g_form_lot_mode == LOT_RISK_MONEY)
+   {
+      if(g_form_lot_val < 1.0 || MathAbs(g_form_lot_val - InpFixedLot) < 1e-9)
+         g_form_lot_val = InpRiskMoney;
+   }
+   else if(g_form_lot_mode == LOT_RISK_PCT)
+   {
+      if(g_form_lot_val > 100.0 || MathAbs(g_form_lot_val - InpFixedLot) < 1e-9)
+         g_form_lot_val = InpRiskPercent;
+   }
+}
+
+string FormLotEditText()
+{
+   if(g_form_lot_mode == LOT_RISK_PCT)
+      return DoubleToString(g_form_lot_val, 1);
+   return DoubleToString(g_form_lot_val, 2);
+}
+
 bool FormDirectionIsDetectedParent()
 {
    return (g_form_direction == TRADE_DIR_DETECTED);
@@ -3049,6 +3084,8 @@ void ApplyNonDetectedFormDefaults()
    g_form_sig_hmr      = InpDefaultSigHmrSS;
    g_form_sig_stoch    = InpDefaultSigStochHA;
    g_form_sig_bound    = InpDefaultSigBoundRepeat;
+   g_form_lot_mode     = InpLotMode;
+   g_form_lot_val      = FormDefaultLotVal(InpLotMode);
 }
 
 void FormCycleContMode()
@@ -5590,7 +5627,7 @@ void CreateDashboardUI()
 
    // Row A2: Lot / cycle (eks tab CYCLE — digabung agar tab sparse tidak kosong)
    int row_ae_y = upper_y + 76;
-   CreateLabel("LBL_LOT_MODE", root_x + 22, row_ae_y + 3, "LOT MODE:", CLR_TEXT_PURE, 8, true);
+   CreateLabel("LBL_LOT_MODE", root_x + 22, row_ae_y + 3, "RISK MODE:", CLR_TEXT_PURE, 8, true);
    string cur_code_a2 = AccountInfoString(ACCOUNT_CURRENCY);
    if(cur_code_a2 == "") cur_code_a2 = "USD";
    string lot_mode_str_a2 = "FIXED LOT";
@@ -5606,7 +5643,8 @@ void CreateDashboardUI()
       lot_mode_clr_a2 = CLR_BULL_NEON;
    }
    CreateButton("BTN_TOGGLE_LOT_MODE", root_x + 85, row_ae_y, 75, 20, lot_mode_str_a2, CLR_CANVAS_BG, lot_mode_clr_a2, CLR_BORDER_HARD);
-   CreateEdit("INP_LOT", root_x + 165, row_ae_y, 50, 20, DoubleToString(g_form_lot_val, 2), CLR_CANVAS_BG, CLR_TEXT_PURE);
+   FormSanitizeLotValForMode();
+   CreateEdit("INP_LOT", root_x + 165, row_ae_y, 50, 20, FormLotEditText(), CLR_CANVAS_BG, CLR_TEXT_PURE);
    if(!form_grid_sig)
    {
       CreateLabel("LBL_ENTRI_MULT", root_x + 225, row_ae_y + 3, "ENTRY MULT:", CLR_TEXT_PURE, 8, true);
@@ -6887,7 +6925,7 @@ void LoadStateFromFile()
       g_rules[0].risk_reward_ratio = InpRiskRewardRatio;
       g_rules[0].timeframe         = InpTimeframe;
       g_rules[0].lot_mode          = InpLotMode;
-      g_rules[0].lot_value         = (InpLotMode == LOT_FIXED) ? InpFixedLot : InpRiskPercent;
+     g_rules[0].lot_value         = (InpLotMode == LOT_FIXED) ? InpFixedLot : (InpLotMode == LOT_RISK_MONEY ? InpRiskMoney : InpRiskPercent);
       g_rules[0].enable_trail      = InpEnableTrail;
       g_rules[0].trail_max_dist    = InpMaxDistATR;
       g_rules[0].atr_multiplier    = InpRelVolThreshold;
@@ -7310,6 +7348,7 @@ void LoadStateFromFile()
          g_form_direction   = (ENUM_TRADE_DIRECTION)FileReadInteger(handle);
          g_form_lot_mode    = (ENUM_LOT_MODE)FileReadInteger(handle);
          g_form_lot_val     = FileReadDouble(handle);
+         FormSanitizeLotValForMode();
          g_form_trail_on    = (FileReadInteger(handle) == 1);
          g_form_trail_dist  = FileReadDouble(handle);
          g_form_atr_mult    = FileReadDouble(handle);
@@ -7494,6 +7533,7 @@ int OnInit()
    m_trade.SetDeviationInPoints(InpSlippage);
    
    LoadStateFromFile();
+   FormSanitizeLotValForMode();
    MigRulesV16TrailCont();
    PrewarmAllRuleStochHandles();
    
@@ -7551,6 +7591,7 @@ void CaptureFormInputs()
    
    double cur_lot = ParseDoubleClean(ObjectGetString(0, g_prefix + "INP_LOT", OBJPROP_TEXT));
    if(cur_lot > 0) g_form_lot_val = cur_lot;
+   FormSanitizeLotValForMode();
    
    double cur_tdist = ParseDoubleClean(ObjectGetString(0, g_prefix + "INP_TRAIL_DIST", OBJPROP_TEXT));
    if(cur_tdist > 0) g_form_trail_dist = cur_tdist;
@@ -7879,17 +7920,17 @@ void OnChartEvent(const int id,
          if(g_form_lot_mode == LOT_FIXED)
          {
             g_form_lot_mode = LOT_RISK_PCT;
-            g_form_lot_val = 1.0; // Default Risk%
+            g_form_lot_val = FormDefaultLotVal(LOT_RISK_PCT);
          }
          else if(g_form_lot_mode == LOT_RISK_PCT)
          {
             g_form_lot_mode = LOT_RISK_MONEY;
-            g_form_lot_val = InpRiskMoney; // Default Risk Money (e.g. 30 USD)
+            g_form_lot_val = FormDefaultLotVal(LOT_RISK_MONEY);
          }
          else
          {
             g_form_lot_mode = LOT_FIXED;
-            g_form_lot_val = 0.01; // Default Fixed Lot
+            g_form_lot_val = FormDefaultLotVal(LOT_FIXED);
          }
          CreateDashboardUI();
          return;
@@ -8031,7 +8072,7 @@ void OnChartEvent(const int id,
          g_form_rr         = InpRiskRewardRatio;
          g_form_tf         = InpTimeframe;
          g_form_lot_mode   = InpLotMode;
-         g_form_lot_val    = (InpLotMode == LOT_FIXED) ? InpFixedLot : InpRiskPercent;
+         g_form_lot_val    = (InpLotMode == LOT_FIXED) ? InpFixedLot : (InpLotMode == LOT_RISK_MONEY ? InpRiskMoney : InpRiskPercent);
          g_form_trail_on   = InpEnableTrail;
          g_form_trail_dist = InpMaxDistATR;
          g_form_atr_mult   = InpRelVolThreshold;
@@ -8159,7 +8200,7 @@ void OnChartEvent(const int id,
          else if(tf_input == 1440) tf_val = PERIOD_D1;
          
          double lot_val = ParseDoubleClean(ObjectGetString(0, g_prefix + "INP_LOT", OBJPROP_TEXT));
-         if(lot_val <= 0) lot_val = 0.01;
+         if(lot_val <= 0) lot_val = FormDefaultLotVal(g_form_lot_mode);
          
          double trail_dist = ParseDoubleClean(ObjectGetString(0, g_prefix + "INP_TRAIL_DIST", OBJPROP_TEXT));
          if(trail_dist <= 0) trail_dist = InpMaxDistATR;
@@ -8503,7 +8544,8 @@ void OnChartEvent(const int id,
             g_form_rr           = g_rules[i].risk_reward_ratio;
             g_form_tf           = g_rules[i].timeframe;
             g_form_lot_mode     = g_rules[i].lot_mode;
-            g_form_lot_val      = g_rules[i].lot_value;
+           g_form_lot_val      = g_rules[i].lot_value;
+            FormSanitizeLotValForMode();
             g_form_trail_be_on = g_rules[i].enable_trail_be;
             g_form_trail_sltp_on = g_rules[i].enable_trail_sltp;
            g_form_standalone_reject_ks = g_rules[i].enable_standalone_reject_ks;
