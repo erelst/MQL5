@@ -2036,7 +2036,10 @@ def check_sl_reverse_stop():
     ):
         assert tok in src, f"sl_reverse missing: {tok}"
     assert "g_rules[r].signal_mode == SIGNAL_MODE_GRID) return false" in src
-    print("test_sl_reverse_stop: OK (chain @ SL, x1.5 risk, UI SL-REV, v17 persist)")
+    el = src.split("bool SlReverseRuleEligible", 1)[1].split("void SlReverseCancelForRule", 1)[0]
+    assert "IsDetectedChildRule" not in el
+    assert "sl_reverse_stop       = g_rules[parent_idx].sl_reverse_stop" in src
+    print("test_sl_reverse_stop: OK (chain @ SL incl. Detected child, skip GRID, v17)")
 
 def check_ui_layout_no_overlap():
     """Dashboard form layout: no control may collide with the tab strip, another

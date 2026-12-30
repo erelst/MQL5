@@ -1857,7 +1857,6 @@ bool SlReverseRuleEligible(const int r)
 {
    if(!g_rules[r].sl_reverse_stop || InpSlReverseRiskMult <= 0.0) return false;
    if(r < 0 || r >= ArraySize(g_rules)) return false;
-   if(IsDetectedChildRule(r)) return false;
    if(g_rules[r].signal_mode == SIGNAL_MODE_GRID) return false;
    return true;
 }
@@ -3750,8 +3749,9 @@ void DetectedSyncChildrenConfigFromParent(const int parent_idx, const bool respe
       if(respect_bound_gate && DetectedChildBoundOrGraceActive(i)) continue;
       g_rules[i].enable_trail_be     = g_rules[parent_idx].enable_trail_be;
       g_rules[i].enable_trail_sltp   = g_rules[parent_idx].enable_trail_sltp;
-      g_rules[i].enable_standalone_reject_ks = g_rules[parent_idx].enable_standalone_reject_ks;
-      RuleSyncLegacyTrailFlag(g_rules[i]);
+     g_rules[i].enable_standalone_reject_ks = g_rules[parent_idx].enable_standalone_reject_ks;
+      g_rules[i].sl_reverse_stop       = g_rules[parent_idx].sl_reverse_stop;
+     RuleSyncLegacyTrailFlag(g_rules[i]);
       g_rules[i].enable_trail        = g_rules[parent_idx].enable_trail;
       g_rules[i].enable_partial      = g_rules[parent_idx].enable_partial;
       g_rules[i].partial_mode        = g_rules[parent_idx].partial_mode;
