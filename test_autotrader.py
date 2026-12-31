@@ -477,7 +477,7 @@ def check_tp_extension_dual_layer_and_ext_dist():
     assert "rejection_ok" in src_at
     assert "[TRAIL PROXIMITY]" in src_at
     assert "INP_TRAIL_EXT_DIST" in src_at
-    assert ("FileWriteInteger(handle, 7);" in src_at or "FileWriteInteger(handle, 8);" in src_at or "FileWriteInteger(handle, 9);" in src_at or "FileWriteInteger(handle, 10);" in src_at or "FileWriteInteger(handle, 11);" in src_at or "FileWriteInteger(handle, 12);" in src_at or "FileWriteInteger(handle, 13);" in src_at or "FileWriteInteger(handle, 14);" in src_at or "FileWriteInteger(handle, 15);" in src_at or "FileWriteInteger(handle, 16);" in src_at or "FileWriteInteger(handle, 17);" in src_at or "FileWriteInteger(handle, 18);" in src_at)
+    assert ("FileWriteInteger(handle, 7);" in src_at or "FileWriteInteger(handle, 8);" in src_at or "FileWriteInteger(handle, 9);" in src_at or "FileWriteInteger(handle, 10);" in src_at or "FileWriteInteger(handle, 11);" in src_at or "FileWriteInteger(handle, 12);" in src_at or "FileWriteInteger(handle, 13);" in src_at or "FileWriteInteger(handle, 14);" in src_at or "FileWriteInteger(handle, 15);" in src_at or "FileWriteInteger(handle, 16);" in src_at or "FileWriteInteger(handle, 17);" in src_at or "FileWriteInteger(handle, 18);" in src_at or "FileWriteInteger(handle, 19);" in src_at)
     assert "state_ver >= 7" in src_at
 
     # 2. TradeManager checks
@@ -641,7 +641,7 @@ def check_sl_multi_mode_and_smart_pip_engine():
     assert "INP_SL_VAL" in src
     assert "INP_SL_TGT_B" in src
     assert "INP_SL_TGT_S" in src
-    assert ("FileWriteInteger(handle, 8);" in src or "FileWriteInteger(handle, 9);" in src or "FileWriteInteger(handle, 10);" in src or "FileWriteInteger(handle, 11);" in src or "FileWriteInteger(handle, 12);" in src or "FileWriteInteger(handle, 13);" in src or "FileWriteInteger(handle, 14);" in src or "FileWriteInteger(handle, 15);" in src or "FileWriteInteger(handle, 16);" in src or "FileWriteInteger(handle, 17);" in src or "FileWriteInteger(handle, 18);" in src)
+    assert ("FileWriteInteger(handle, 8);" in src or "FileWriteInteger(handle, 9);" in src or "FileWriteInteger(handle, 10);" in src or "FileWriteInteger(handle, 11);" in src or "FileWriteInteger(handle, 12);" in src or "FileWriteInteger(handle, 13);" in src or "FileWriteInteger(handle, 14);" in src or "FileWriteInteger(handle, 15);" in src or "FileWriteInteger(handle, 16);" in src or "FileWriteInteger(handle, 17);" in src or "FileWriteInteger(handle, 18);" in src or "FileWriteInteger(handle, 19);" in src)
     assert "state_ver >= 8" in src
 
     # 4. Preview Terminal Box dedicated Stop Loss line & live edit listener
@@ -810,7 +810,7 @@ def check_tp_target_mode_and_empty_fallback():
     assert "BTN_TOGGLE_TP_MODE" in src
     assert "INP_TP_TGT_B" in src
     assert "INP_TP_TGT_S" in src
-    assert ("FileWriteInteger(handle, 9);" in src or "FileWriteInteger(handle, 10);" in src or "FileWriteInteger(handle, 11);" in src or "FileWriteInteger(handle, 12);" in src or "FileWriteInteger(handle, 13);" in src or "FileWriteInteger(handle, 14);" in src or "FileWriteInteger(handle, 15);" in src or "FileWriteInteger(handle, 16);" in src or "FileWriteInteger(handle, 17);" in src or "FileWriteInteger(handle, 18);" in src)
+    assert ("FileWriteInteger(handle, 9);" in src or "FileWriteInteger(handle, 10);" in src or "FileWriteInteger(handle, 11);" in src or "FileWriteInteger(handle, 12);" in src or "FileWriteInteger(handle, 13);" in src or "FileWriteInteger(handle, 14);" in src or "FileWriteInteger(handle, 15);" in src or "FileWriteInteger(handle, 16);" in src or "FileWriteInteger(handle, 17);" in src or "FileWriteInteger(handle, 18);" in src or "FileWriteInteger(handle, 19);" in src)
     assert "state_ver >= 9" in src
 
     # 4. Signal triggers wired with ComputeTakeProfitPrice
@@ -980,7 +980,7 @@ def check_be_mode_and_snapshot_engine():
     assert "eval_tp = (cur_tp > 0) ? cur_tp : (open_p + base_target_dist);" in src_at
 
     # 4. Binary Persistence v10+
-    assert ("FileWriteInteger(handle, 10);" in src_at or "FileWriteInteger(handle, 11);" in src_at or "FileWriteInteger(handle, 12);" in src_at or "FileWriteInteger(handle, 13);" in src_at or "FileWriteInteger(handle, 14);" in src_at or "FileWriteInteger(handle, 15);" in src_at or "FileWriteInteger(handle, 16);" in src_at or "FileWriteInteger(handle, 17);" in src_at or "FileWriteInteger(handle, 18);" in src_at)
+    assert ("FileWriteInteger(handle, 10);" in src_at or "FileWriteInteger(handle, 11);" in src_at or "FileWriteInteger(handle, 12);" in src_at or "FileWriteInteger(handle, 13);" in src_at or "FileWriteInteger(handle, 14);" in src_at or "FileWriteInteger(handle, 15);" in src_at or "FileWriteInteger(handle, 16);" in src_at or "FileWriteInteger(handle, 17);" in src_at or "FileWriteInteger(handle, 18);" in src_at or "FileWriteInteger(handle, 19);" in src_at)
     assert "state_ver >= 10" in src_at
     assert "(ENUM_TRAIL_BE_MODE)FileReadInteger(handle)" in src_at
 
@@ -1705,7 +1705,7 @@ def check_v11_start_guard_be_postloss_partial_margin_realtime():
     assert "void ScaleMultiOrderLotsForMargin(" in src
 
     assert "void ResetRuleRealtimeState(" in src
-    assert ("FileWriteInteger(handle, 11);" in src or "FileWriteInteger(handle, 12);" in src or "FileWriteInteger(handle, 13);" in src or "FileWriteInteger(handle, 14);" in src or "FileWriteInteger(handle, 15);" in src or "FileWriteInteger(handle, 16);" in src or "FileWriteInteger(handle, 17);" in src or "FileWriteInteger(handle, 18);" in src)
+    assert ("FileWriteInteger(handle, 11);" in src or "FileWriteInteger(handle, 12);" in src or "FileWriteInteger(handle, 13);" in src or "FileWriteInteger(handle, 14);" in src or "FileWriteInteger(handle, 15);" in src or "FileWriteInteger(handle, 16);" in src or "FileWriteInteger(handle, 17);" in src or "FileWriteInteger(handle, 18);" in src or "FileWriteInteger(handle, 19);" in src)
     assert ("state_ver >= 11" in src or "state_ver >= 12" in src)
 
     # --- 1. Start Guard normalization simulations ---
@@ -1852,7 +1852,7 @@ def check_bound_repeat_signal():
     assert "p3_ok = (g_rules[r].sig_bound_repeat && buy_bd_instant_gate)" in src
     assert "if(!delay_gate_ok && !buy_bd_instant)" not in src
     assert "br_shift = g_rules[r].delay_is_tf_close ? 1 : 0" in src
-    assert ("FileWriteInteger(handle, 14)" in src or "FileWriteInteger(handle, 15)" in src or "FileWriteInteger(handle, 16)" in src or "FileWriteInteger(handle, 17)" in src or "FileWriteInteger(handle, 18)" in src) and "state_ver >= 14" in src
+    assert ("FileWriteInteger(handle, 14)" in src or "FileWriteInteger(handle, 15)" in src or "FileWriteInteger(handle, 16)" in src or "FileWriteInteger(handle, 17)" in src or "FileWriteInteger(handle, 18)" in src or "FileWriteInteger(handle, 19)" in src) and "state_ver >= 14" in src
     print("test_bound_repeat_signal: OK (UI, persist v14, OnTick gates)")
 
 
@@ -1866,7 +1866,7 @@ def check_signal_mode_grid():
     assert "BTN_TAB_0" in src and "BTN_TAB_2" in src and "BTN_TAB_3" not in src
     assert "INP_GRID_MAX_LAYERS" in src
     assert "SignalModeLabel" in src and '"GRID"' in src
-    assert ("FileWriteInteger(handle, 15)" in src or "FileWriteInteger(handle, 16)" in src or "FileWriteInteger(handle, 17)" in src or "FileWriteInteger(handle, 18)" in src)
+    assert ("FileWriteInteger(handle, 15)" in src or "FileWriteInteger(handle, 16)" in src or "FileWriteInteger(handle, 17)" in src or "FileWriteInteger(handle, 18)" in src or "FileWriteInteger(handle, 19)" in src)
     assert "grid_max_layers" in src and "GridApplyDefaults" in src
     assert "ApplyGridFormDefaults" in src
     assert "ComputeFormDeckLayout" in src and "BTN_TAB_0" in src
@@ -1878,7 +1878,7 @@ def check_detected_mode_manual_pending():
     """Smoke wiring for Detected Mode parent scanner + child rules from manual pendings."""
     src = open(SRC).read()
 
-    assert "FileWriteInteger(handle, 13);" in src or "FileWriteInteger(handle, 14);" in src or "FileWriteInteger(handle, 15);" in src or "FileWriteInteger(handle, 16);" in src or "FileWriteInteger(handle, 17);" in src or "FileWriteInteger(handle, 18);" in src
+    assert "FileWriteInteger(handle, 13);" in src or "FileWriteInteger(handle, 14);" in src or "FileWriteInteger(handle, 15);" in src or "FileWriteInteger(handle, 16);" in src or "FileWriteInteger(handle, 17);" in src or "FileWriteInteger(handle, 18);" in src or "FileWriteInteger(handle, 19);" in src
     assert "state_ver >= 12" in src and "detected_race_winner" in src
     assert "DetectedPurgeChildrenBySourceId" in src and "DetectedRuleTfTag" in src
     dmc = src.split("string DetectedMarkerComment")[1][:1200]
@@ -1916,6 +1916,8 @@ def check_detected_mode_manual_pending():
     assert dat.find("double user_tp") < dat.find("DetectedDeleteManualPending")
     assert "child.detected_trade_tp_target = user_tp" in dat
     assert "child.detected_trade_tp_target = 0.0" in src.split("void DetectedCopyTemplateFromParent", 1)[1][:1800]
+    assert "DetectedApplyBoundsFromMarkerTp" in src and "DetectedOnMarkerOrderUpdate" in src
+    assert "detected_bound_anchor" in src
     assert "DetectedPurgeIdleChildrenOnSymbol" in src
     assert "ApplyDetectedParentFormDefaults" in src and "g_form_rr           = 1.2" in src
     assert "ApplyDetectedParentFormDefaults();" in src
@@ -1997,7 +1999,7 @@ def check_v16_wiring():
     """v16: push toggles, trail split, CONT NoBE, SL DYN, audit hooks."""
     src = open(SRC).read()
     for tok in (
-        "FileWriteInteger(handle, 18)",
+        "FileWriteInteger(handle, 19)",
         "void NotifyPushIf",
         "BTN_TOGGLE_TRAIL_BE",
         "BTN_TOGGLE_TRAIL_SLTP",
@@ -2041,7 +2043,7 @@ def check_sl_reverse_stop():
         "sl_reverse_stop",
         "SlReverseOnTradeDeal",
         "SlReversePlaceOpposite",
-        "FileWriteInteger(handle, 18)",
+        "FileWriteInteger(handle, 19)",
         "g_form_sl_reverse = !g_form_sl_reverse",
         "g_form_sig_bound ? 1 : 0",
     ):
@@ -2061,6 +2063,8 @@ def check_sl_reverse_stop():
     assert "SlReverseEstimatedFreeAfterSl" in plc
     assert "CalculateLotSize(sym, g_rules[r].lot_mode" not in plc
     assert "sl_rev_user_halt" in src and "SlReverseOnOrderDelete" in src
+    assert "SlReverseOnPositionUpdate" in src
+    assert "TRADE_TRANSACTION_POSITION" in src.split("void OnTradeTransaction", 1)[1][:2800]
     srd = src.split("void SlReverseOnTradeDeal(const ulong deal_ticket)\n{", 1)[1].split("void SlReverseOnOrderDelete", 1)[0]
     assert "if(has_rev) return" not in srd
     assert srd.count("SlReverseEndChain") >= 2

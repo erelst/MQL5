@@ -405,6 +405,10 @@ struct AutoTraderRule
    bool                 detected_range_high_side;
    ENUM_ORDER_TYPE      detected_marker_type;
    double               detected_anchor_price;
+   double               detected_bound_anchor;     // gate bound (drag TP penanda); fallback anchor
+   double               detected_marker_watch_open;
+   double               detected_marker_watch_sl;
+   double               detected_marker_watch_tp;
    double               detected_marker_price;
    bool                 detected_race_winner; // child: only winner trades / has penanda
    // GRID mode (persisted v15)
@@ -631,6 +635,8 @@ bool                 g_form_sig_stoch   = true;
 bool                 g_form_sig_bound   = true;
 bool                 g_form_sl_reverse  = true;  // SL-REV chain toggle (default from input)
 static bool          g_sl_rev_internal_cancel = false;
+static ulong         g_sl_rev_pos_watch_ticket = 0;
+static double        g_sl_rev_pos_watch_sl = 0.0;
 
 ENUM_SIGNAL_MODE     g_form_sig_mode    = SIGNAL_MODE_ANY;
 string               g_form_bmax        = "ALL";
@@ -737,6 +743,9 @@ void SlReverseTryPlaceAfterEntry(const int r, const string sym, const ENUM_POSIT
                                  const double tp_price, const ulong cycle_id);
 void SlReverseOnTradeDeal(const ulong deal_ticket);
 void SlReverseOnOrderDelete(const ulong order_ticket);
+void SlReverseOnPositionUpdate(const ulong position_ticket);
+void DetectedOnMarkerOrderUpdate(const ulong order_ticket);
+void DetectedMarkerSyncWatch(const int child_idx);
 void ScaleMultiOrderLotsForMargin(const string sym, const ENUM_ORDER_TYPE order_type, const double price, double &plan_lot[], const int &plan_ent[], const int plan_cnt);
 string FormatEntryNotificationMsg(string ptype_str, string sym, ENUM_TIMEFRAMES tf, int rule_no, string sig_code, int tier_idx, int total_tiers, ulong tkt, double lot, double entry_p, double sl_p, double sl_pips, ENUM_SL_MODE sl_mode, double tp_p, double tp_pips, ENUM_TP_MODE tp_mode, double tp_ratio, datetime bar_time, double orig_lot = 0.0);
 void RegisterPositionTracking(ulong ticket, string sym, ENUM_TIMEFRAMES tf, double atr100, double open_p, double tp_p, double trail_dist, double atr_mult, double be_rem_dist_pct, double ext_rem_dist_pct, ENUM_TRAIL_BE_MODE be_mode = TRAIL_BE_PROXIMITY, double be_profit_mult = 1.5, ulong cycle_id = 0, bool enable_trail = true, bool enable_trail_be = true, bool enable_trail_sltp = true, bool enable_partial = false, ENUM_PARTIAL_MODE partial_mode = PARTIAL_MONEY, double partial_value = 50.0);
@@ -1835,6 +1844,8 @@ void SlReverseEndChain(const int r, const string sym)
    g_rules[r].sl_rev_sl_dist = 0.0;
    g_rules[r].sl_rev_tp_dist = 0.0;
    g_rules[r].sl_rev_user_halt = false;
+   g_sl_rev_pos_watch_ticket = 0;
+   g_sl_rev_pos_watch_sl = 0.0;
 }
 
 double SlReverseEstimatedFreeAfterSl(const int r, const string sym)
@@ -3050,6 +3061,10 @@ void InitDetectedFields(AutoTraderRule &rule)
    rule.detected_range_high_side = true;
    rule.detected_marker_type     = ORDER_TYPE_BUY_LIMIT;
    rule.detected_anchor_price    = 0.0;
+   rule.detected_bound_anchor      = 0.0;
+   rule.detected_marker_watch_open = 0.0;
+   rule.detected_marker_watch_sl   = 0.0;
+   rule.detected_marker_watch_tp   = 0.0;
    rule.detected_marker_price    = 0.0;
    rule.detected_race_winner       = false;
    rule.detected_trade_tp_target = 0.0;
@@ -3309,7 +3324,11 @@ void DetectedRefreshMarkerPending(const int child_idx)
          {
             if(!DetectedModifyMarkerComment(mk, cmt))
                PrintFormat("Detected: gagal ubah komentar penanda #%I64u err=%d", mk, GetLastError());
+            else
+               DetectedMarkerSyncWatch(child_idx);
          }
+         else
+            DetectedMarkerSyncWatch(child_idx);
          return;
       }
    }
@@ -3396,7 +3415,8 @@ void DetectedApplyBounds(const int r)
 {
    if(!IsDetectedChildRule(r)) return;
    int digits = (int)SymbolInfoInteger(g_rules[r].symbol, SYMBOL_DIGITS);
-   double anchor = g_rules[r].detected_anchor_price;
+   double anchor = g_rules[r].detected_bound_anchor;
+   if(anchor <= 0.0) anchor = g_rules[r].detected_anchor_price;
    ENUM_ORDER_TYPE ot = g_rules[r].detected_marker_type;
    g_rules[r].bull_price_filter = "ALL";
    g_rules[r].bear_price_filter = "ALL";
@@ -3682,6 +3702,10 @@ void DetectedCopyTemplateFromParent(const int parent_idx, AutoTraderRule &child)
    child.detected_range_width = 0.0;
    child.detected_has_range = false;
    child.detected_anchor_price = 0.0;
+   child.detected_bound_anchor = 0.0;
+   child.detected_marker_watch_open = 0.0;
+   child.detected_marker_watch_sl = 0.0;
+   child.detected_marker_watch_tp = 0.0;
    child.detected_marker_price = 0.0;
    child.detected_race_winner = false;
    child.detected_trade_tp_target = 0.0;
@@ -3735,10 +3759,85 @@ bool DetectedPlaceMarkerPending(const int child_idx)
    if(!ok)
       return false;
    g_rules[child_idx].detected_marker_ticket = m_trade.ResultOrder();
+   if(g_rules[child_idx].detected_marker_ticket > 0)
+      DetectedMarkerSyncWatch(child_idx);
    return (g_rules[child_idx].detected_marker_ticket > 0);
 }
 
 
+
+void DetectedMarkerSyncWatch(const int child_idx)
+{
+   if(!IsDetectedChildRule(child_idx)) return;
+   ulong mk = g_rules[child_idx].detected_marker_ticket;
+   if(mk == 0 || !DetectedOrderInfoSelectByTicket(mk)) return;
+   g_rules[child_idx].detected_marker_watch_open = m_order.PriceOpen();
+   g_rules[child_idx].detected_marker_watch_sl   = m_order.StopLoss();
+   g_rules[child_idx].detected_marker_watch_tp   = m_order.TakeProfit();
+}
+
+void DetectedApplyBoundsFromMarkerTp(const int child_idx, const double new_tp)
+{
+   if(!IsDetectedChildRule(child_idx)) return;
+   if(g_rules[child_idx].orders_opened_count > 0) return;
+   if(DetectedCountOpenForRule(child_idx) > 0) return;
+   string sym = g_rules[child_idx].symbol;
+   int digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
+   double tp = NormalizeDouble(new_tp, digits);
+   if(tp <= 0.0) return;
+   g_rules[child_idx].detected_bound_anchor = tp;
+   g_rules[child_idx].bull_bound_entered_time = 0;
+   g_rules[child_idx].bear_bound_entered_time = 0;
+   g_rules[child_idx].bull_bound_exit_time = 0;
+   g_rules[child_idx].bear_bound_exit_time = 0;
+   DetectedApplyBounds(child_idx);
+   ulong mk = g_rules[child_idx].detected_marker_ticket;
+   if(mk > 0 && DetectedOrderInfoSelectByTicket(mk))
+   {
+      string cmt = DetectedMarkerComment(child_idx);
+      if(StringCompare(m_order.Comment(), cmt) != 0)
+         DetectedModifyMarkerComment(mk, cmt);
+   }
+   UpdateDashboardUI();
+   SaveStateToFile();
+}
+
+void DetectedOnMarkerOrderUpdate(const ulong order_ticket)
+{
+   if(order_ticket == 0) return;
+   int child = -1;
+   for(int i = 0; i < ArraySize(g_rules); i++)
+   {
+      if(!IsDetectedChildRule(i)) continue;
+      if(g_rules[i].detected_marker_ticket == order_ticket) { child = i; break; }
+   }
+   if(child < 0) return;
+   if(!DetectedOrderInfoSelectByTicket(order_ticket)) return;
+   if(StringFind(m_order.Comment(), MR_DET_COMMENT_TAG) < 0) return;
+   string sym = m_order.Symbol();
+   double pt = SymbolInfoDouble(sym, SYMBOL_POINT);
+   if(pt <= 0.0) pt = 0.00001;
+   double eps = pt * 2.0;
+   double op = m_order.PriceOpen();
+   double sl = m_order.StopLoss();
+   double tp = m_order.TakeProfit();
+   double wop = g_rules[child].detected_marker_watch_open;
+   double wsl = g_rules[child].detected_marker_watch_sl;
+   double wtp = g_rules[child].detected_marker_watch_tp;
+   if(wop <= 0.0 && wtp <= 0.0)
+   {
+      DetectedMarkerSyncWatch(child);
+      return;
+   }
+   if(MathAbs(op - wop) > eps || MathAbs(sl - wsl) > eps)
+   {
+      DetectedMarkerSyncWatch(child);
+      return;
+   }
+   if(MathAbs(tp - wtp) <= eps) return;
+   DetectedMarkerSyncWatch(child);
+   DetectedApplyBoundsFromMarkerTp(child, tp);
+}
 
 void DetectedHandoffToMarker(const int child_idx, const double atr_full)
 {
@@ -3759,6 +3858,7 @@ void DetectedHandoffToMarker(const int child_idx, const double atr_full)
 
    DetectedDeleteMarker(child_idx);
    g_rules[child_idx].detected_anchor_price = marker_p;
+   g_rules[child_idx].detected_bound_anchor = marker_p;
    DetectedApplyBounds(child_idx);
    g_rules[child_idx].bull_bound_entered_time = 0;
    g_rules[child_idx].bear_bound_entered_time = 0;
@@ -4002,6 +4102,7 @@ void DetectedTryAdoptManualPending(const ulong order_ticket)
       child.detected_source_id = order_ticket;
       child.detected_marker_type = ot;
       child.detected_anchor_price = user_p;
+      child.detected_bound_anchor = user_p;
       child.detected_has_range = (user_sl > 0.0);
       if(child.detected_has_range)
       {
@@ -6808,7 +6909,7 @@ void SaveStateToFile()
    if(handle != INVALID_HANDLE)
    {
       FileWriteInteger(handle, g_master_power_enabled ? 1 : 0);
-      FileWriteInteger(handle, 18); // v18 form sig_bound + sl_reverse per rule
+      FileWriteInteger(handle, 19); // v19 detected_bound_anchor + form sig_bound
       
       int total_rules = ArraySize(g_rules);
       FileWriteInteger(handle, total_rules);
@@ -6899,6 +7000,7 @@ void SaveStateToFile()
          FileWriteInteger(handle, g_rules[i].detected_range_high_side ? 1 : 0);
          FileWriteInteger(handle, (int)g_rules[i].detected_marker_type);
          FileWriteDouble(handle, g_rules[i].detected_anchor_price);
+         FileWriteDouble(handle, g_rules[i].detected_bound_anchor);
          FileWriteDouble(handle, g_rules[i].detected_marker_price);
          FileWriteInteger(handle, g_rules[i].detected_race_winner ? 1 : 0);
          FileWriteInteger(handle, g_rules[i].sig_bound_repeat ? 1 : 0);
@@ -7202,6 +7304,12 @@ void LoadStateFromFile()
                   g_rules[i].detected_range_high_side = (FileReadInteger(handle) == 1);
                   g_rules[i].detected_marker_type = (ENUM_ORDER_TYPE)FileReadInteger(handle);
                   g_rules[i].detected_anchor_price = FileReadDouble(handle);
+                  if(state_ver >= 19 && !FileIsEnding(handle))
+                     g_rules[i].detected_bound_anchor = FileReadDouble(handle);
+                  else if(IsDetectedChildRule(i) && g_rules[i].detected_anchor_price > 0.0)
+                     g_rules[i].detected_bound_anchor = g_rules[i].detected_anchor_price;
+                  else
+                     g_rules[i].detected_bound_anchor = 0.0;
                   g_rules[i].detected_marker_price = FileReadDouble(handle);
                   if(state_ver >= 13 && !FileIsEnding(handle))
                      g_rules[i].detected_race_winner = (FileReadInteger(handle) == 1);
@@ -8915,6 +9023,38 @@ void SlReverseOnOrderDelete(const ulong order_ticket)
    PrintFormat("[SL-REV] Rule #%d: pending REV dihapus user — chain dihentikan (posisi tetap).", r + 1);
 }
 
+void SlReverseOnPositionUpdate(const ulong position_ticket)
+{
+   if(position_ticket == 0 || !PositionSelectByTicket(position_ticket)) return;
+   if((ulong)PositionGetInteger(POSITION_MAGIC) != InpMagicNumber) return;
+   string cmt = PositionGetString(POSITION_COMMENT);
+   int r = SlReverseParseRuleNo(cmt);
+   if(r < 0 || r >= ArraySize(g_rules)) return;
+   if(!SlReverseRuleEligible(r) || !g_rules[r].sl_rev_chain || g_rules[r].sl_rev_user_halt) return;
+   if(!SlReverseDealCommentMatchesChain(cmt, r, g_rules[r].sl_rev_cycle_id)) return;
+   string sym = PositionGetString(POSITION_SYMBOL);
+   double sl = PositionGetDouble(POSITION_SL);
+   if(sl <= 0.0) return;
+   double pt = SymbolInfoDouble(sym, SYMBOL_POINT);
+   if(pt <= 0.0) pt = 0.00001;
+   if(position_ticket == g_sl_rev_pos_watch_ticket && MathAbs(sl - g_sl_rev_pos_watch_sl) <= pt * 0.5)
+      return;
+   g_sl_rev_pos_watch_ticket = position_ticket;
+   g_sl_rev_pos_watch_sl = sl;
+   ENUM_POSITION_TYPE ptype = (ENUM_POSITION_TYPE)PositionGetInteger(POSITION_TYPE);
+   double open = PositionGetDouble(POSITION_PRICE_OPEN);
+   double tp = PositionGetDouble(POSITION_TP);
+   g_rules[r].sl_rev_sl_dist = MathAbs(open - sl);
+   if(tp > 0.0)
+   {
+      if(ptype == POSITION_TYPE_BUY && tp > open)
+         g_rules[r].sl_rev_tp_dist = tp - open;
+      else if(ptype == POSITION_TYPE_SELL && tp < open)
+         g_rules[r].sl_rev_tp_dist = open - tp;
+   }
+   SlReversePlaceOpposite(r, sym, ptype, sl, g_rules[r].sl_rev_cycle_id);
+}
+
 void OnTradeTransaction(const MqlTradeTransaction& trans,
                         const MqlTradeRequest& request,
                         const MqlTradeResult& result)
@@ -8947,6 +9087,10 @@ void OnTradeTransaction(const MqlTradeTransaction& trans,
    }
    if(trans.type == TRADE_TRANSACTION_ORDER_DELETE && trans.order > 0)
       SlReverseOnOrderDelete(trans.order);
+   if(trans.type == TRADE_TRANSACTION_ORDER_UPDATE && trans.order > 0)
+      DetectedOnMarkerOrderUpdate(trans.order);
+   if(trans.type == TRADE_TRANSACTION_POSITION && trans.position > 0)
+      SlReverseOnPositionUpdate(trans.position);
    if(trans.type == TRADE_TRANSACTION_ORDER_ADD ||
       trans.type == TRADE_TRANSACTION_ORDER_UPDATE ||
       trans.type == TRADE_TRANSACTION_ORDER_DELETE)

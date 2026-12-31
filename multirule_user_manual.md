@@ -223,7 +223,7 @@ Grace **1,5× timeframe** dan penguncian pasca-rugi (§4) tetap berlaku pada chi
 
 Setelah adopt, EA membuka **pending penanda** sejenis dengan order Anda, **menjauh dari pasar** sejauh **2 × ATR(14)** penuh pada timeframe aturan dari titik acuan berikut: tanpa SL, acuan = harga pending; dengan SL (bound rentang), acuan = ujung terjauh rentang (sell limit / buy stop → tertinggi; buy limit / sell stop → terendah), lalu penanda ditempatkan **di atas** (sell limit, buy stop) atau **di bawah** (buy limit, sell stop) acuan itu. Handoff memakai aturan yang sama setelah anchor bergeser.
 
-Penanda memakai magic EA (`882201`), lot minimal simbol, SL **50% ATR**, **TP penanda = harga pending awal**; **field TP pada pending manual = TP Target** posisi yang dibuka EA saat sinyal (bukan TP penanda). Komentar penanda: lihat §9.1 (`DET` vs `DET/`). Child **Detected** ikut toggle **SL-REV** parent jika Anda memakai rantai stop kebalikan (**§7.5**). Jika penanda terisi sebelum handoff, posisi itu tetap dikelola EA (trail, partial, dan seterusnya).
+Penanda memakai magic EA (`882201`), lot minimal simbol, SL **50% ATR**, **TP penanda awal = harga pending** (bukan TP target sinyal). **Geser hanya TP penanda** (bukan entri/SL penanda) memperbarui **price bound** + komentar (`detected_bound_anchor`, persist v19). **Field TP pada pending manual** = TP Target sinyal + `DET/`. Komentar: §9 (`DET` vs `DET/`). Child **Detected** ikut toggle **SL-REV** parent jika Anda memakai rantai stop kebalikan (**§7.5**). Jika penanda terisi sebelum handoff, posisi itu tetap dikelola EA (trail, partial, dan seterusnya).
 
 ### 9.5 Handoff (belum ada sinyal)
 
