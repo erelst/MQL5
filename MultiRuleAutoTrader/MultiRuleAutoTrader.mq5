@@ -1852,14 +1852,16 @@ double SlReverseEstimatedFreeAfterSl(const int r, const string sym)
       string c = PositionGetString(POSITION_COMMENT);
       if(StringFind(c, tag) != 0) continue;
       if(!SlReverseDealCommentMatchesChain(c, r, g_rules[r].sl_rev_cycle_id)) continue;
-      eff += PositionGetDouble(POSITION_MARGIN);
       double open_p = PositionGetDouble(POSITION_PRICE_OPEN);
       double vol = PositionGetDouble(POSITION_VOLUME);
       ENUM_POSITION_TYPE pt = (ENUM_POSITION_TYPE)PositionGetInteger(POSITION_TYPE);
+      ENUM_ORDER_TYPE otype = (pt == POSITION_TYPE_BUY) ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
+      double pos_margin = 0.0;
+      if(OrderCalcMargin(otype, sym, vol, open_p, pos_margin) && pos_margin > 0.0)
+         eff += pos_margin;
       double close_p = PositionGetDouble(POSITION_SL);
       if(close_p <= 0.0) close_p = open_p;
       double profit = 0.0;
-      ENUM_ORDER_TYPE otype = (pt == POSITION_TYPE_BUY) ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
       if(OrderCalcProfit(otype, sym, vol, open_p, close_p, profit))
          eff += profit;
    }
