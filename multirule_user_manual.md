@@ -25,13 +25,15 @@ EA ini **bukan** janji profit. Lot besar, Multi-TP, dan trail salah atur tetap b
 | §2 | Simbol, TF, Start Guard, delay lilin |
 | §3 | Price bound, sinyal reversal ANY / COMBO, BDx2 |
 | §4 | CONT OFF / ON / **NoBE** |
-| §5–7 | SL/TP reversal, partial close, EWMA trail |
+| §5–6 | SL/TP reversal, partial close |
+| §7 | EWMA trail (tab EXIT) |
+| §7.5 | **SL-REV** — rantai stop kebalikan (tab SIGNAL) |
 | §8 | **Mode GRID** (basket grid + martingale; ThrustGrid adapt) |
 | §9 | **Detected Mode** (parent, child, pending manual) |
 | §10 | FAQ singkat |
 | §11 | Peringatan risiko |
 
-**Referensi teknis:** [`MultiRuleAutoTrader/README.md`](MultiRuleAutoTrader/README.md), [`RANCANGAN_MULTIRULE_V3.md`](RANCANGAN_MULTIRULE_V3.md). **Adaptasi grid:** [`ThrustGrid_EA/PRD.md`](ThrustGrid_EA/PRD.md), [`ThrustGrid_EA/Intensi.md`](ThrustGrid_EA/Intensi.md) (sumber perilaku basket; zona HTF diganti price bound di MultiRule). **Gaya penulisan:** [`RuleDocs.md`](RuleDocs.md).
+**Referensi teknis:** [`MultiRuleAutoTrader/README.md`](MultiRuleAutoTrader/README.md), [`MultiRuleAutoTrader/MultiRuleFeature.md`](MultiRuleAutoTrader/MultiRuleFeature.md), [`RANCANGAN_MULTIRULE_V3.md`](RANCANGAN_MULTIRULE_V3.md). **Adaptasi grid:** [`ThrustGrid_EA/PRD.md`](ThrustGrid_EA/PRD.md), [`ThrustGrid_EA/Intensi.md`](ThrustGrid_EA/Intensi.md) (sumber perilaku basket; zona HTF diganti price bound di MultiRule). **Gaya penulisan:** [`RuleDocs.md`](RuleDocs.md).
 
 ---
 
@@ -43,7 +45,7 @@ Form aturan disusun **ber-tab** seperti ExpV2: **1. TRADE**, **2. SIGNAL**, **3.
 
 Tampilan dasbor di chart dibagi ke dalam area kendali yang saling terhubung secara langsung. Di pojok kanan atas terdapat saklar utama bertuliskan `ALL ACTIVE` atau `ALL PAUSED`; menekan tombol ini akan menghentikan atau menyalakan kembali seluruh aktivitas EA seketika tanpa menghapus aturan yang ada. Di sisi kiri atas terdapat form tempat Anda menyusun aturan baru atau menyunting aturan lama. Setiap isian yang Anda ketik di form akan langsung terbaca pada kotak preview Form ber-tab: **1. TRADE** (symbol, arah, lot/cycle, SL/TP, bound), **2. SIGNAL**, **3. EXIT**; tinggi kartu form dan panel preview menyesuaikan isi tab (tanpa ruang kosong). di sisi kanan atas yang merangkum target eksekusi, proteksi Stop Loss dan Take Profit, sinyal, *Start Guard*, *Partial Close*, serta simulasi *Auto Trail*. Semua isian form yang sedang Anda ketik juga tidak akan hilang ketika Anda mengklik tombol pengalih mode di form, mengganti timeframe chart, maupun membuka ulang terminal.
 
-Di bagian bawah dasbor terpampang tabel daftar seluruh aturan Anda, lengkap dengan navigasi halaman `< PREV` dan `NEXT >` yang muncul otomatis apabila jumlah aturan lebih dari lima. Anda dapat mengklik judul kolom mana saja untuk mengurutkan tampilan tabel tanpa mengganggu urutan asli eksekusi mesin, menekan tombol status `ACTIVE`/`PAUSED` untuk menyalakan atau menjeda suatu aturan, menekan `EDIT` untuk memuat isi aturan ke form kiri, atau menekan `X` untuk menghapusnya. Aturan **anak Detected Mode** ditandai garis **`└`** dan tidak memiliki tombol `EDIT`. Seluruh daftar aturan dan kondisi form tersebut otomatis disimpan ke dalam file biner khusus per nomor akun (`EAT_MultiRules_<NomorAkun>.bin`, format **versi 16**; aturan lama tetap terbaca, field baru seperti mode **GRID** diisi default aman), sehingga saat terminal dimuat ulang EA langsung melanjutkan pemantauan dan mengadopsi kembali posisi aktif miliknya secara otomatis.
+Di bagian bawah dasbor terpampang tabel daftar seluruh aturan Anda, lengkap dengan navigasi halaman `< PREV` dan `NEXT >` yang muncul otomatis apabila jumlah aturan lebih dari lima. Anda dapat mengklik judul kolom mana saja untuk mengurutkan tampilan tabel tanpa mengganggu urutan asli eksekusi mesin, menekan tombol status `ACTIVE`/`PAUSED` untuk menyalakan atau menjeda suatu aturan, menekan `EDIT` untuk memuat isi aturan ke form kiri, atau menekan `X` untuk menghapusnya. Aturan **anak Detected Mode** ditandai garis **`└`** dan tidak memiliki tombol `EDIT`. Seluruh daftar aturan dan kondisi form tersebut otomatis disimpan ke dalam file biner khusus per nomor akun (`EAT_MultiRules_<NomorAkun>.bin`, format **versi 18**; aturan lama tetap terbaca, field baru seperti **GRID**, **SL-REV per rule**, BDx2 form, dan TP target Detected diisi default aman), sehingga saat terminal dimuat ulang EA langsung melanjutkan pemantauan dan mengadopsi kembali posisi aktif miliknya secara otomatis.
 
 ---
 
@@ -72,7 +74,9 @@ Syarat entri harus **realtime** di detik evaluasi, bukan kondisi lama yang ditab
 
 **Sinyal di form:** `ENG`, `HMR/SS`, `STOCH+HA`. **ANY** = salah satu yang aktif cukup. **COMBO** = hanya **ENG** atau **HMR/SS** yang wajib berpasangan **STOCH+HA** (`ENG & STOCH+HA`, `HMR/SS & STOCH+HA`). Mode **GRID** tidak memakai paket sinyal lilin ini; lihat **§8**.
 
-**BDx2:** pola masuk/keluar bound dihitung dari **close** (ANY = lilin biasa, COMBO = **BDx2+HA** = close Heikin Ashi saja, tanpa Stochastic). Setengah kali / satu kali penuh sampai **≥ 2×** keluar bound searah setup → masuk bound lagi = sinyal BDx2 (tanpa ENG/HMR/STOCH). Bound wajib terdefinisi (bukan `ALL`). **Waktu open BDx2 mengikuti DELAY MODE** yang sama: **TF CLOSE** = tunggu lilin tutup, **% TF** = tunggu progres % (pakai **0%** jika ingin secepat mungkin di awal lilin). Penghitungan “kali” memakai close pada momen yang sama (lilin tutup atau titik % TF).
+**BDx2:** pola masuk/keluar bound dihitung dari **close** (ANY = lilin biasa, COMBO = **BDx2+HA** = close Heikin Ashi saja, tanpa Stochastic). Setengah kali / satu kali penuh sampai **≥ 2×** keluar bound searah setup → masuk bound lagi = sinyal BDx2 (tanpa ENG/HMR/STOCH). Bound wajib terdefinisi (bukan `ALL`). **Waktu open BDx2 mengikuti DELAY MODE** yang sama: **TF CLOSE** = tunggu lilin tutup, **% TF** = tunggu progres % (pakai **0%** jika ingin secepat mungkin di awal lilin). Penghitungan “kali” memakai close pada momen yang sama (lilin tutup atau titik % TF). Parent **Detected** biasanya **BDx2 ON** secara default; toggle di tab **2. SIGNAL**.
+
+Di tab **2. SIGNAL** juga ada **SL-REV ON/OFF** per rule (rantai stop kebalikan setelah entri EA). Detail perilaku **§7.5**. Mode **GRID** tidak memakai SL-REV.
 
 ## 4. Aturan Siklus Entri: `CONT: OFF`, `CONT: ON`, dan `CONT: NoBE`
 
@@ -94,7 +98,7 @@ Saat sinyal valid dan seluruh gerbang lolos, EA terlebih dahulu menentukan harga
 
 Target Take Profit kemudian dihitung mengikuti pilihan Anda. Pada mode **`TP: RR`** (bawaan `1:2.0`), jarak TP dihitung dari kelipatan jarak SL ditambah kompensasi spread agar profit bersih yang diterima saat menyentuh TP benar-benar sesuai rasio Risk:Reward. Pada mode **`TP: TARGET`**, EA memakai harga target statis yang diisi, atau mengosongkan TP (`0.0`) untuk diisi manual jika harga pasar sudah melewati target. Apabila Anda mengaktifkan **`ENTRY MULT`** lebih dari 1 dan **`MULTI TP`** (bawaan `2`), EA membagi posisi menjadi beberapa tingkatan target secara bertahap — baik menaikkan rasio RR di tiap tier pada mode RR maupun membagi jarak ke target akhir secara proporsional pada mode Target — sambil menormalisasi pecahan lot agar selalu sah terhadap langkah volume broker.
 
-Sebelum mengirim order, ukuran lot dihitung dari mode **`FIXED LOT`**, **`% RISK`** (persentase saldo terhadap jarak SL), atau **nominal mata uang akun (`Risk Money`)** dengan pembulatan konservatif ke bawah agar risiko tidak melebihi batas. Jika hasil perhitungan lot tersebut ternyata **melebihi kapasitas yang diizinkan akun atau broker** — baik karena kekurangan *free margin* (`NO_MONEY`) maupun batas maksimal volume simbol (`SYMBOL_VOLUME_LIMIT`) — EA tidak membuang peluang entri tersebut. Untuk order majemuk (*Multi-TP* / *Entry Multiplier*), EA menskalakan lot seluruh tier secara proporsional terlebih dahulu agar alokasi margin merata, lalu menjalankan pemeriksaan `OrderCheck` dengan pencarian biner terhadap kelipatan lot broker untuk menemukan **ukuran lot tertinggi yang benar-benar diizinkan** oleh margin dan batas volume broker. Jika pada detik eksekusi masih terjadi perubahan spread yang memicu penolakan `NO_MONEY` atau `LIMIT_VOLUME`, EA kembali menurunkan lot secara adaptif hingga 12 percobaan sampai posisi berhasil dibuka, lalu menandai pesan notifikasinya dengan label `[Max Margin | Req: X.XX]`.
+Di form, label mode lot adalah **`RISK MODE`** (FIXED / % / nominal uang). Sebelum mengirim order, ukuran lot dihitung dari mode **`FIXED LOT`**, **`% RISK`** (persentase saldo terhadap jarak SL), atau **nominal mata uang akun (`Risk Money`)** dengan pembulatan konservatif ke bawah agar risiko tidak melebihi batas. Jika hasil perhitungan lot tersebut ternyata **melebihi kapasitas yang diizinkan akun atau broker** — baik karena kekurangan *free margin* (`NO_MONEY`) maupun batas maksimal volume simbol (`SYMBOL_VOLUME_LIMIT`) — EA tidak membuang peluang entri tersebut. Untuk order majemuk (*Multi-TP* / *Entry Multiplier*), EA menskalakan lot seluruh tier secara proporsional terlebih dahulu agar alokasi margin merata, lalu menjalankan pemeriksaan `OrderCheck` dengan pencarian biner terhadap kelipatan lot broker untuk menemukan **ukuran lot tertinggi yang benar-benar diizinkan** oleh margin dan batas volume broker. Jika pada detik eksekusi masih terjadi perubahan spread yang memicu penolakan `NO_MONEY` atau `LIMIT_VOLUME`, EA kembali menurunkan lot secara adaptif hingga 12 percobaan sampai posisi berhasil dibuka, lalu menandai pesan notifikasinya dengan label `[Max Margin | Req: X.XX]`.
 
 ---
 
@@ -117,9 +121,33 @@ Selanjutnya, khusus pada posisi tunggal atau posisi dengan **target TP terjauh (
 
 Begitu target TP diperpanjang, aktiflah pertahanan tiga lapis pasca-ekstensi. Pertama, **Guaranteed Floor** segera menaikkan Stop Loss ke *Sub-Floor* begitu harga menyentuh TP lama, lalu menguncinya **100% tepat di level TP lama** setelah harga menembus bersih melewati bantalan penetrasi. Kedua, **Decaying Target** menjaga tren yang mulai melambat agar tidak berbalik tanpa hasil: apabila setelah sejumlah lilin (bawaan `4` lilin) target baru belum tersentuh, garis TP perlahan meluruh mendekati harga pasar sebesar sepertiga sisa jarak di setiap pembukaan lilin baru tanpa pernah turun melewati lantai TP lama. Ketiga, **Rejection Kill-Switch** memantau penutupan lilin (*Bar 1*): apabila terbentuk ekor penolakan tajam yang berlawanan dengan arah transaksi sementara posisi masih berada dalam kondisi profit, EA segera menutup posisi di harga pasar guna mengunci keuntungan sebelum pembalikan lebih jauh terjadi.
 
-Notifikasi push per jenis (tombol header PUSH: [x] OPEN / SL / TP / PARTIAL (persist v16)) plus pop-up Alert. Seluruh kejadian penting — mulai dari pembukaan order lengkap dengan komentar broker adaptif `<= 31` karakter, eksekusi *Partial Close*, penguncian Break-Even, perpanjangan TP, penguncian lantai SL, peluruhan target, hingga *Kill-Switch* — dikirimkan melalui pop-up *Alert* terminal, notifikasi *Push* ke ponsel, dan catatan di tab *Experts* MetaTrader 5.
+Notifikasi push per jenis (tombol header PUSH: [x] OPEN / SL / TP / PARTIAL (persist v16+)) plus pop-up Alert. Seluruh kejadian penting — mulai dari pembukaan order lengkap dengan komentar broker adaptif `<= 31` karakter, eksekusi *Partial Close*, penguncian Break-Even, perpanjangan TP, penguncian lantai SL, peluruhan target, hingga *Kill-Switch* — dikirimkan melalui pop-up *Alert* terminal, notifikasi *Push* ke ponsel, dan catatan di tab *Experts* MetaTrader 5.
 
 ---
+
+## 7.5 Rantai SL-REV (stop kebalikan, ExpV2-style)
+
+Fitur ini **hanya** reversal **ANY/COMBO**, bukan **GRID**. Nyalakan per rule di tab **2. SIGNAL** (`SL-REV: ON`). Bawaan global input EA (`InpSlReverseStopOn`) menentukan nilai awal rule baru; child **Detected** mengikuti parent.
+
+Setelah EA membuka posisi **market** dari sinyal (lot agregat tier di siklus itu), EA menyimpan jarak harga **entri → SL** dan **entri → TP** (jika TP posisi terisi saat buka). Lalu EA memasang **satu** pending **BUY STOP** atau **SELL STOP** lawan arah pada **harga SL** posisi tersebut. Komentar pending memuat pola `R<n> REV G<cycle>`.
+
+| Aspek | Perilaku |
+|--------|----------|
+| **Lot** | Setiap kaki reverse = **lot kaki sebelumnya × 1,5** (`InpSlReverseRiskMult`), dibulatkan step broker (contoh 0,04 → 0,06 → 0,09 → …). **Khusus:** lot entri EA = **min simbol** (mis. 0,01) → reverse pertama **0,02** (bukan 0,015). |
+| **SL/TP reverse** | Jarak **sama** dengan entri EA pertama, diukur dari harga trigger/open kaki reverse (bukan hitung ulang mode SL rule). |
+| **Margin** | Sebelum kirim pending, EA memperkirakan **free margin pasca-SL** posisi siklus lalu **menurunkan lot** jika perlu agar pending tidak ditolak *not enough money*. |
+| **Satu pending** | Hanya satu STOP reverse aktif per rule; pending lama diganti saat kaki baru terpasang. |
+
+**Rantai:** STOP terisi → posisi reverse + SL/TP → STOP berikutnya di **SL** posisi itu, arah bergantian, lot terus ×1,5 dari lot kaki yang baru terisi.
+
+**Akhir siklus** — EA membatalkan pending `REV` yang masih menggantung (dua jalan **terpisah**):
+
+1. **Take Profit:** broker melaporkan penutupan dengan alasan **TP** pada deal siklus (profit boleh **di bawah 1R**, misalnya RR < 1).
+2. **Net ≥ 1R:** total profit+swap+komisi semua deal siklus tersebut (setelah posisi tutup, misalnya trail, manual, SL) mencapai minimal **1× risiko uang** entri EA pertama.
+
+**Hentikan rantai manual:** jika Anda **menghapus** pending `R# REV` dari chart/terminal saat chain masih aktif, EA tidak memasang STOP reverse lagi untuk siklus itu (posisi terbuka tetap dikelola seperti biasa). Hapusan internal EA saat TP/1R **bukan** dianggap aksi manual.
+
+Log contoh di **Experts:** `[SL-REV STOP] Rule #… lot=… (ref … x1.50)`.
 
 ---
 
@@ -154,7 +182,7 @@ Kuota entri **child** (kolom `MAX` pada baris `└`) **mengikuti parent** saat c
 
 **Menambah kuota tanpa rule baru:** pasang lagi pending manual di **titik yang sama** (sesuai level di atas) → EA **`max_orders` child +1**, komentar penanda diperbarui (`2x`, `3x`, …), **tanpa** baris child ganda.
 
-Komentar penanda memuat kuota, mis. `>4070 M5 2x` (= hingga **2** entri sinyal pada child itu). Setelah kuota habis atau menang perlombaan multi-parent, child/penanda grup dibersihkan. Level baru (harga atau tipe beda) → child baru **1×**.
+Komentar penanda (maks. **31** karakter) memuat **bound + TF + kuota**, mis. `DET >4070 M5 2x` atau `DET 4040-4078 M5+M1 3dx`. Jika Anda mengisi **TP** pada pending manual, EA menyimpan **TP Target** untuk posisi sinyal child; komentar penanda memakai prefix **`DET/`** (garis miring setelah DET, bukan spasi) sebagai penanda ada target, mis. `DET/>4070 M5 2x`. Tanpa TP target eksplisit tetap **`DET `** + bound seperti biasa. Di **tabel rule**, baris child menampilkan **harga TP** di kolom SL:TP (bukan label `TGT`). Setelah kuota habis atau menang perlombaan multi-parent, child/penanda grup dibersihkan. Level baru (harga atau tipe beda) → child baru **1×**.
 
 ### 9.2 Dari pending manual ke child rule
 
@@ -195,7 +223,7 @@ Grace **1,5× timeframe** dan penguncian pasca-rugi (§4) tetap berlaku pada chi
 
 Setelah adopt, EA membuka **pending penanda** sejenis dengan order Anda, **menjauh dari pasar** sejauh **2 × ATR(14)** penuh pada timeframe aturan dari titik acuan berikut: tanpa SL, acuan = harga pending; dengan SL (bound rentang), acuan = ujung terjauh rentang (sell limit / buy stop → tertinggi; buy limit / sell stop → terendah), lalu penanda ditempatkan **di atas** (sell limit, buy stop) atau **di bawah** (buy limit, sell stop) acuan itu. Handoff memakai aturan yang sama setelah anchor bergeser.
 
-Penanda memakai magic EA (`882201`), lot minimal simbol, SL **50% ATR**, **TP penanda = harga pending awal**; **TP manual di pending = TP Target** posisi EA, bukan target trading child), dan komentar pending memuat **Price Bound** + **TF** aturan (mis. `>4070 M5` atau `>4070 M5+M1` bila fallback M1 ON pada parent M5; rentang `4040-4078`). Jika penanda terisi sebelum handoff, posisi itu tetap dikelola EA (trail, partial, dan seterusnya).
+Penanda memakai magic EA (`882201`), lot minimal simbol, SL **50% ATR**, **TP penanda = harga pending awal**; **field TP pada pending manual = TP Target** posisi yang dibuka EA saat sinyal (bukan TP penanda). Komentar penanda: lihat §9.1 (`DET` vs `DET/`). Child **Detected** ikut toggle **SL-REV** parent jika Anda memakai rantai stop kebalikan (**§7.5**). Jika penanda terisi sebelum handoff, posisi itu tetap dikelola EA (trail, partial, dan seterusnya).
 
 ### 9.5 Handoff (belum ada sinyal)
 
@@ -239,8 +267,14 @@ Tidak ada penanda dan tidak ada posisi terbuka untuk rule child tersebut.
 **Apa beda GRID dengan reversal ANY/COMBO?**  
 Reversal menunggu sinyal lilin (ENG/HMR/STOCH/BDx2) dan biasanya SL/TP per posisi. **GRID** mengumpulkan banyak layer dalam bound dengan martingale dan menutup **satu basket**; rujukan bisnis [`Intensi.md`](ThrustGrid_EA/Intensi.md), implementasi zona diganti bound MultiRule.
 
+**Kenapa pending `R# REV` masih ada setelah TP?**  
+Perbarui EA ke build terbaru. Siklus harus berakhir lewat **TP** atau **net ≥ 1R**; keduanya membatalkan semua STOP reverse rule itu.
+
+**Apakah TP selalu minimal 1:1?**  
+Tidak. **TP** mengakhiri rantai SL-REV meski profit di bawah 1R. Syarat **≥ 1R** berlaku terpisah untuk penutupan non-TP (trail, manual, SL, dll.).
+
 ---
 
 ## 11. Peringatan risiko
 
-Multi-rule dan Multi-TP dapat membuka **beberapa posisi sekaligus** pada simbol yang sama. Detected Mode dapat **menghapus pending Anda** dan membuka penanda tambahan. Trail dan partial close tidak menghilangkan risiko gap atau spread melebar. Parameter default adalah titik awal uji demo, bukan rekomendasi ukuran posisi untuk akun Anda.
+Multi-rule dan Multi-TP dapat membuka **beberapa posisi sekaligus** pada simbol yang sama. **SL-REV** dapat memperbesar lot tiap kaki (×1,5) hingga margin habis jika harga bergerak berlawanan berulang. Detected Mode dapat **menghapus pending Anda** dan membuka penanda tambahan. Trail dan partial close tidak menghilangkan risiko gap atau spread melebar. Parameter default adalah titik awal uji demo, bukan rekomendasi ukuran posisi untuk akun Anda.

@@ -6,7 +6,7 @@ Koleksi EA dan indikator MQL5 untuk trader yang ingin **aturan jelas di chart**,
 
 | Produk | User manual |
 |--------|-------------|
-| MultiRule Auto Trader | [`multirule_user_manual.md`](multirule_user_manual.md) |
+| MultiRule Auto Trader | [`multirule_user_manual.md`](multirule_user_manual.md) · fitur: [`MultiRuleFeature.md`](MultiRuleAutoTrader/MultiRuleFeature.md) |
 | Trade Manager & Radar | [`TradeManagerReversalRadar/README.md`](TradeManagerReversalRadar/README.md) |
 | Stop-Reverse Base | [`StopReverse/StopReverse_base_user_manual.md`](StopReverse/StopReverse_base_user_manual.md) |
 | Stop-Reverse v1 | [`StopReverse/StopReverse_v1_user_manual.md`](StopReverse/StopReverse_v1_user_manual.md) |

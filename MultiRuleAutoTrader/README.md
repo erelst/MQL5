@@ -2,7 +2,7 @@
 
 Dari **satu chart**, jalankan banyak aturan reversal: beda simbol, beda timeframe, beda lot dan RR, dengan entri yang **valid hanya saat syarat realtime terpenuhi** (bukan sinyal yang sudah basi). Termasuk Multi-TP, Partial Close, filter harga, Start Guard, dan trailing EWMA yang mengunci profit tanpa Anda refresh terminal.
 
-**Panduan lengkap:** [`../multirule_user_manual.md`](../multirule_user_manual.md). Ringkasan fitur teknis di bawah.
+**Panduan lengkap:** [`../multirule_user_manual.md`](../multirule_user_manual.md). **Daftar fitur:** [`MultiRuleFeature.md`](MultiRuleFeature.md). Ringkasan fitur teknis di bawah.
 
 ---
 
@@ -41,7 +41,9 @@ Tersedia 3 kelompok sinyal pembalikan arah yang dapat dipilih secara fleksibel:
 
 **GRID:** mode sinyal ketiga (ANY → COMBO → GRID). Panduan pengguna: [`multirule_user_manual.md`](../multirule_user_manual.md) **§8** (terpisah dari reversal §3–§7). Rujukan perilaku: [`ThrustGrid_EA/PRD.md`](../ThrustGrid_EA/PRD.md), [`ThrustGrid_EA/Intensi.md`](../ThrustGrid_EA/Intensi.md); mesin GRID (thrust stub + basket exit + layer) **seluruhnya di** `MultiRuleAutoTrader.mq5` — compile EA **tanpa** salin `Include/ThrustGrid/`.
 
-**Detected re-attach:** penanda child dihitung ulang dengan ATR terbaru hanya digeser bila jaraknya lebih jauh dari bound; child ikut parent terbaru; dilewati selama masih di dalam bound atau toleransi 1,5× TF. **EDIT** juga tidak mereset state bound/hitungan BDx2 selama harga masih di dalam bound atau toleransi 1,5× TF.
+**Detected re-attach:** penanda child dihitung ulang dengan ATR terbaru hanya digeser bila jaraknya lebih jauh dari bound; child ikut parent terbaru; dilewati selama masih di dalam bound atau toleransi 1,5× TF. **EDIT** juga tidak mereset state bound/hitungan BDx2 selama harga masih di dalam bound atau toleransi 1,5× TF. Komentar penanda `DET/` jika TP target dari pending; child SL:TP di tabel = harga target.
+
+**SL-REV (rantai stop kebalikan):** toggle per rule di tab SIGNAL; lot ×1,5 per kaki, jarak SL/TP salin entri EA; akhir siklus TP atau net ≥1R membatalkan pending `REV`. Detail **§7.5** di user manual.
 
 
 - **Filter Harga Fleksibel (`<`, `>`, `<=`, `>=`, Rentang `Min-Max`)**:
@@ -214,5 +216,22 @@ Menggantikan ATR lambat dengan rasio volatilitas *Relative Volatility* ($\text{R
 Buka file `MultiRuleAutoTrader_preview.html` di browser Anda untuk melihat simulasi visual cyberpunk neon hitam pekat dengan form berukuran longgar (540px), pemilih sinyal dinamis, dan pemantauan trailing EWMA TR.
 
 
-## v16 (2025-12)
+## Changelog ringkas
+
+### v18 (2025-12)
+- Persist form **BDx2** (`sig_bound`), **SL-REV** per rule, **detected_trade_tp_target**.
+- SL-REV: jarak SL/TP entri disimpan; lot berlipat 1,5; 0,01→0,02; bersihkan pending saat TP atau net ≥1R; margin pasca-SL; halt jika user hapus pending REV.
+- Komentar penanda **`DET/`** bila ada TP target; list child TP = harga.
+- Form **RISK MODE**, lot tidak reset setelah Add rule.
+
+### v17
+- SL-REV toggle UI tab SIGNAL, child Detected ikut parent.
+
+### v16 (2025-12)
 - State v16, push toggles, TRAIL BE/SLTP/REJ, CONT NoBE, SL DYN, Detected TP Target.
+
+### Input SL-REV (EA properties)
+| Input | Default | Keterangan |
+|-------|---------|------------|
+| `InpSlReverseStopOn` | `true` | Default ON rule baru |
+| `InpSlReverseRiskMult` | `1.5` | Pengali lot tiap kaki reverse |
