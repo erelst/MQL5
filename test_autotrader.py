@@ -2079,6 +2079,8 @@ def check_sl_reverse_stop():
     assert "is_child && g_rules[i].detected_trade_tp_target" in src
     import test_sl_rev_oracle as sl_orc
     assert sl_orc.main() == 0
+    import test_sl_rev_finish_oracle as sl_fin
+    assert sl_fin.main() == 0
     print("test_sl_reverse_stop: OK (chain, SL-REV toggle, BDx2 persist v18, lot oracle)")
 
 def check_ui_layout_no_overlap():
