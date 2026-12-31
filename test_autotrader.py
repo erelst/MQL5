@@ -1610,7 +1610,7 @@ def check_max_affordable_margin_lot_and_retry():
     src = open(SRC).read()
 
     # 1. Structure assertions in MQL5 source
-    assert "double GetMaxAffordableLot(const string sym, const ENUM_ORDER_TYPE order_type, const double price, const double requested_lot)" in src
+    assert "double GetMaxAffordableLot(const string sym, const ENUM_ORDER_TYPE order_type, const double price, const double requested_lot, const double assumed_free_margin = -1.0)" in src
     assert "OrderCalcMargin(order_type, sym, norm_req, price, req_margin)" in src
     assert "double usable_margin = free_margin * 0.95;" in src
     assert "double cur_lot = GetMaxAffordableLot(sym, ORDER_TYPE_BUY, ask, orig_plan_lot);" in src
@@ -2056,14 +2056,16 @@ def check_sl_reverse_stop():
     assert "SlReverseEstimatedFreeAfterSl" in plc
     assert "CalculateLotSize(sym, g_rules[r].lot_mode" not in plc
     assert "sl_rev_user_halt" in src and "SlReverseOnOrderDelete" in src
-    srd = src.split("void SlReverseOnTradeDeal(const ulong deal_ticket)", 1)[1].split("void SlReverseOnOrderDelete", 1)[0]
+    srd = src.split("void SlReverseOnTradeDeal(const ulong deal_ticket)\n{", 1)[1].split("void SlReverseOnOrderDelete", 1)[0]
     assert "if(has_rev) return" not in srd
     assert srd.count("SlReverseEndChain") >= 2
     tpl = src.split("void SlReverseTryPlaceAfterEntry", 1)[1].split("ENUM_ORDER_TYPE_FILLING ResolveSymbolFillingMode", 1)[0]
     assert "sl_rev_sl_dist" in tpl and "sl_rev_tp_dist" in tpl and "tp_price" in tpl
     assert "ComputeStopLossPrice(sym, g_rules[r].timeframe" not in src.split("bool SlReverseEnsurePositionSlTp", 1)[1].split("bool SlReverseRuleEligible", 1)[0]
     assert "is_child && g_rules[i].detected_trade_tp_target" in src
-    print("test_sl_reverse_stop: OK (chain, SL-REV toggle, BDx2 persist v18)")
+    import test_sl_rev_oracle as sl_orc
+    assert sl_orc.main() == 0
+    print("test_sl_reverse_stop: OK (chain, SL-REV toggle, BDx2 persist v18, lot oracle)")
 
 def check_ui_layout_no_overlap():
     """Dashboard form layout: no control may collide with the tab strip, another
