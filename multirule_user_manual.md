@@ -147,6 +147,8 @@ Setelah EA membuka posisi **market** dari sinyal (lot agregat tier di siklus itu
 
 **Hentikan rantai manual:** jika Anda **menghapus** pending `R# REV` dari chart/terminal saat chain masih aktif, EA tidak memasang STOP reverse lagi untuk siklus itu (posisi terbuka tetap dikelola seperti biasa). Hapusan internal EA saat TP/1R **bukan** dianggap aksi manual.
 
+**Geser SL posisi:** ubah SL pada posisi entri EA atau hasil fill REV dalam siklus chain → pending `REV` **pindah** ke SL baru; jarak rantai berikutnya = jarak **open↔SL terakhir** pada posisi itu.
+
 Log contoh di **Experts:** `[SL-REV STOP] Rule #… lot=… (ref … x1.50)`.
 
 ---
