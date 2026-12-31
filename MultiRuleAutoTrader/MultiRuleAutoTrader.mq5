@@ -3684,6 +3684,7 @@ void DetectedCopyTemplateFromParent(const int parent_idx, AutoTraderRule &child)
    child.detected_anchor_price = 0.0;
    child.detected_marker_price = 0.0;
    child.detected_race_winner = false;
+   child.detected_trade_tp_target = 0.0;
    BoundRepeatResetCounters(child);
    child.orders_opened_count = 0;
    int pmax = g_rules[parent_idx].max_orders;
@@ -3933,6 +3934,8 @@ void DetectedTryAdoptManualPending(const ulong order_ticket)
 
    double user_p = m_order.PriceOpen();
    double user_sl = m_order.StopLoss();
+   double user_tp = m_order.TakeProfit();
+   if(user_tp <= 0.0) user_tp = 0.0;
    int digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
 
    bool any_parent = false;
@@ -3975,6 +3978,8 @@ void DetectedTryAdoptManualPending(const ulong order_ticket)
       {
          g_rules[exist_c].max_orders++;
          g_rules[exist_c].active = true;
+         if(user_tp > 0.0)
+            g_rules[exist_c].detected_trade_tp_target = user_tp;
          DetectedRefreshMarkerPending(exist_c);
          any = true;
          PrintFormat("Detected: parent #%d child #%d %s kuota max order -> %dx (level sama)",
@@ -4006,7 +4011,7 @@ void DetectedTryAdoptManualPending(const ulong order_ticket)
       child.detected_race_winner = true;
       child.continuation_mode = true;
       child.continuation_no_be = true;
-      double pend_tp = m_order.TakeProfit(); child.detected_trade_tp_target = (pend_tp>0)?pend_tp:0;
+      child.detected_trade_tp_target = user_tp;
 
       int insert_at = p + 1;
       while(insert_at < ArraySize(g_rules) && g_rules[insert_at].detected_parent_idx == p)

@@ -1911,6 +1911,11 @@ def check_detected_mode_manual_pending():
     assert "DetectedMarkerPriceForChild" in src and "DetectedMarkerOffsetBasePrice" in src
     assert "child.max_orders = (pmax > 0) ? pmax : 1" in src
     assert "DetectedMarkerTakeProfit" in src and "DetectedMarkerComment" in src
+    dat = src.split("void DetectedTryAdoptManualPending", 1)[1].split("void DetectedCleanupChild", 1)[0]
+    assert "double user_tp = m_order.TakeProfit()" in dat
+    assert dat.find("double user_tp") < dat.find("DetectedDeleteManualPending")
+    assert "child.detected_trade_tp_target = user_tp" in dat
+    assert "child.detected_trade_tp_target = 0.0" in src.split("void DetectedCopyTemplateFromParent", 1)[1][:1800]
     assert "DetectedPurgeIdleChildrenOnSymbol" in src
     assert "ApplyDetectedParentFormDefaults" in src and "g_form_rr           = 1.2" in src
     assert "ApplyDetectedParentFormDefaults();" in src
