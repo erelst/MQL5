@@ -378,6 +378,7 @@ struct AutoTraderRule
    double               sl_rev_lot_ref;    // lot kaki terakhir -> kali berikutnya x mult
    double               sl_rev_sl_dist;    // jarak harga |entry-SL| entri EA awal
    double               sl_rev_tp_dist;    // jarak harga |entry-TP| entri EA awal (0 jika tanpa TP)
+   bool                 sl_rev_user_halt;    // user hapus pending REV: jangan pasang lagi
    datetime             bull_bound_entered_time; // When price was inside bull bound
    datetime             bear_bound_entered_time; // When price was inside bear bound
    datetime             bull_bound_exit_time;    // When price left bull bound (starts 1.5x TF grace)
@@ -629,6 +630,7 @@ bool                 g_form_sig_hmr     = true;
 bool                 g_form_sig_stoch   = true;
 bool                 g_form_sig_bound   = true;
 bool                 g_form_sl_reverse  = true;  // SL-REV chain toggle (default from input)
+static bool          g_sl_rev_internal_cancel = false;
 
 ENUM_SIGNAL_MODE     g_form_sig_mode    = SIGNAL_MODE_ANY;
 string               g_form_bmax        = "ALL";
@@ -724,7 +726,7 @@ double ComputeMoneyForPriceDist(const string sym, const double price_dist, const
 string GetPositionTierTag(ulong ticket, string sym, ulong magic, ENUM_POSITION_TYPE ptype, double cur_tp);
 string GetShortSignalCode(string sig_name);
 string FormatEntryBrokerComment(int rule_no, string sig_code, int tier_idx, int total_tiers, ENUM_SL_MODE sl_mode, double sl_pips, ENUM_TP_MODE tp_mode, double tp_ratio, double tp_pips);
-double GetMaxAffordableLot(const string sym, const ENUM_ORDER_TYPE order_type, const double price, const double requested_lot);
+double GetMaxAffordableLot(const string sym, const ENUM_ORDER_TYPE order_type, const double price, const double requested_lot, const double assumed_free_margin = -1.0);
 void SlReverseCancelForRule(const int r, const string sym);
 void SlReverseEndChain(const int r, const string sym);
 bool SlReverseRuleEligible(const int r);
@@ -734,6 +736,7 @@ void SlReverseTryPlaceAfterEntry(const int r, const string sym, const ENUM_POSIT
                                  const double sl_price, const double entry_price, const double entry_lot_sum,
                                  const double tp_price, const ulong cycle_id);
 void SlReverseOnTradeDeal(const ulong deal_ticket);
+void SlReverseOnOrderDelete(const ulong order_ticket);
 void ScaleMultiOrderLotsForMargin(const string sym, const ENUM_ORDER_TYPE order_type, const double price, double &plan_lot[], const int &plan_ent[], const int plan_cnt);
 string FormatEntryNotificationMsg(string ptype_str, string sym, ENUM_TIMEFRAMES tf, int rule_no, string sig_code, int tier_idx, int total_tiers, ulong tkt, double lot, double entry_p, double sl_p, double sl_pips, ENUM_SL_MODE sl_mode, double tp_p, double tp_pips, ENUM_TP_MODE tp_mode, double tp_ratio, datetime bar_time, double orig_lot = 0.0);
 void RegisterPositionTracking(ulong ticket, string sym, ENUM_TIMEFRAMES tf, double atr100, double open_p, double tp_p, double trail_dist, double atr_mult, double be_rem_dist_pct, double ext_rem_dist_pct, ENUM_TRAIL_BE_MODE be_mode = TRAIL_BE_PROXIMITY, double be_profit_mult = 1.5, ulong cycle_id = 0, bool enable_trail = true, bool enable_trail_be = true, bool enable_trail_sltp = true, bool enable_partial = false, ENUM_PARTIAL_MODE partial_mode = PARTIAL_MONEY, double partial_value = 50.0);
@@ -1831,6 +1834,51 @@ void SlReverseEndChain(const int r, const string sym)
    g_rules[r].sl_rev_lot_ref = 0.0;
    g_rules[r].sl_rev_sl_dist = 0.0;
    g_rules[r].sl_rev_tp_dist = 0.0;
+   g_rules[r].sl_rev_user_halt = false;
+}
+
+double SlReverseEstimatedFreeAfterSl(const int r, const string sym)
+{
+   double eff = AccountInfoDouble(ACCOUNT_MARGIN_FREE);
+   if(r < 0 || r >= ArraySize(g_rules)) return eff;
+   int rn = r + 1;
+   string tag = StringFormat("R%d", rn);
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      ulong t = PositionGetTicket(i);
+      if(t == 0 || !PositionSelectByTicket(t)) continue;
+      if((ulong)PositionGetInteger(POSITION_MAGIC) != InpMagicNumber) continue;
+      if(PositionGetString(POSITION_SYMBOL) != sym) continue;
+      string c = PositionGetString(POSITION_COMMENT);
+      if(StringFind(c, tag) != 0) continue;
+      if(!SlReverseDealCommentMatchesChain(c, r, g_rules[r].sl_rev_cycle_id)) continue;
+      eff += PositionGetDouble(POSITION_MARGIN);
+      double open_p = PositionGetDouble(POSITION_PRICE_OPEN);
+      double vol = PositionGetDouble(POSITION_VOLUME);
+      ENUM_POSITION_TYPE pt = (ENUM_POSITION_TYPE)PositionGetInteger(POSITION_TYPE);
+      double close_p = PositionGetDouble(POSITION_SL);
+      if(close_p <= 0.0) close_p = open_p;
+      double profit = 0.0;
+      ENUM_ORDER_TYPE otype = (pt == POSITION_TYPE_BUY) ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
+      if(OrderCalcProfit(otype, sym, vol, open_p, close_p, profit))
+         eff += profit;
+   }
+   return MathMax(0.0, eff);
+}
+
+double SlReverseScaledRevLot(const int r, const string sym, const double lot_ref)
+{
+   double mult = MathMax(1.0, InpSlReverseRiskMult);
+   double min_lot = SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN);
+   if(min_lot <= 0.0) min_lot = 0.01;
+   double lot_step = SymbolInfoDouble(sym, SYMBOL_VOLUME_STEP);
+   if(lot_step <= 0.0) lot_step = 0.01;
+   if(MathAbs(lot_ref - g_rules[r].sl_rev_base_lot) <= lot_step * 0.5 && lot_ref <= min_lot + lot_step * 0.5)
+   {
+      double dbl = NormalizeLotSize(sym, min_lot * 2.0);
+      if(dbl > 0.0) return dbl;
+   }
+   return NormalizeLotSize(sym, lot_ref * mult);
 }
 
 bool SlReverseChainDistReady(const int r)
@@ -1887,6 +1935,7 @@ bool SlReverseRuleEligible(const int r)
 void SlReverseCancelForRule(const int r, const string sym)
 {
    int rn = r + 1;
+   g_sl_rev_internal_cancel = true;
    for(int i = OrdersTotal() - 1; i >= 0; i--)
    {
       ulong t = OrderGetTicket(i);
@@ -1897,14 +1946,16 @@ void SlReverseCancelForRule(const int r, const string sym)
       if(ot != ORDER_TYPE_BUY_STOP && ot != ORDER_TYPE_SELL_STOP) continue;
       string cmt = OrderGetString(ORDER_COMMENT);
       if(!SlReverseCommentMatchesRule(cmt, rn)) continue;
-     m_trade.OrderDelete(t);
+      m_trade.OrderDelete(t);
   }
+   g_sl_rev_internal_cancel = false;
 }
 
 void SlReversePlaceOpposite(const int r, const string sym, const ENUM_POSITION_TYPE entry_dir,
                             const double sl_price, const ulong cycle_id)
 {
    if(!SlReverseRuleEligible(r) || sl_price <= 0.0 || !SlReverseChainDistReady(r)) return;
+   if(g_rules[r].sl_rev_user_halt) return;
    double lot_ref = g_rules[r].sl_rev_lot_ref;
    if(lot_ref <= 0.0) return;
    if(!m_symbol_info.Name(sym)) return;
@@ -1931,7 +1982,7 @@ void SlReversePlaceOpposite(const int r, const string sym, const ENUM_POSITION_T
    }
 
    double mult = MathMax(1.0, InpSlReverseRiskMult);
-   double rev_lot = NormalizeLotSize(sym, lot_ref * mult);
+   double rev_lot = SlReverseScaledRevLot(r, sym, lot_ref);
    if(rev_lot <= 0.0) return;
 
    double pend_sl = 0.0, pend_tp = 0.0;
@@ -1941,7 +1992,8 @@ void SlReversePlaceOpposite(const int r, const string sym, const ENUM_POSITION_T
    m_trade.SetExpertMagicNumber(InpMagicNumber);
    m_trade.SetDeviationInPoints(InpSlippage);
    m_trade.SetTypeFilling(ResolveSymbolFillingMode(sym));
-   rev_lot = GetMaxAffordableLot(sym, stop_type, trigger_p, rev_lot);
+   double est_free = SlReverseEstimatedFreeAfterSl(r, sym);
+   rev_lot = GetMaxAffordableLot(sym, stop_type, trigger_p, rev_lot, est_free);
    string cmt = StringFormat("R%d REV G%u", r + 1, (uint)(cycle_id % 1000000000u));
    bool ok = rev_is_buy
       ? m_trade.BuyStop(rev_lot, trigger_p, sym, pend_sl, pend_tp, ORDER_TIME_GTC, 0, cmt)
@@ -1961,6 +2013,7 @@ void SlReverseTryPlaceAfterEntry(const int r, const string sym, const ENUM_POSIT
                                  const double tp_price, const ulong cycle_id)
 {
    if(!SlReverseRuleEligible(r) || sl_price <= 0.0 || entry_lot_sum <= 0.0 || entry_price <= 0.0) return;
+   g_rules[r].sl_rev_user_halt = false;
    g_rules[r].sl_rev_chain = true;
    g_rules[r].sl_rev_base_lot = entry_lot_sum;
    g_rules[r].sl_rev_cycle_id = cycle_id;
@@ -2041,7 +2094,7 @@ bool IsOrderVolumeCheckOK(const string sym, const ENUM_ORDER_TYPE order_type, co
 //+------------------------------------------------------------------+
 //| GET MAXIMUM AFFORDABLE LOT SIZE BASED ON FREE MARGIN & LIMITS    |
 //+------------------------------------------------------------------+
-double GetMaxAffordableLot(const string sym, const ENUM_ORDER_TYPE order_type, const double price, const double requested_lot)
+double GetMaxAffordableLot(const string sym, const ENUM_ORDER_TYPE order_type, const double price, const double requested_lot, const double assumed_free_margin = -1.0)
 {
    double min_lot  = SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN);
    double max_lot  = SymbolInfoDouble(sym, SYMBOL_VOLUME_MAX);
@@ -2059,7 +2112,7 @@ double GetMaxAffordableLot(const string sym, const ENUM_ORDER_TYPE order_type, c
    double norm_req = NormalizeLotSize(sym, capped_req);
    if(norm_req <= min_lot) return min_lot;
    
-   double free_margin = AccountInfoDouble(ACCOUNT_MARGIN_FREE);
+   double free_margin = (assumed_free_margin > 0.0) ? assumed_free_margin : AccountInfoDouble(ACCOUNT_MARGIN_FREE);
    if(free_margin <= 0.0) return min_lot;
    
    // Safety cushion of 5% for fast-path; tight 2% cushion when clamping via OrderCheck binary search
@@ -3307,21 +3360,22 @@ string DetectedMarkerComment(const int child_idx)
    int mo = g_rules[child_idx].max_orders;
    string mo_tag = (mo > 0) ? StringFormat("%dx", mo) : "UNL";
    bool has_tt = (g_rules[child_idx].detected_trade_tp_target > 0.0);
-   string cmt = StringFormat("%s %s %s %s", MR_DET_COMMENT_TAG, bound, tft, mo_tag);
+   string cmt = "";
    if(has_tt)
-   {
-      string with_tt = cmt + " TT";
-      if(StringLen(with_tt) <= 31)
-         cmt = with_tt;
-   }
+      cmt = StringFormat("DET/%s %s %s", bound, tft, mo_tag);
+   else
+      cmt = StringFormat("%s %s %s %s", MR_DET_COMMENT_TAG, bound, tft, mo_tag);
    if(StringLen(cmt) > 31)
-      cmt = StringFormat("%s %s %s", MR_DET_COMMENT_TAG, bound, mo_tag);
-   if(has_tt && StringLen(cmt) + 3 <= 31)
-      cmt = cmt + " TT";
+   {
+      if(has_tt)
+         cmt = StringFormat("DET/%s %s", bound, mo_tag);
+      else
+         cmt = StringFormat("%s %s %s", MR_DET_COMMENT_TAG, bound, mo_tag);
+   }
    if(StringLen(cmt) > 31)
       cmt = StringSubstr(cmt, 0, 31);
    if(StringLen(cmt) < 3)
-      cmt = MR_DET_COMMENT_TAG;
+      cmt = has_tt ? "DET/" : MR_DET_COMMENT_TAG;
    return cmt;
 }
 
@@ -8828,19 +8882,30 @@ void SlReverseOnTradeDeal(const ulong deal_ticket)
       SlReverseEndChain(r, sym);
       return;
    }
-   if(SlReverseCountOpenChain(r) > 0) return;
-   bool has_rev = false;
-   for(int j = OrdersTotal() - 1; j >= 0; j--)
+   if(g_rules[r].sl_rev_1r_money > 0.0 && g_rules[r].sl_rev_cycle_pnl + 1e-6 >= g_rules[r].sl_rev_1r_money)
    {
-      ulong ot = OrderGetTicket(j);
-      if(ot == 0 || OrderGetString(ORDER_SYMBOL) != sym) continue;
-      if((ulong)OrderGetInteger(ORDER_MAGIC) != InpMagicNumber) continue;
-      string oc = OrderGetString(ORDER_COMMENT);
-      if(SlReverseCommentMatchesRule(oc, r + 1)) { has_rev = true; break; }
-   }
-   if(has_rev) return;
-   if(g_rules[r].sl_rev_cycle_pnl + 1e-6 >= g_rules[r].sl_rev_1r_money)
       SlReverseEndChain(r, sym);
+      return;
+   }
+   if(SlReverseCountOpenChain(r) > 0) return;
+}
+
+void SlReverseOnOrderDelete(const ulong order_ticket)
+{
+   if(order_ticket == 0) return;
+   if(!HistoryOrderSelect(order_ticket)) return;
+   if((ulong)HistoryOrderGetInteger(order_ticket, ORDER_MAGIC) != InpMagicNumber) return;
+   ENUM_ORDER_TYPE ot = (ENUM_ORDER_TYPE)HistoryOrderGetInteger(order_ticket, ORDER_TYPE);
+   if(ot != ORDER_TYPE_BUY_STOP && ot != ORDER_TYPE_SELL_STOP) return;
+   string cmt = HistoryOrderGetString(order_ticket, ORDER_COMMENT);
+   int r = SlReverseParseRuleNo(cmt);
+   if(r < 0 || r >= ArraySize(g_rules)) return;
+   if(StringFind(cmt, "REV") < 0) return;
+   if(!SlReverseCommentMatchesRule(cmt, r + 1)) return;
+   if(!g_rules[r].sl_rev_chain) return;
+   if(g_sl_rev_internal_cancel) return;
+   g_rules[r].sl_rev_user_halt = true;
+   PrintFormat("[SL-REV] Rule #%d: pending REV dihapus user — chain dihentikan (posisi tetap).", r + 1);
 }
 
 void OnTradeTransaction(const MqlTradeTransaction& trans,
@@ -8873,6 +8938,8 @@ void OnTradeTransaction(const MqlTradeTransaction& trans,
          }
       }
    }
+   if(trans.type == TRADE_TRANSACTION_ORDER_DELETE && trans.order > 0)
+      SlReverseOnOrderDelete(trans.order);
    if(trans.type == TRADE_TRANSACTION_ORDER_ADD ||
       trans.type == TRADE_TRANSACTION_ORDER_UPDATE ||
       trans.type == TRADE_TRANSACTION_ORDER_DELETE)

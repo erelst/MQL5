@@ -1882,7 +1882,7 @@ def check_detected_mode_manual_pending():
     assert "state_ver >= 12" in src and "detected_race_winner" in src
     assert "DetectedPurgeChildrenBySourceId" in src and "DetectedRuleTfTag" in src
     dmc = src.split("string DetectedMarkerComment")[1][:1200]
-    assert 'cmt + " TT"' in dmc and "has_tt" in dmc
+    assert '"DET/%s %s %s"' in dmc and "has_tt" in dmc
     assert "DetectedRunDeferredPurge" in src and "g_detected_deferred_purge_sid" in src
     assert "DetectedFindChildByParentLevel" in src and "kuota max order" in src
     assert "DetectedSymbolsMatch" in src and "DetectedPendingRangeMatchesChild" in src
@@ -2051,11 +2051,14 @@ def check_sl_reverse_stop():
         "                            const double sl_price, const ulong cycle_id)\n{",
         1,
     )[1].split("void SlReverseTryPlaceAfterEntry", 1)[0]
-    assert "NormalizeLotSize(sym, lot_ref * mult)" in plc
-    assert "sl_rev_lot_ref = rev_lot" in plc
-    assert "SlReverseSlTpPrices" in plc
-    assert "pend_sl, pend_tp" in plc
+    assert "SlReverseScaledRevLot" in plc and "sl_rev_lot_ref = rev_lot" in plc
+    assert "SlReverseSlTpPrices" in plc and "pend_sl, pend_tp" in plc
+    assert "SlReverseEstimatedFreeAfterSl" in plc
     assert "CalculateLotSize(sym, g_rules[r].lot_mode" not in plc
+    assert "sl_rev_user_halt" in src and "SlReverseOnOrderDelete" in src
+    srd = src.split("void SlReverseOnTradeDeal(const ulong deal_ticket)", 1)[1].split("void SlReverseOnOrderDelete", 1)[0]
+    assert "if(has_rev) return" not in srd
+    assert srd.count("SlReverseEndChain") >= 2
     tpl = src.split("void SlReverseTryPlaceAfterEntry", 1)[1].split("ENUM_ORDER_TYPE_FILLING ResolveSymbolFillingMode", 1)[0]
     assert "sl_rev_sl_dist" in tpl and "sl_rev_tp_dist" in tpl and "tp_price" in tpl
     assert "ComputeStopLossPrice(sym, g_rules[r].timeframe" not in src.split("bool SlReverseEnsurePositionSlTp", 1)[1].split("bool SlReverseRuleEligible", 1)[0]
