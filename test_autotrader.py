@@ -1918,6 +1918,8 @@ def check_detected_mode_manual_pending():
     assert "child.detected_trade_tp_target = 0.0" in src.split("void DetectedCopyTemplateFromParent", 1)[1][:1800]
     assert "DetectedApplyBoundsFromMarkerTp" in src and "DetectedOnMarkerOrderUpdate" in src
     assert "detected_bound_anchor" in src
+    import test_detected_marker_tp_oracle as det_tp_orc
+    assert det_tp_orc.main() == 0
     assert "DetectedPurgeIdleChildrenOnSymbol" in src
     assert "ApplyDetectedParentFormDefaults" in src and "g_form_rr           = 1.2" in src
     assert "ApplyDetectedParentFormDefaults();" in src

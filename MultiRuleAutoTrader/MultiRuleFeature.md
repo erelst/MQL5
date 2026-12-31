@@ -4,7 +4,7 @@ Ringkasan fitur EA (`MultiRuleAutoTrader.mq5`). Detail operasional: [`multirule_
 
 - Banyak aturan independen dari satu chart: simbol, TF, arah, lot, RR, bound, sinyal, trail, dan kuota order berbeda per rule.
 - Tabel rule dengan sort kolom, ACTIVE/PAUSED, EDIT/DEL; state form persist setelah Add/Update; tombol DEFAULT reset form.
-- ALL ACTIVE / ALL PAUSED global; persist per akun (`EAT_MultiRules_<login>.bin`, format **v18**: form `sig_bound`, SL-REV per rule, `detected_trade_tp_target`).
+- ALL ACTIVE / ALL PAUSED global; persist per akun (`EAT_MultiRules_<login>.bin`, format **v19**: v18 + `detected_bound_anchor`; baca mundur v16+).
 - Magic Number khusus EA; posisi manual/EA lain tidak dikelola (kecuali alur Detected untuk pending manual).
 - Auto-adopt posisi EA setelah reload terminal; resolver tiket order ↔ posisi (hedging/market execution).
 
@@ -45,7 +45,7 @@ Ringkasan fitur EA (`MultiRuleAutoTrader.mq5`). Detail operasional: [`multirule_
 
 - Setelah entri market EA: simpan jarak **|entry−SL|** dan **|entry−TP|** (jika ada) dari siklus itu; pasang **satu** STOP lawan di **harga SL** posisi.
 - Lot reverse = **lot kaki terakhir × `InpSlReverseRiskMult`** (default 1,5), berlipat tiap kaki (0,04 → 0,06 → 0,09 → …). **Khusus:** lot awal = min simbol (0,01) → reverse pertama **0,02**.
-- SL/TP pada pending/fill reverse memakai **jarak sama** dengan entri EA awal (bukan hitung ulang mode SL rule).
+- SL/TP pada pending/fill reverse memakai jarak tersimpan (`sl_rev_sl_dist` / `sl_rev_tp_dist`); diperbarui jika user **geser SL** posisi entri EA atau hasil REV → pending REV pindah + jarak rantai = open↔SL terakhir.
 - **Akhir siklus** (pending `R# REV` dibatalkan): **TP** (`DEAL_REASON_TP`, profit boleh < 1R) **atau** net siklus ≥ **1R** risiko entri pertama.
 - Clamp margin dengan estimasi **free margin pasca-SL** agar pending tidak gagal not enough money.
 - User hapus pending REV → chain dihentikan (`sl_rev_user_halt`). Tidak untuk GRID; child **Detected** ikut parent.
@@ -64,9 +64,10 @@ Ringkasan fitur EA (`MultiRuleAutoTrader.mq5`). Detail operasional: [`multirule_
 
 **Detected Mode**
 
-- Parent DETECTED scan pending manual (magic 0) → child rule dengan bound dari pending, handoff marker 2×/0,5× ATR, race multi-parent, simbol ALL atau tunggal.
-- **TP Target** dari field TP pending manual → `detected_trade_tp_target` (TP posisi sinyal child).
-- Komentar penanda ≤31 char: bound + TF + `Ndx`; jika ada TP target eksplisit → prefix **`DET/`** (bukan `DET `).
+- Parent DETECTED scan pending manual (magic 0) → child rule dengan bound dari **open+SL** adopt (`detected_anchor_price`); gate bound pakai `detected_bound_anchor` (fallback anchor).
+- **TP pending awal** (manual) → `detected_trade_tp_target` + prefix komentar **`DET/`** jika TP>0 (`user_tp` sebelum delete; multi-parent aman).
+- **TP penanda** (order EA): awal = anchor; **geser TP penanda** (bukan entri/SL penanda) → bound + komentar via `DetectedOnMarkerOrderUpdate` (terpisah dari handoff).
+- Komentar penanda ≤31 char: bound + TF + `Ndx`; `DET/` hanya dari TP target awal, bukan drag TP penanda.
 - Tabel rule: child menampilkan **harga TP** di kolom SL:TP, bukan badge `TGT`.
 - Default parent: CONT NoBE, BDx2 default ON, RR 1.2, trail off, partial off, delay TF close; sinkron config + SL-REV ke child.
 - Purge/deferred cleanup child; penanda tidak digeser sembarangan saat re-attach dalam bound/grace.
@@ -80,5 +81,5 @@ Ringkasan fitur EA (`MultiRuleAutoTrader.mq5`). Detail operasional: [`multirule_
 
 - TF CLOSE gate bersama detektor sinyal; rule baru skip satu lilin pertama setelah aktif.
 - Bound repeat instant re-entry (BDx2 combo path) dengan gate OnTick.
-- OnTrade: notifikasi SL/TP hit; integrasi rantai SL-REV on deal; deteksi hapus pending REV user.
+- OnTrade: SL/TP hit; SL-REV on deal; hapus REV user; `ORDER_UPDATE` penanda; `TRADE_TRANSACTION_POSITION` ikut SL→REV.
 - UI form ber-tab (TRADE / SIGNAL / EXIT); arah Detected vs non-Detected dengan default form dinamis (CONT, BDx2 migrasi).

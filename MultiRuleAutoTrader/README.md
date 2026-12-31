@@ -218,6 +218,12 @@ Buka file `MultiRuleAutoTrader_preview.html` di browser Anda untuk melihat simul
 
 ## Changelog ringkas
 
+### v19 (2025-12)
+- Persist **`detected_bound_anchor`** (gate bound terpisah dari anchor adopt/handoff).
+- **Drag TP penanda** → `DetectedApplyBoundsFromMarkerTp` + refresh komentar (`ORDER_UPDATE`).
+- **Drag SL posisi** (entri EA / fill REV) → `SlReverseOnPositionUpdate` pindahkan pending REV + jarak rantai terakhir.
+- Fix adopt multi-parent: `user_tp` sebelum delete; `DET/` tidak dari TP penanda EA.
+
 ### v18 (2025-12)
 - Persist form **BDx2** (`sig_bound`), **SL-REV** per rule, **detected_trade_tp_target**.
 - SL-REV: jarak SL/TP entri disimpan; lot berlipat 1,5; 0,01→0,02; bersihkan pending saat TP atau net ≥1R; margin pasca-SL; halt jika user hapus pending REV.
