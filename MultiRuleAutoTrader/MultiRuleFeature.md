@@ -46,7 +46,7 @@ Ringkasan fitur EA (`MultiRuleAutoTrader.mq5`). Detail operasional: [`multirule_
 - Setelah entri market EA: simpan jarak **|entry−SL|** dan **|entry−TP|** (jika ada) dari siklus itu; pasang **satu** STOP lawan di **harga SL** posisi.
 - Lot reverse = **lot kaki terakhir × `InpSlReverseRiskMult`** (default 1,5), berlipat tiap kaki (0,04 → 0,06 → 0,09 → …). **Khusus:** lot awal = min simbol (0,01) → reverse pertama **0,02**.
 - SL/TP pada pending/fill reverse memakai jarak tersimpan (`sl_rev_sl_dist` / `sl_rev_tp_dist`); diperbarui jika user **geser SL** posisi entri EA atau hasil REV → pending REV pindah + jarak rantai = open↔SL terakhir.
-- **Akhir siklus** (pending `R# REV` dibatalkan): **TP** (`DEAL_REASON_TP`, profit boleh < 1R) **atau** net siklus ≥ **1R** risiko entri pertama.
+- **Akhir siklus** (hapus pending `R# REV`): **TP** broker; net ≥ **1R**; posisi siklus **flat**; **SL** kena di BE/profit (net ≥ 0); SL digeser ke **BE/profit** (manual/trail) menghentikan chain (bukan geser `REV`). **Reattach:** `REV` tanpa posisi siklus dibersihkan (`SlReversePurgeAllOrphans`).
 - Clamp margin dengan estimasi **free margin pasca-SL** agar pending tidak gagal not enough money.
 - User hapus pending REV → chain dihentikan (`sl_rev_user_halt`). Tidak untuk GRID; child **Detected** ikut parent.
 

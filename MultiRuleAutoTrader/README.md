@@ -43,7 +43,7 @@ Tersedia 3 kelompok sinyal pembalikan arah yang dapat dipilih secara fleksibel:
 
 **Detected re-attach:** penanda child dihitung ulang dengan ATR terbaru hanya digeser bila jaraknya lebih jauh dari bound; child ikut parent terbaru; dilewati selama masih di dalam bound atau toleransi 1,5× TF. **EDIT** juga tidak mereset state bound/hitungan BDx2 selama harga masih di dalam bound atau toleransi 1,5× TF. Komentar penanda `DET/` jika TP target dari pending; child SL:TP di tabel = harga target.
 
-**SL-REV (rantai stop kebalikan):** toggle per rule di tab SIGNAL; lot ×1,5 per kaki, jarak SL/TP salin entri EA; akhir siklus TP atau net ≥1R membatalkan pending `REV`. Detail **§7.5** di user manual.
+**SL-REV (rantai stop kebalikan):** toggle per rule di tab SIGNAL; lot ×1,5; akhir siklus (TP, ≥1R, flat, SL BE/profit, orphan reattach) hapus `REV`. Detail **§7.5** di user manual.
 
 
 - **Filter Harga Fleksibel (`<`, `>`, `<=`, `>=`, Rentang `Min-Max`)**:
@@ -223,6 +223,11 @@ Buka file `MultiRuleAutoTrader_preview.html` di browser Anda untuk melihat simul
 - **Drag TP penanda** → `DetectedApplyBoundsFromMarkerTp` + refresh komentar (`ORDER_UPDATE`).
 - **Drag SL posisi** (entri EA / fill REV) → `SlReverseOnPositionUpdate` pindahkan pending REV + jarak rantai terakhir.
 - Fix adopt multi-parent: `user_tp` sebelum delete; `DET/` tidak dari TP penanda EA.
+
+### v19.1 / SL-REV cleanup (2025-12)
+- **Selesai chain:** TP, net ≥1R, flat, SL di BE/profit, geser SL ke BE/profit → hapus semua `REV`.
+- **Orphan:** setelah reattach, `REV` tanpa posisi `R#` dibersihkan.
+- Geser SL di zona risiko tetap memindahkan pending `REV` (§7.5 manual).
 
 ### v18 (2025-12)
 - Persist form **BDx2** (`sig_bound`), **SL-REV** per rule, **detected_trade_tp_target**.
