@@ -2066,10 +2066,13 @@ def check_sl_reverse_stop():
     assert "CalculateLotSize(sym, g_rules[r].lot_mode" not in plc
     assert "sl_rev_user_halt" in src and "SlReverseOnOrderDelete" in src
     assert "SlReverseOnPositionUpdate" in src
+    assert "SlReversePurgeAllOrphans" in src and "SlReverseTryFinishChainFromExit" in src
+    assert "SlReverseSlProtectsProfit" in src
     assert "TRADE_TRANSACTION_POSITION" in src.split("void OnTradeTransaction", 1)[1][:2800]
     srd = src.split("void SlReverseOnTradeDeal(const ulong deal_ticket)\n{", 1)[1].split("void SlReverseOnOrderDelete", 1)[0]
     assert "if(has_rev) return" not in srd
-    assert srd.count("SlReverseEndChain") >= 2
+    assert "SlReverseTryFinishChainFromExit" in srd
+    assert "DEAL_REASON_SL" in src.split("void SlReverseTryFinishChainFromExit", 1)[1].split("void SlReverseEndChain", 1)[0]
     tpl = src.split("void SlReverseTryPlaceAfterEntry", 1)[1].split("ENUM_ORDER_TYPE_FILLING ResolveSymbolFillingMode", 1)[0]
     assert "sl_rev_sl_dist" in tpl and "sl_rev_tp_dist" in tpl and "tp_price" in tpl
     assert "ComputeStopLossPrice(sym, g_rules[r].timeframe" not in src.split("bool SlReverseEnsurePositionSlTp", 1)[1].split("bool SlReverseRuleEligible", 1)[0]

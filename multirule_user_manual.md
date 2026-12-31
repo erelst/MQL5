@@ -149,6 +149,8 @@ Setelah EA membuka posisi **market** dari sinyal (lot agregat tier di siklus itu
 
 **Geser SL posisi:** ubah SL pada posisi entri EA atau hasil fill REV dalam siklus chain → pending `REV` **pindah** ke SL baru; jarak rantai berikutnya = jarak **open↔SL terakhir** pada posisi itu.
 
+**Akhiri chain (hapus `REV`):** TP broker, net siklus ≥ **1R**, posisi siklus **flat**, SL kena di **BE/profit** (net ≥ 0), atau SL posisi digeser ke **BE/profit** (manual/trail EA). Geser SL ke BE/profit **menghentikan** reverse (bukan memindahkan `REV`). Setelah reattach EA: `REV` tanpa posisi siklus dibersihkan otomatis.
+
 Log contoh di **Experts:** `[SL-REV STOP] Rule #… lot=… (ref … x1.50)`.
 
 ---
@@ -282,3 +284,4 @@ Tidak. **TP** mengakhiri rantai SL-REV meski profit di bawah 1R. Syarat **≥ 1R
 ## 11. Peringatan risiko
 
 Multi-rule dan Multi-TP dapat membuka **beberapa posisi sekaligus** pada simbol yang sama. **SL-REV** dapat memperbesar lot tiap kaki (×1,5) hingga margin habis jika harga bergerak berlawanan berulang. Detected Mode dapat **menghapus pending Anda** dan membuka penanda tambahan. Trail dan partial close tidak menghilangkan risiko gap atau spread melebar. Parameter default adalah titik awal uji demo, bukan rekomendasi ukuran posisi untuk akun Anda.
+

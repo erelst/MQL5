@@ -744,6 +744,8 @@ void SlReverseTryPlaceAfterEntry(const int r, const string sym, const ENUM_POSIT
 void SlReverseOnTradeDeal(const ulong deal_ticket);
 void SlReverseOnOrderDelete(const ulong order_ticket);
 void SlReverseOnPositionUpdate(const ulong position_ticket);
+void SlReversePurgeAllOrphans();
+void SlReverseTryFinishChainFromExit(const int r, const string sym, const long deal_reason);
 void DetectedOnMarkerOrderUpdate(const ulong order_ticket);
 void DetectedMarkerSyncWatch(const int child_idx);
 void ScaleMultiOrderLotsForMargin(const string sym, const ENUM_ORDER_TYPE order_type, const double price, double &plan_lot[], const int &plan_ent[], const int plan_cnt);
@@ -1832,6 +1834,87 @@ int SlReverseCountOpenChain(const int r)
          cnt++;
    }
    return cnt;
+}
+
+int SlReverseCountRulePositions(const int r)
+{
+   if(r < 0 || r >= ArraySize(g_rules)) return 0;
+   int rn = r + 1;
+   string tag = StringFormat("R%d", rn);
+   int cnt = 0;
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      ulong t = PositionGetTicket(i);
+      if(t == 0 || !PositionSelectByTicket(t)) continue;
+      if((ulong)PositionGetInteger(POSITION_MAGIC) != InpMagicNumber) continue;
+      if(PositionGetString(POSITION_SYMBOL) != g_rules[r].symbol) continue;
+      string c = PositionGetString(POSITION_COMMENT);
+      if(StringFind(c, tag) != 0) continue;
+      cnt++;
+   }
+   return cnt;
+}
+
+bool SlReverseSlProtectsProfit(const ENUM_POSITION_TYPE ptype, const double open_p, const double sl_p, const double pt)
+{
+   if(sl_p <= 0.0 || open_p <= 0.0) return false;
+   double eps = pt * 2.0;
+   if(ptype == POSITION_TYPE_BUY)  return (sl_p >= open_p - eps);
+   if(ptype == POSITION_TYPE_SELL) return (sl_p <= open_p + eps);
+   return false;
+}
+
+void SlReversePurgeOrphansForRule(const int r)
+{
+   if(r < 0 || r >= ArraySize(g_rules)) return;
+   if(SlReverseCountRulePositions(r) > 0) return;
+   string sym = g_rules[r].symbol;
+   bool had_rev = false;
+   int rn = r + 1;
+   for(int i = OrdersTotal() - 1; i >= 0; i--)
+   {
+      ulong t = OrderGetTicket(i);
+      if(t == 0) continue;
+      if(OrderGetString(ORDER_SYMBOL) != sym) continue;
+      if((ulong)OrderGetInteger(ORDER_MAGIC) != InpMagicNumber) continue;
+      ENUM_ORDER_TYPE ot = (ENUM_ORDER_TYPE)OrderGetInteger(ORDER_TYPE);
+      if(ot != ORDER_TYPE_BUY_STOP && ot != ORDER_TYPE_SELL_STOP) continue;
+      if(!SlReverseCommentMatchesRule(OrderGetString(ORDER_COMMENT), rn)) continue;
+      had_rev = true;
+      break;
+   }
+   if(!had_rev && !g_rules[r].sl_rev_chain) return;
+   SlReverseEndChain(r, sym);
+   if(had_rev)
+      PrintFormat("[SL-REV] Rule #%d: REV dibersihkan (tidak ada posisi siklus).", r + 1);
+}
+
+void SlReversePurgeAllOrphans()
+{
+   for(int r = 0; r < ArraySize(g_rules); r++)
+      SlReversePurgeOrphansForRule(r);
+}
+
+void SlReverseTryFinishChainFromExit(const int r, const string sym, const long deal_reason)
+{
+   if(r < 0 || r >= ArraySize(g_rules) || !g_rules[r].sl_rev_chain) return;
+   if(deal_reason == DEAL_REASON_TP)
+   {
+      SlReverseEndChain(r, sym);
+      return;
+   }
+   if(g_rules[r].sl_rev_1r_money > 0.0 && g_rules[r].sl_rev_cycle_pnl + 1e-6 >= g_rules[r].sl_rev_1r_money)
+   {
+      SlReverseEndChain(r, sym);
+      return;
+   }
+   if(deal_reason == DEAL_REASON_SL && g_rules[r].sl_rev_cycle_pnl + 1e-6 >= 0.0)
+   {
+      SlReverseEndChain(r, sym);
+      return;
+   }
+   if(SlReverseCountOpenChain(r) == 0)
+      SlReverseEndChain(r, sym);
 }
 
 void SlReverseEndChain(const int r, const string sym)
@@ -7787,6 +7870,7 @@ int OnInit()
    EnsureGridArrays();
    DetectedSyncAllChildrenOnReattach();
    DetectedRefreshAllMarkersOnReattach();
+   SlReversePurgeAllOrphans();
    ProcessDetectedModeEngine();
    EnsureGridArrays();
    
@@ -8985,24 +9069,22 @@ void SlReverseOnTradeDeal(const ulong deal_ticket)
    }
 
    if(dent != DEAL_ENTRY_OUT && dent != DEAL_ENTRY_INOUT && dent != DEAL_ENTRY_OUT_BY) return;
-   if(!g_rules[r].sl_rev_chain) return;
-   if(!SlReverseDealCommentMatchesChain(cmt, r, g_rules[r].sl_rev_cycle_id)) return;
+   if(!SlReverseDealCommentMatchesChain(cmt, r, g_rules[r].sl_rev_cycle_id))
+   {
+      SlReversePurgeOrphansForRule(r);
+      return;
+   }
    long dr = HistoryDealGetInteger(deal_ticket, DEAL_REASON);
-   double pnl = HistoryDealGetDouble(deal_ticket, DEAL_PROFIT)
-              + HistoryDealGetDouble(deal_ticket, DEAL_SWAP)
-              + HistoryDealGetDouble(deal_ticket, DEAL_COMMISSION);
-   g_rules[r].sl_rev_cycle_pnl += pnl;
-   if(dr == DEAL_REASON_TP)
+   if(g_rules[r].sl_rev_chain)
    {
-      SlReverseEndChain(r, sym);
-      return;
+      double pnl = HistoryDealGetDouble(deal_ticket, DEAL_PROFIT)
+                 + HistoryDealGetDouble(deal_ticket, DEAL_SWAP)
+                 + HistoryDealGetDouble(deal_ticket, DEAL_COMMISSION);
+      g_rules[r].sl_rev_cycle_pnl += pnl;
+      SlReverseTryFinishChainFromExit(r, sym, dr);
    }
-   if(g_rules[r].sl_rev_1r_money > 0.0 && g_rules[r].sl_rev_cycle_pnl + 1e-6 >= g_rules[r].sl_rev_1r_money)
-   {
-      SlReverseEndChain(r, sym);
-      return;
-   }
-   if(SlReverseCountOpenChain(r) > 0) return;
+   else
+      SlReversePurgeOrphansForRule(r);
 }
 
 void SlReverseOnOrderDelete(const ulong order_ticket)
@@ -9037,12 +9119,18 @@ void SlReverseOnPositionUpdate(const ulong position_ticket)
    if(sl <= 0.0) return;
    double pt = SymbolInfoDouble(sym, SYMBOL_POINT);
    if(pt <= 0.0) pt = 0.00001;
+   ENUM_POSITION_TYPE ptype = (ENUM_POSITION_TYPE)PositionGetInteger(POSITION_TYPE);
+   double open = PositionGetDouble(POSITION_PRICE_OPEN);
+   if(SlReverseSlProtectsProfit(ptype, open, sl, pt))
+   {
+      SlReverseEndChain(r, sym);
+      PrintFormat("[SL-REV] Rule #%d: SL di BE/profit — chain diakhiri.", r + 1);
+      return;
+   }
    if(position_ticket == g_sl_rev_pos_watch_ticket && MathAbs(sl - g_sl_rev_pos_watch_sl) <= pt * 0.5)
       return;
    g_sl_rev_pos_watch_ticket = position_ticket;
    g_sl_rev_pos_watch_sl = sl;
-   ENUM_POSITION_TYPE ptype = (ENUM_POSITION_TYPE)PositionGetInteger(POSITION_TYPE);
-   double open = PositionGetDouble(POSITION_PRICE_OPEN);
    double tp = PositionGetDouble(POSITION_TP);
    g_rules[r].sl_rev_sl_dist = MathAbs(open - sl);
    if(tp > 0.0)
