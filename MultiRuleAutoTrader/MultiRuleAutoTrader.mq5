@@ -803,6 +803,7 @@ void DetectedSyncChildrenConfigFromParent(const int parent_idx, const bool respe
 bool DetectedChildBoundOrGraceActive(const int child_idx);
 void DetectedRefreshAllMarkersOnReattach();
 void DetectedSyncAllChildrenOnReattach();
+void DetectedSyncAllMarkerWatchesOnReattach();
 string SignalModeLabel(const ENUM_SIGNAL_MODE mode);
 string FindExactOrMarketWatchSymbol(string input_sym);
 bool EvaluatePriceFilter(double price, string filter_str);
@@ -3879,7 +3880,12 @@ void DetectedApplyBoundsFromMarkerTp(const int child_idx, const double new_tp)
    {
       string cmt = DetectedMarkerComment(child_idx);
       if(StringCompare(m_order.Comment(), cmt) != 0)
-         DetectedModifyMarkerComment(mk, cmt);
+      {
+         if(!DetectedModifyMarkerComment(mk, cmt))
+            PrintFormat("Detected: gagal ubah komentar penanda (TP drag) #%I64u err=%d", mk, GetLastError());
+         else
+            DetectedMarkerSyncWatch(child_idx);
+      }
    }
    UpdateDashboardUI();
    SaveStateToFile();
@@ -3907,9 +3913,16 @@ void DetectedOnMarkerOrderUpdate(const ulong order_ticket)
    double wop = g_rules[child].detected_marker_watch_open;
    double wsl = g_rules[child].detected_marker_watch_sl;
    double wtp = g_rules[child].detected_marker_watch_tp;
-   if(wop <= 0.0 && wtp <= 0.0)
+   bool watch_cold = (wop <= 0.0 && wtp <= 0.0);
+   int digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
+   double gate = g_rules[child].detected_bound_anchor;
+   if(gate <= 0.0) gate = g_rules[child].detected_anchor_price;
+   gate = NormalizeDouble(gate, digits);
+   if(watch_cold)
    {
       DetectedMarkerSyncWatch(child);
+      if(tp > 0.0 && MathAbs(tp - gate) > eps)
+         DetectedApplyBoundsFromMarkerTp(child, tp);
       return;
    }
    if(MathAbs(op - wop) > eps || MathAbs(sl - wsl) > eps)
@@ -4288,6 +4301,18 @@ void DetectedReconcileMarkerTicket(const int child_idx)
    }
 }
 
+
+void DetectedSyncAllMarkerWatchesOnReattach()
+{
+   for(int c = 0; c < ArraySize(g_rules); c++)
+   {
+      if(!IsDetectedChildRule(c)) continue;
+      DetectedReconcileMarkerTicket(c);
+      if(g_rules[c].detected_marker_ticket == 0) continue;
+      if(!DetectedOrderAlive(g_rules[c].detected_marker_ticket)) continue;
+      DetectedMarkerSyncWatch(c);
+   }
+}
 
 void DetectedDiagPendingScan(const int parent_idx)
 {
@@ -7870,6 +7895,7 @@ int OnInit()
    EnsureGridArrays();
    DetectedSyncAllChildrenOnReattach();
    DetectedRefreshAllMarkersOnReattach();
+   DetectedSyncAllMarkerWatchesOnReattach();
    SlReversePurgeAllOrphans();
    ProcessDetectedModeEngine();
    EnsureGridArrays();

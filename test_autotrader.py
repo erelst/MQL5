@@ -1917,6 +1917,9 @@ def check_detected_mode_manual_pending():
     assert "child.detected_trade_tp_target = user_tp" in dat
     assert "child.detected_trade_tp_target = 0.0" in src.split("void DetectedCopyTemplateFromParent", 1)[1][:1800]
     assert "DetectedApplyBoundsFromMarkerTp" in src and "DetectedOnMarkerOrderUpdate" in src
+    assert "DetectedSyncAllMarkerWatchesOnReattach" in src
+    omu = src.split("void DetectedOnMarkerOrderUpdate", 1)[1].split("void DetectedHandoffToMarker", 1)[0]
+    assert "watch_cold" in omu and "MathAbs(tp - gate)" in omu
     assert "detected_bound_anchor" in src
     import test_detected_marker_tp_oracle as det_tp_orc
     assert det_tp_orc.main() == 0
