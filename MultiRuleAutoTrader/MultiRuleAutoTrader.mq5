@@ -550,6 +550,10 @@ input group "=== SL REVERSE STOP (ExpV2-style) ==="
 input bool                 InpSlReverseStopOn   = true;           // Place opposite STOP at position SL on entry
 input double               InpSlReverseRiskMult = 1.5;            // Reverse stop size x initial entry risk (lot / % / money)
 
+input group "=== DETECTED PRE-CLOSE (anti-gap) ==="
+input bool                 InpDetPreclosePurgeOn  = true;         // Hapus penanda+child idle sebelum tutup sesi
+input int                  InpDetPrecloseLeadMin  = 60;           // Menit sebelum tutup sesi trade simbol
+
 input group "=== ATR & BODY SETTINGS ==="
 input ENUM_TIMEFRAMES      InpTimeframe        = PERIOD_M5;      // Default Timeframe (5 = M5)
 input int                  InpATRPeriod        = 14;             // ATR Period for 50% calculation
@@ -804,6 +808,7 @@ bool DetectedChildBoundOrGraceActive(const int child_idx);
 void DetectedRefreshAllMarkersOnReattach();
 void DetectedSyncAllChildrenOnReattach();
 void DetectedSyncAllMarkerWatchesOnReattach();
+void DetectedPreclosePurgeIdleChildren();
 string SignalModeLabel(const ENUM_SIGNAL_MODE mode);
 string FindExactOrMarketWatchSymbol(string input_sym);
 bool EvaluatePriceFilter(double price, string filter_str);
@@ -4311,6 +4316,108 @@ void DetectedSyncAllMarkerWatchesOnReattach()
       if(g_rules[c].detected_marker_ticket == 0) continue;
       if(!DetectedOrderAlive(g_rules[c].detected_marker_ticket)) continue;
       DetectedMarkerSyncWatch(c);
+   }
+}
+
+int DetectedSessionSecsOfDay(const datetime dt)
+{
+   return (int)((long)dt % 86400);
+}
+
+datetime DetectedDayStartServer(const datetime t)
+{
+   MqlDateTime s;
+   TimeToStruct(t, s);
+   s.hour = 0;
+   s.min  = 0;
+   s.sec  = 0;
+   return StructToTime(s);
+}
+
+bool DetectedSymbolHasAnyTradeSession(const string sym)
+{
+   string ms = FindExactOrMarketWatchSymbol(sym);
+   if(ms == "") ms = sym;
+   for(int dow = 0; dow <= 6; dow++)
+   {
+      for(int sess = 0; sess < 32; sess++)
+      {
+         datetime f = 0, t = 0;
+         if(!SymbolInfoSessionTrade(ms, (ENUM_DAY_OF_WEEK)dow, sess, f, t))
+            break;
+         return true;
+      }
+   }
+   return false;
+}
+
+// Detik hingga tutup sesi trade berikutnya (server); -1 = simbol tanpa jadwal (mis. crypto 24/7).
+int DetectedSecsUntilNextSessionClose(const string sym, const datetime now)
+{
+   if(!DetectedSymbolHasAnyTradeSession(sym)) return -1;
+   string ms = FindExactOrMarketWatchSymbol(sym);
+   if(ms == "") ms = sym;
+   datetime best = 0;
+   for(int day_off = 0; day_off < 8; day_off++)
+   {
+      datetime day_start = DetectedDayStartServer(now) + (datetime)((long)day_off * 86400);
+      MqlDateTime dts;
+      TimeToStruct(day_start, dts);
+      ENUM_DAY_OF_WEEK dow = (ENUM_DAY_OF_WEEK)dts.day_of_week;
+      for(int sess = 0; sess < 32; sess++)
+      {
+         datetime from_dt = 0, to_dt = 0;
+         if(!SymbolInfoSessionTrade(ms, dow, sess, from_dt, to_dt))
+            break;
+         int from_s = DetectedSessionSecsOfDay(from_dt);
+         int to_s   = DetectedSessionSecsOfDay(to_dt);
+         datetime close_at = day_start + (datetime)to_s;
+         if(from_s > to_s)
+            close_at = day_start + (datetime)(86400 + to_s);
+         if(close_at > now && (best == 0 || close_at < best))
+            best = close_at;
+      }
+   }
+   if(best == 0) return -1;
+   return (int)(best - now);
+}
+
+bool DetectedInPrecloseWindow(const string sym, const datetime now, const int lead_sec)
+{
+   if(lead_sec <= 0) return false;
+   int secs = DetectedSecsUntilNextSessionClose(sym, now);
+   if(secs < 0) return false;
+   return (secs <= lead_sec);
+}
+
+void DetectedPreclosePurgeIdleChildren()
+{
+   if(!InpDetPreclosePurgeOn) return;
+   int lead_min = InpDetPrecloseLeadMin;
+   if(lead_min < 1) lead_min = 60;
+   int lead_sec = lead_min * 60;
+   datetime now = TimeTradeServer();
+   bool any = false;
+   for(int c = ArraySize(g_rules) - 1; c >= 0; c--)
+   {
+      if(!IsDetectedChildRule(c)) continue;
+      if(DetectedCountOpenForRule(c) > 0) continue;
+      string sym = g_rules[c].symbol;
+      string ms = FindExactOrMarketWatchSymbol(sym);
+      if(ms != "") sym = ms;
+      ENUM_SYMBOL_TRADE_MODE tmode = (ENUM_SYMBOL_TRADE_MODE)SymbolInfoInteger(sym, SYMBOL_TRADE_MODE);
+      bool trade_off = (tmode == SYMBOL_TRADE_MODE_DISABLED || tmode == SYMBOL_TRADE_MODE_CLOSEONLY);
+      if(!trade_off && !DetectedInPrecloseWindow(sym, now, lead_sec)) continue;
+      if(!trade_off && !DetectedSymbolHasAnyTradeSession(sym)) continue;
+      PrintFormat("[DET preclose] child #%d %s hapus penanda+child (lead %d m, tutup ~%d s)",
+                  c + 1, sym, lead_min, DetectedSecsUntilNextSessionClose(sym, now));
+      DetectedRemoveChildRule(c);
+      any = true;
+   }
+   if(any)
+   {
+      SaveStateToFile();
+      UpdateDashboardUI();
    }
 }
 
@@ -9052,6 +9159,7 @@ void OnTimer()
 {
    ProcessDetectedModeEngine();
    DetectedRunDeferredPurge();
+   DetectedPreclosePurgeIdleChildren();
 }
 
 void SlReverseOnTradeDeal(const ulong deal_ticket)

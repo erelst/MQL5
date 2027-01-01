@@ -229,6 +229,9 @@ Buka file `MultiRuleAutoTrader_preview.html` di browser Anda untuk melihat simul
 - **Orphan:** setelah reattach, `REV` tanpa posisi `R#` dibersihkan.
 - Geser SL di zona risiko tetap memindahkan pending `REV` (§7.5 manual).
 
+### v20 (2026-01)
+- **DET pre-close:** lead menit sebelum tutup sesi simbol → hapus penanda + child Detected idle (§9.8 manual).
+
 ### v18 (2025-12)
 - Persist form **BDx2** (`sig_bound`), **SL-REV** per rule, **detected_trade_tp_target**.
 - SL-REV: jarak SL/TP entri disimpan; lot berlipat 1,5; 0,01→0,02; bersihkan pending saat TP atau net ≥1R; margin pasca-SL; halt jika user hapus pending REV.

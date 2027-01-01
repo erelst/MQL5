@@ -68,6 +68,7 @@ Ringkasan fitur EA (`MultiRuleAutoTrader.mq5`). Detail operasional: [`multirule_
 - **TP pending awal** (manual) → `detected_trade_tp_target` + prefix komentar **`DET/`** jika TP>0 (`user_tp` sebelum delete; multi-parent aman).
 - **TP penanda** (order EA): awal = anchor; **geser TP penanda** (bukan entri/SL penanda) → bound + komentar via `DetectedOnMarkerOrderUpdate` (terpisah dari handoff).
 - Komentar penanda ≤31 char: bound + TF + `Ndx`; `DET/` hanya dari TP target awal, bukan drag TP penanda.
+- **Pre-close anti-gap:** `SymbolInfoSessionTrade` per simbol; ≤ lead menit sebelum tutup → hapus penanda + **child idle**; tanpa jadwal sesi (crypto) dilewati.
 - Tabel rule: child menampilkan **harga TP** di kolom SL:TP, bukan badge `TGT`.
 - Default parent: CONT NoBE, BDx2 default ON, RR 1.2, trail off, partial off, delay TF close; sinkron config + SL-REV ke child.
 - Purge/deferred cleanup child; penanda tidak digeser sembarangan saat re-attach dalam bound/grace.

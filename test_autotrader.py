@@ -1923,6 +1923,12 @@ def check_detected_mode_manual_pending():
     assert "detected_bound_anchor" in src
     import test_detected_marker_tp_oracle as det_tp_orc
     assert det_tp_orc.main() == 0
+    import test_detected_preclose_oracle as det_pc_orc
+    assert det_pc_orc.main() == 0
+    assert "InpDetPreclosePurgeOn" in src and "DetectedPreclosePurgeIdleChildren" in src
+    assert "DetectedSymbolHasAnyTradeSession" in src and "SymbolInfoSessionTrade" in src
+    pcf = src.split("void DetectedPreclosePurgeIdleChildren()\n{", 1)[1][:1200]
+    assert "DetectedRemoveChildRule(c)" in pcf and "DetectedInPrecloseWindow" in pcf
     assert "DetectedPurgeIdleChildrenOnSymbol" in src
     assert "ApplyDetectedParentFormDefaults" in src and "g_form_rr           = 1.2" in src
     assert "ApplyDetectedParentFormDefaults();" in src

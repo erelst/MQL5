@@ -250,6 +250,12 @@ Handoff adalah langkah EA memindahkan “tangga” level saat harga mendekati pe
 | **PAUSED** parent | Tidak adopt pending baru |
 | Posisi child habis (SL/TP/hapus) tanpa penanda | Child dihapus dari daftar |
 
+### 9.8 Anti-gap sebelum tutup pasar
+
+Sebelum pasar tutup (default **1 jam**), EA cek **jadwal trading per simbol** child Detected lewat data broker. Dalam window itu **pending penanda** (`DET…`) dibatalkan supaya tidak kena gap saat buka lagi. **Child rule** idle (tanpa posisi sinyal) **ikut dihapus** bersama penanda; parent Detected tidak direset. Posisi terbuka tidak disentuh. Simbol **24 jam** (crypto) yang tidak punya jadwal sesi **tidak** dihapus hanya karena akhir pekan. Akhir pekan, libur, dan tutup awal (natal/tahun baru) mengikuti **jadwal simbol** broker, bukan satu jam global chart. Setelah pasar buka, penanda **tidak** otomatis dipasang lagi kecuali Anda nanti minta fitur itu.
+
+Input EA: **DETECTED PRE-CLOSE** — ON/OFF dan lead menit (default 60).
+
 Child tidak bisa diedit lewat `EDIT`. Pemindai jalan tiap tick dan tiap **2 detik** agar simbol di luar chart tetap terdeteksi. Menyimpan parent **DETECTED** baru langsung memicu pemindaian; **re-attach chart tidak diperlukan** selama EA aktif dan **Algo Trading** ON.
 
 **Re-attach dan EDIT parent:** saat EA dipasang ulang, penanda setiap child dihitung lagi dengan ATR terbaru, tetapi hanya digeser bila jarak barunya **lebih jauh** dari price bound; jarak yang sama atau lebih dekat dibiarkan. Child juga menyegarkan diri mengikuti parent terbaru (termasuk setelah parent di-EDIT) tanpa mengulang mekanisme yang sedang berjalan. Semua pembaruan itu dilewati selama harga masih **di dalam price bound** atau masih dalam **toleransi 1,5× TF**; EA menunggu keluar dan melewati batas tersebut sebelum menyesuaikan.
@@ -284,4 +290,3 @@ Tidak. **TP** mengakhiri rantai SL-REV meski profit di bawah 1R. Syarat **≥ 1R
 ## 11. Peringatan risiko
 
 Multi-rule dan Multi-TP dapat membuka **beberapa posisi sekaligus** pada simbol yang sama. **SL-REV** dapat memperbesar lot tiap kaki (×1,5) hingga margin habis jika harga bergerak berlawanan berulang. Detected Mode dapat **menghapus pending Anda** dan membuka penanda tambahan. Trail dan partial close tidak menghilangkan risiko gap atau spread melebar. Parameter default adalah titik awal uji demo, bukan rekomendasi ukuran posisi untuk akun Anda.
-
